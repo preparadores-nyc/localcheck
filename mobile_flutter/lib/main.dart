@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_sign_in/google_sign_in.dart';
@@ -25,6 +26,14 @@ const Color kGraphite900 = Color(0xFF18181B);
 const Color kGraphite800 = Color(0xFF27272A);
 const Color kGraphite600 = Color(0xFF52525B);
 const Color kGraphite500 = Color(0xFF71717A);
+
+// Refined Executive Vitality Accents (Minimalist Corporate)
+const Color kCobalt = Color(0xFF2563EB);
+const Color kCobaltLight = Color(0xFF3B82F6);
+const Color kEmerald = Color(0xFF0D9488);
+const Color kEmeraldBright = Color(0xFF10B981);
+const Color kIndigo = Color(0xFF4F46E5);
+const Color kAmber = Color(0xFFD97706);
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -95,8 +104,11 @@ class LocalCheckWorkspaceShell extends StatefulWidget {
   State<LocalCheckWorkspaceShell> createState() => _LocalCheckWorkspaceShellState();
 }
 
-class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell> {
+class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell>
+    with SingleTickerProviderStateMixin {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+  late final AnimationController _anim3D;
+  int _heroLayerIdx = 0;
 
   // Navigation pages matching Base44 Panel exactly:
   // 0 Resumen | 1 Nueva evaluación (6 steps) | 2 Mis propiedades | 3 Pasaportes | 4 Comparador | 5 Informes | 6 Suscripción | 7 Configuración
@@ -145,11 +157,16 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell> {
   @override
   void initState() {
     super.initState();
+    _anim3D = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 10),
+    )..repeat();
     _bootstrapSession();
   }
 
   @override
   void dispose() {
+    _anim3D.dispose();
     _streetCtrl.dispose();
     _numCtrl.dispose();
     _areaCtrl.dispose();
@@ -758,7 +775,14 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell> {
       ),
       drawer: _buildBase44Drawer(),
       body: SafeArea(
-        child: _buildCurrentPage(isIOS),
+        child: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 240),
+          switchInCurve: Curves.easeOutCubic,
+          child: KeyedSubtree(
+            key: ValueKey<int>(_pageIndex),
+            child: _buildCurrentPage(isIOS),
+          ),
+        ),
       ),
     );
   }
@@ -944,6 +968,21 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell> {
     return ListView(
       padding: const EdgeInsets.all(18),
       children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(999),
+          child: TweenAnimationBuilder<double>(
+            tween: Tween<double>(begin: 0, end: _wizStep / 6.0),
+            duration: const Duration(milliseconds: 360),
+            curve: Curves.easeOutCubic,
+            builder: (_, val, __) => LinearProgressIndicator(
+              value: val,
+              minHeight: 3.5,
+              backgroundColor: kSecondaryBg,
+              valueColor: const AlwaysStoppedAnimation<Color>(kCobalt),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
         _eyebrow('RESUMEN'),
         const SizedBox(height: 4),
         Row(
@@ -975,7 +1014,10 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell> {
           'Estado de tus evaluaciones, propiedades y pasaportes comerciales.',
           style: TextStyle(fontSize: 13, color: kGraphite500),
         ),
-        const SizedBox(height: 18),
+        const SizedBox(height: 14),
+        // 3D Isometric Architectural Hero Card (70% energy on Home)
+        _buildExecutive3DHeroCard(),
+        const SizedBox(height: 14),
         GridView.count(
           crossAxisCount: 2,
           shrinkWrap: true,
@@ -984,10 +1026,10 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell> {
           crossAxisSpacing: 10,
           childAspectRatio: 1.48,
           children: [
-            _kpiTile('EVALUACIONES', '$totalProps', 'Total registradas', Icons.assignment_outlined),
-            _kpiTile('PROPIEDADES', '$totalProps', 'Inmuebles analizados', Icons.apartment_outlined),
-            _kpiTile('PASAPORTES', '$totalProps', 'Expedientes creados', Icons.folder_open_outlined),
-            _kpiTile('PENDIENTES', '$pending', 'Por confirmar docs', Icons.schedule_outlined),
+            _kpiTile('EVALUACIONES', '$totalProps', 'Total registradas', Icons.assignment_outlined, kCobalt),
+            _kpiTile('PROPIEDADES', '$totalProps', 'Inmuebles analizados', Icons.apartment_outlined, kIndigo),
+            _kpiTile('PASAPORTES', '$totalProps', 'Expedientes creados', Icons.folder_open_outlined, kEmerald),
+            _kpiTile('PENDIENTES', '$pending', 'Por confirmar docs', Icons.schedule_outlined, kAmber),
           ],
         ),
         const SizedBox(height: 16),
@@ -1081,28 +1123,150 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell> {
     );
   }
 
-  Widget _kpiTile(String label, String value, String sub, IconData icon) {
-    return _card(
-      padding: const EdgeInsets.all(13),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              _eyebrow(label),
-              Container(
-                width: 24,
-                height: 24,
-                decoration: BoxDecoration(color: kSecondaryBg, borderRadius: BorderRadius.circular(6)),
-                child: Icon(icon, size: 13, color: kGraphite900),
-              ),
-            ],
+  Widget _buildExecutive3DHeroCard() {
+    const layers = [
+      ('CAPA 01 · PREDIO Y COMUNA', '5 comunas RM activas · sin inferencias inventadas'),
+      ('CAPA 02 · ACTIVIDAD COMERCIAL', '17 giros en Gastronomía, Salud, Comercio y Servicios'),
+      ('CAPA 03 · RESPALDO CIP / DOM', 'Diagnóstico trazable en 4 estados oficiales'),
+    ];
+    final current = layers[_heroLayerIdx % layers.length];
+
+    return GestureDetector(
+      onTap: () => setState(() => _heroLayerIdx = (_heroLayerIdx + 1) % layers.length),
+      child: Container(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(16),
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFF111318), Color(0xFF1E293B), Color(0xFF111318)],
           ),
-          Text(value, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w300, height: 1)),
-          Text(sub, style: const TextStyle(fontSize: 10.5, color: kGraphite500), overflow: TextOverflow.ellipsis),
+          border: Border.all(color: const Color(0xFF334155)),
+          boxShadow: [
+            BoxShadow(
+              color: kCobalt.withValues(alpha: 0.14),
+              blurRadius: 24,
+              offset: const Offset(0, 12),
+            ),
+          ],
+        ),
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: kCobalt.withValues(alpha: 0.18),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: kCobaltLight.withValues(alpha: 0.45)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 6,
+                        height: 6,
+                        decoration: const BoxDecoration(color: kEmeraldBright, shape: BoxShape.circle),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        current.$1,
+                        style: const TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 9,
+                          letterSpacing: 1.1,
+                          color: Colors.white,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const Text(
+                  'TOCA PARA ROTAR CAPA',
+                  style: TextStyle(fontFamily: 'monospace', fontSize: 8.5, letterSpacing: 1.0, color: Colors.white54),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              height: 154,
+              width: double.infinity,
+              child: AnimatedBuilder(
+                animation: _anim3D,
+                builder: (_, __) => CustomPaint(
+                  painter: _Hero3DIsometricPainter(
+                    progress: _anim3D.value,
+                    layerIdx: _heroLayerIdx,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              current.$2,
+              style: const TextStyle(fontSize: 11.5, color: Colors.white70),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _kpiTile(String label, String value, String sub, IconData icon, Color accent) {
+    return Container(
+      decoration: BoxDecoration(
+        color: kWhite,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: kBorder),
+        boxShadow: [
+          BoxShadow(
+            color: kGraphite900.withValues(alpha: 0.04),
+            blurRadius: 12,
+            offset: const Offset(0, 6),
+          ),
         ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(11),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(height: 2.5, color: accent.withValues(alpha: 0.8)),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        _eyebrow(label),
+                        Container(
+                          width: 24,
+                          height: 24,
+                          decoration: BoxDecoration(
+                            color: accent.withValues(alpha: 0.11),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Icon(icon, size: 13.5, color: accent),
+                        ),
+                      ],
+                    ),
+                    Text(value, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w300, height: 1)),
+                    Text(sub, style: const TextStyle(fontSize: 10.5, color: kGraphite500), overflow: TextOverflow.ellipsis),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1118,6 +1282,21 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell> {
     return ListView(
       padding: const EdgeInsets.all(18),
       children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(999),
+          child: TweenAnimationBuilder<double>(
+            tween: Tween<double>(begin: 0, end: _wizStep / 6.0),
+            duration: const Duration(milliseconds: 360),
+            curve: Curves.easeOutCubic,
+            builder: (_, val, __) => LinearProgressIndicator(
+              value: val,
+              minHeight: 3.5,
+              backgroundColor: kSecondaryBg,
+              valueColor: const AlwaysStoppedAnimation<Color>(kCobalt),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
         _eyebrow('NUEVA EVALUACIÓN'),
         const SizedBox(height: 4),
         const Text(
@@ -1516,6 +1695,21 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell> {
     return ListView(
       padding: const EdgeInsets.all(18),
       children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(999),
+          child: TweenAnimationBuilder<double>(
+            tween: Tween<double>(begin: 0, end: _wizStep / 6.0),
+            duration: const Duration(milliseconds: 360),
+            curve: Curves.easeOutCubic,
+            builder: (_, val, __) => LinearProgressIndicator(
+              value: val,
+              minHeight: 3.5,
+              backgroundColor: kSecondaryBg,
+              valueColor: const AlwaysStoppedAnimation<Color>(kCobalt),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
         Align(
           alignment: Alignment.centerLeft,
           child: TextButton(
@@ -1586,6 +1780,21 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell> {
     return ListView(
       padding: const EdgeInsets.all(18),
       children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(999),
+          child: TweenAnimationBuilder<double>(
+            tween: Tween<double>(begin: 0, end: _wizStep / 6.0),
+            duration: const Duration(milliseconds: 360),
+            curve: Curves.easeOutCubic,
+            builder: (_, val, __) => LinearProgressIndicator(
+              value: val,
+              minHeight: 3.5,
+              backgroundColor: kSecondaryBg,
+              valueColor: const AlwaysStoppedAnimation<Color>(kCobalt),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
         _eyebrow(eyebrowText),
         const SizedBox(height: 4),
         Text(titleText, style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w300, letterSpacing: -0.6)),
@@ -1655,6 +1864,21 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell> {
     return ListView(
       padding: const EdgeInsets.all(18),
       children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(999),
+          child: TweenAnimationBuilder<double>(
+            tween: Tween<double>(begin: 0, end: _wizStep / 6.0),
+            duration: const Duration(milliseconds: 360),
+            curve: Curves.easeOutCubic,
+            builder: (_, val, __) => LinearProgressIndicator(
+              value: val,
+              minHeight: 3.5,
+              backgroundColor: kSecondaryBg,
+              valueColor: const AlwaysStoppedAnimation<Color>(kCobalt),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
         _eyebrow('COMPARADOR'),
         const SizedBox(height: 4),
         const Text('Compara hasta diez ubicaciones.', style: TextStyle(fontSize: 23, fontWeight: FontWeight.w300, letterSpacing: -0.6)),
@@ -1754,6 +1978,21 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell> {
     return ListView(
       padding: const EdgeInsets.all(18),
       children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(999),
+          child: TweenAnimationBuilder<double>(
+            tween: Tween<double>(begin: 0, end: _wizStep / 6.0),
+            duration: const Duration(milliseconds: 360),
+            curve: Curves.easeOutCubic,
+            builder: (_, val, __) => LinearProgressIndicator(
+              value: val,
+              minHeight: 3.5,
+              backgroundColor: kSecondaryBg,
+              valueColor: const AlwaysStoppedAnimation<Color>(kCobalt),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
         _eyebrow('INFORMES'),
         const SizedBox(height: 4),
         const Text('Informes emitidos.', style: TextStyle(fontSize: 23, fontWeight: FontWeight.w300, letterSpacing: -0.6)),
@@ -1809,6 +2048,21 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell> {
     return ListView(
       padding: const EdgeInsets.all(18),
       children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(999),
+          child: TweenAnimationBuilder<double>(
+            tween: Tween<double>(begin: 0, end: _wizStep / 6.0),
+            duration: const Duration(milliseconds: 360),
+            curve: Curves.easeOutCubic,
+            builder: (_, val, __) => LinearProgressIndicator(
+              value: val,
+              minHeight: 3.5,
+              backgroundColor: kSecondaryBg,
+              valueColor: const AlwaysStoppedAnimation<Color>(kCobalt),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
         _eyebrow('MI SUSCRIPCIÓN'),
         const SizedBox(height: 4),
         const Text('Plan contratado y capacidad.', style: TextStyle(fontSize: 23, fontWeight: FontWeight.w300, letterSpacing: -0.6)),
@@ -1859,6 +2113,21 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell> {
     return ListView(
       padding: const EdgeInsets.all(18),
       children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(999),
+          child: TweenAnimationBuilder<double>(
+            tween: Tween<double>(begin: 0, end: _wizStep / 6.0),
+            duration: const Duration(milliseconds: 360),
+            curve: Curves.easeOutCubic,
+            builder: (_, val, __) => LinearProgressIndicator(
+              value: val,
+              minHeight: 3.5,
+              backgroundColor: kSecondaryBg,
+              valueColor: const AlwaysStoppedAnimation<Color>(kCobalt),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
         _eyebrow('CONFIGURACIÓN'),
         const SizedBox(height: 4),
         const Text('Cuenta y marca de los informes.', style: TextStyle(fontSize: 23, fontWeight: FontWeight.w300, letterSpacing: -0.6)),
@@ -1990,3 +2259,161 @@ const List<Map<String, String>> _allActivities = [
   {'id': 'estudio_entrenamiento', 'catId': 'servicios', 'cat': 'Servicios', 'name': 'Estudio de pilates o entrenamiento', 'desc': 'Actividad física en grupos acotados.'},
   {'id': 'veterinaria_petshop', 'catId': 'servicios', 'cat': 'Servicios', 'name': 'Consulta veterinaria y pet shop', 'desc': 'Atención primaria de mascotas.'},
 ];
+
+class _Hero3DIsometricPainter extends CustomPainter {
+  final double progress;
+  final int layerIdx;
+
+  _Hero3DIsometricPainter({required this.progress, required this.layerIdx});
+
+  Offset _iso(double x, double y, double z, double cx, double cy, double sc, double yaw) {
+    final cosY = math.cos(yaw);
+    final sinY = math.sin(yaw);
+    final rx = x * cosY - z * sinY;
+    final rz = x * sinY + z * cosY;
+    return Offset(cx + rx * sc, cy + (rz * 0.46 - y) * sc);
+  }
+
+  void _drawPrism(
+    Canvas canvas,
+    double cx,
+    double cy,
+    double sc,
+    double yaw,
+    double bx,
+    double bz,
+    double w,
+    double d,
+    double h,
+    double baseY,
+    Color front,
+    Color side,
+    Color top,
+    Color edge,
+  ) {
+    Offset p(double dx, double dy, double dz) => _iso(bx + dx, baseY + dy, bz + dz, cx, cy, sc, yaw);
+    final b1 = p(w / 2, 0, -d / 2);
+    final b2 = p(w / 2, 0, d / 2);
+    final b3 = p(-w / 2, 0, d / 2);
+    final t0 = p(-w / 2, h, -d / 2);
+    final t1 = p(w / 2, h, -d / 2);
+    final t2 = p(w / 2, h, d / 2);
+    final t3 = p(-w / 2, h, d / 2);
+
+    void poly(List<Offset> pts, Color fill) {
+      final path = Path()..moveTo(pts.first.dx, pts.first.dy);
+      for (int i = 1; i < pts.length; i++) {
+        path.lineTo(pts[i].dx, pts[i].dy);
+      }
+      path.close();
+      canvas.drawPath(path, Paint()..color = fill);
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = edge
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 0.9,
+      );
+    }
+
+    poly([b3, b2, t2, t3], front);
+    poly([b2, b1, t1, t2], side);
+    poly([t0, t1, t2, t3], top);
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final t = progress * math.pi * 2;
+    final cx = size.width * 0.5;
+    final cy = size.height * 0.68;
+    final sc = math.min(size.width, size.height) * 0.25;
+    final yaw = 0.64 + math.sin(t) * 0.16;
+
+    // Ground parcel blueprint grid
+    final gridPaint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.11)
+      ..strokeWidth = 0.75;
+    for (int g = -2; g <= 2; g++) {
+      canvas.drawLine(
+        _iso(g * 0.9, 0, -1.8, cx, cy, sc, yaw),
+        _iso(g * 0.9, 0, 1.8, cx, cy, sc, yaw),
+        gridPaint,
+      );
+      canvas.drawLine(
+        _iso(-1.8, 0, g * 0.9, cx, cy, sc, yaw),
+        _iso(1.8, 0, g * 0.9, cx, cy, sc, yaw),
+        gridPaint,
+      );
+    }
+
+    // Orbiting cobalt zoning ring
+    final ringPath = Path();
+    final r = 1.52 + math.sin(t * 2) * 0.08;
+    for (int i = 0; i <= 40; i++) {
+      final a = (i / 40) * math.pi * 2;
+      final pt = _iso(math.cos(a) * r, 0.02, math.sin(a) * r, cx, cy, sc, yaw);
+      if (i == 0) {
+        ringPath.moveTo(pt.dx, pt.dy);
+      } else {
+        ringPath.lineTo(pt.dx, pt.dy);
+      }
+    }
+    canvas.drawPath(
+      ringPath,
+      Paint()
+        ..color = kCobaltLight.withValues(alpha: 0.45)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2,
+    );
+
+    // Surrounding graphite blocks
+    _drawPrism(canvas, cx, cy, sc, yaw, -1.45, -0.8, 0.72, 0.72, 0.55, 0, const Color(0xAA27272A), const Color(0xCC18181B), const Color(0xBB3F3F46), Colors.white12);
+    _drawPrism(canvas, cx, cy, sc, yaw, 1.45, -0.75, 0.68, 0.72, 0.76, 0, const Color(0xAA27272A), const Color(0xCC18181B), const Color(0xBB3F3F46), Colors.white12);
+
+    // Main commercial glass-graphite building
+    final breathe = math.sin(t * 2) * 0.06;
+    final towerH = 1.35 + layerIdx * 0.16 + breathe;
+    _drawPrism(canvas, cx, cy, sc, yaw, 0, 0, 1.05, 1.05, 0.48, 0, const Color(0xDD1E293B), const Color(0xEE0F172A), const Color(0xDD334155), Colors.white24);
+    _drawPrism(
+      canvas,
+      cx,
+      cy,
+      sc,
+      yaw,
+      0,
+      0,
+      0.86,
+      0.86,
+      towerH,
+      0.5,
+      kCobalt.withValues(alpha: 0.4),
+      const Color(0xCC0F172A),
+      kCobaltLight.withValues(alpha: 0.55),
+      const Color(0xAA93C5FD),
+    );
+
+    // Floating emerald verification cap
+    final capY = 0.5 + towerH + 0.22 + math.sin(t * 2 + 0.8) * 0.06;
+    _drawPrism(
+      canvas,
+      cx,
+      cy,
+      sc,
+      yaw,
+      0,
+      0,
+      0.72,
+      0.72,
+      0.11,
+      capY,
+      kEmeraldBright.withValues(alpha: 0.55),
+      kEmerald.withValues(alpha: 0.75),
+      const Color(0xAA6EE7B7),
+      const Color(0xDDA7F3D0),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _Hero3DIsometricPainter old) =>
+      old.progress != progress || old.layerIdx != layerIdx;
+}

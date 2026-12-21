@@ -410,12 +410,16 @@ function renderPublicShellData() {
   if (grid && BOOT) {
     grid.innerHTML = BOOT.pricingPlans.map((p) => renderPlanCardHtml(p)).join('');
   }
+
+  renderIsoCommunesChart();
+  initHero3DScene();
+  init3DInteractions();
 }
 
 function renderPlanCardHtml(p) {
   const dark = Boolean(p.highlighted);
   return `
-    <div class="card-lg card-hover" style="display:flex;flex-direction:column;justify-content:space-between;${dark ? 'background:var(--graphite-900);color:#fff;border-color:var(--graphite-900)' : ''}">
+    <div class="card-lg card-hover tilt-3d ${dark ? 'tilt-3d-dark' : ''}" style="display:flex;flex-direction:column;justify-content:space-between;${dark ? 'background:linear-gradient(155deg,#18181b 0%,#1e293b 100%);color:#fff;border-color:#334155' : ''}">
       <div>
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
           <span class="eyebrow" style="${dark ? 'color:rgba(255,255,255,0.6)' : ''}">${escapeHtml(p.tag)}</span>
@@ -451,6 +455,10 @@ function startFromQuickBar(e) {
 function renderCurrentPanelPage() {
   const root = document.getElementById('panel-dynamic-root');
   if (!root || !BOOT) return;
+
+  root.classList.remove('panel-enter');
+  void root.offsetWidth;
+  root.classList.add('panel-enter');
 
   switch (currentPanelPage) {
     case 'resumen':
@@ -508,34 +516,66 @@ function renderResumenPage() {
   const barsSvg = months
     .map((m, idx) => {
       const val = idx === 5 ? currentMonthCount : 0;
-      const h = val > 0 ? Math.min(115, 24 + val * 18) : 4;
+      const h = val > 0 ? Math.min(110, 28 + val * 18) : 6;
       const x = 38 + idx * 82;
       const y = 140 - h;
+      const fillTop = val > 0 ? 'url(#barGradActive)' : '#E4E4E7';
+      const fillSide = val > 0 ? '#1E3A8A' : '#D4D4D8';
+      const fillCap = val > 0 ? '#60A5FA' : '#F4F4F5';
       return `
-        <rect x="${x}" y="${y}" width="32" height="${h}" rx="5" fill="${val > 0 ? '#18181B' : '#E4E4E7'}"></rect>
-        <text x="${x + 16}" y="164" text-anchor="middle" fill="#71717A" font-size="10.5" font-family="JetBrains Mono, monospace">${m}</text>
+        <g>
+          <polygon points="${x + 32},${y} ${x + 40},${y - 6} ${x + 40},${140 - 6} ${x + 32},140" fill="${fillSide}"></polygon>
+          <polygon points="${x},${y} ${x + 8},${y - 6} ${x + 40},${y - 6} ${x + 32},${y}" fill="${fillCap}"></polygon>
+          <rect x="${x}" y="${y}" width="32" height="${h}" rx="3" fill="${fillTop}"></rect>
+          <text x="${x + 18}" y="164" text-anchor="middle" fill="#71717A" font-size="10.5" font-family="JetBrains Mono, monospace">${m}</text>
+        </g>
       `;
     })
     .join('');
 
+  const ringCircumference = 2 * Math.PI * 38;
+  const favPct = totalProps ? Math.round((statusCounts.FAVORABLE / totalProps) * 100) : 0;
+  const ringOffset = ringCircumference * (1 - favPct / 100);
   const distHtml =
     totalProps === 0
-      ? `<div style="padding:48px 12px;text-align:center;font-size:12.5px;color:var(--graphite-500)">Aún no hay evaluaciones para mostrar.</div>`
-      : [
-          ['Favorable', statusCounts.FAVORABLE, '#18181B'],
-          ['Condicionado', statusCounts.CONDICIONADO, '#52525B'],
-          ['Información insuficiente', statusCounts.INSUFICIENTE, '#A1A1AA'],
+      ? `
+        <div style="display:flex;align-items:center;gap:18px;padding:18px 4px">
+          <svg width="92" height="92" viewBox="0 0 92 92" style="flex-shrink:0">
+            <circle cx="46" cy="46" r="38" fill="none" stroke="#F4F4F5" stroke-width="8"/>
+            <circle cx="46" cy="46" r="38" fill="none" stroke="#2563EB" stroke-opacity="0.28" stroke-width="8" stroke-dasharray="14 8"/>
+            <text x="46" y="49" text-anchor="middle" fill="#18181B" font-family="JetBrains Mono, monospace" font-size="13" font-weight="600">0</text>
+          </svg>
+          <div style="font-size:12.5px;color:var(--graphite-500);line-height:1.5">
+            <strong style="display:block;color:var(--graphite-900);margin-bottom:3px">Listo para diagnosticar</strong>
+            Tus evaluaciones se clasificarán automáticamente en Favorable, Condicionado, Incompatible o Insuficiente.
+          </div>
+        </div>`
+      : `
+        <div style="display:flex;align-items:center;gap:16px;margin-bottom:14px">
+          <svg width="86" height="86" viewBox="0 0 92 92" style="flex-shrink:0;transform:rotate(-90deg)">
+            <circle cx="46" cy="46" r="38" fill="none" stroke="#F4F4F5" stroke-width="8"/>
+            <circle cx="46" cy="46" r="38" fill="none" stroke="#10B981" stroke-width="8" stroke-linecap="round" stroke-dasharray="${ringCircumference.toFixed(1)}" stroke-dashoffset="${ringOffset.toFixed(1)}"/>
+          </svg>
+          <div>
+            <div style="font-family:var(--font-heading);font-size:22px;font-weight:400;line-height:1">${favPct}%</div>
+            <div style="font-size:11.5px;color:var(--graphite-500);margin-top:3px">Favorables sobre ${totalProps} inmuebles</div>
+          </div>
+        </div>` +
+        [
+          ['Favorable', statusCounts.FAVORABLE, '#10B981'],
+          ['Condicionado', statusCounts.CONDICIONADO, '#F59E0B'],
+          ['Información insuficiente', statusCounts.INSUFICIENTE, '#2563EB'],
           ['Incompatibilidad', statusCounts.INCOMPATIBLE, '#E11D48']
         ]
           .map(([lbl, cnt, col]) => {
             const pct = Math.round((cnt / Math.max(1, totalProps)) * 100);
             return `
-              <div style="margin-bottom:13px">
-                <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:5px">
+              <div style="margin-bottom:10px">
+                <div style="display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:4px">
                   <span>${lbl}</span><span style="color:var(--graphite-500)">${cnt} (${pct}%)</span>
                 </div>
                 <div style="height:6px;background:var(--secondary);border-radius:999px;overflow:hidden">
-                  <div style="height:100%;width:${pct}%;background:${col}"></div>
+                  <div style="height:100%;width:${pct}%;background:${col};border-radius:999px;transition:width 0.5s ease"></div>
                 </div>
               </div>`;
           })
@@ -589,23 +629,23 @@ function renderResumenPage() {
     </div>
 
     <div class="grid-4" style="margin-bottom:18px">
-      <div class="kpi-card">
-        <div class="kpi-top"><span class="eyebrow">EVALUACIONES</span><span class="kpi-icon">▤</span></div>
+      <div class="kpi-card" style="--kpi-accent:var(--cobalt)">
+        <div class="kpi-top"><span class="eyebrow">EVALUACIONES</span><span class="kpi-icon" style="background:var(--cobalt-soft);color:var(--cobalt)">▤</span></div>
         <div class="kpi-number">${totalEvaluations}</div>
         <div class="kpi-sub">Total registradas</div>
       </div>
-      <div class="kpi-card">
-        <div class="kpi-top"><span class="eyebrow">PROPIEDADES</span><span class="kpi-icon">⌂</span></div>
+      <div class="kpi-card" style="--kpi-accent:var(--indigo)">
+        <div class="kpi-top"><span class="eyebrow">PROPIEDADES</span><span class="kpi-icon" style="background:var(--indigo-soft);color:var(--indigo)">⌂</span></div>
         <div class="kpi-number">${totalProps}</div>
         <div class="kpi-sub">Inmuebles analizados</div>
       </div>
-      <div class="kpi-card">
-        <div class="kpi-top"><span class="eyebrow">PASAPORTES</span><span class="kpi-icon">❐</span></div>
+      <div class="kpi-card" style="--kpi-accent:var(--emerald)">
+        <div class="kpi-top"><span class="eyebrow">PASAPORTES</span><span class="kpi-icon" style="background:var(--emerald-soft);color:var(--emerald)">❐</span></div>
         <div class="kpi-number">${totalProps}</div>
         <div class="kpi-sub">Expedientes creados</div>
       </div>
-      <div class="kpi-card">
-        <div class="kpi-top"><span class="eyebrow">PENDIENTES</span><span class="kpi-icon">◷</span></div>
+      <div class="kpi-card" style="--kpi-accent:var(--amber)">
+        <div class="kpi-top"><span class="eyebrow">PENDIENTES</span><span class="kpi-icon" style="background:rgba(217,119,6,0.12);color:var(--amber)">◷</span></div>
         <div class="kpi-number">${pendingCount}</div>
         <div class="kpi-sub">Con documentos por confirmar</div>
       </div>
@@ -615,12 +655,18 @@ function renderResumenPage() {
       <div class="card">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
           <div>
-            <div class="eyebrow">ACTIVIDAD</div>
+            <div class="eyebrow" style="color:var(--cobalt)">ACTIVIDAD 3D</div>
             <div style="font-family:var(--font-heading);font-size:15px;font-weight:500;margin-top:2px">Evaluaciones por mes</div>
           </div>
-          <span style="background:var(--secondary);padding:4px 10px;border-radius:999px;font-family:var(--font-mono);font-size:9.5px;color:var(--graphite-600)">6 MESES</span>
+          <span style="background:var(--cobalt-soft);padding:4px 10px;border-radius:999px;font-family:var(--font-mono);font-size:9.5px;color:var(--cobalt)">6 MESES</span>
         </div>
         <svg viewBox="0 0 530 175" style="width:100%;height:175px;display:block">
+          <defs>
+            <linearGradient id="barGradActive" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#2563EB"/>
+              <stop offset="100%" stop-color="#18181B"/>
+            </linearGradient>
+          </defs>
           <line x1="20" y1="35" x2="510" y2="35" stroke="#E4E4E7" stroke-dasharray="3 3"/>
           <line x1="20" y1="88" x2="510" y2="88" stroke="#E4E4E7" stroke-dasharray="3 3"/>
           <line x1="20" y1="140" x2="510" y2="140" stroke="#E4E4E7"/>
@@ -713,6 +759,7 @@ function renderNuevaEvaluacionWizard() {
     </div>
 
     <div class="card-lg">
+      <div class="wizard-progress-rail"><div class="wizard-progress-fill" style="width:${Math.round((wizard.step / 6) * 100)}%"></div></div>
       <div class="stepper-bar">${stepperHtml}</div>
       ${stepBody}
       ${footerNav}
@@ -2052,6 +2099,351 @@ document.addEventListener('click', (e) => {
   }
   pop.classList.remove('open');
 });
+
+/* =========================================================
+   3D ARCHITECTURAL CANVAS, ISOMETRIC 3D CHARTS & MOTION (70% LANDING)
+   ========================================================= */
+let hero3DStageIndex = 0;
+let hero3DInitialized = false;
+let hero3DMouse = { x: 0, y: 0, tx: 0, ty: 0 };
+let hero3DAutoTimer = null;
+
+const HERO_3D_STAGES = [
+  {
+    label: 'CAPA 01 · PREDIO Y COMUNA',
+    accent: '#3B82F6',
+    note: 'Identificación de dirección y comuna activa (Providencia, Las Condes, Santiago, Ñuñoa o Vitacura) sin inferencias inventadas.'
+  },
+  {
+    label: 'CAPA 02 · ACTIVIDAD COMERCIAL',
+    accent: '#0D9488',
+    note: 'Selección estructurada entre 17 giros comerciales en Gastronomía, Salud, Comercio y Servicios.'
+  },
+  {
+    label: 'CAPA 03 · VOLUMETRÍA E INMUEBLE',
+    accent: '#6366F1',
+    note: 'Superficie total, área de atención, destino comercial, recepción definitiva y régimen de copropiedad.'
+  },
+  {
+    label: 'CAPA 04 · RESPALDO DOCUMENTAL',
+    accent: '#2563EB',
+    note: 'Integración de CIP, Recepción Definitiva DOM y planos. Si falta un documento, el motor declara explícitamente la brecha.'
+  },
+  {
+    label: 'CAPA 05 · CRUCE NORMATIVO',
+    accent: '#10B981',
+    note: 'Contraste trazable frente a OGUC, Rentas Municipales y permisos sectoriales SEREMI con fuentes y fecha.'
+  },
+  {
+    label: 'CAPA 06 · PASAPORTE COMERCIAL ✓',
+    accent: '#10B981',
+    note: 'Emisión de expediente digital reutilizable en 4 estados claros e informe PDF listo con marca blanca.'
+  }
+];
+
+function selectHeroStage(idx, fromUser = true) {
+  hero3DStageIndex = idx % HERO_3D_STAGES.length;
+  const st = HERO_3D_STAGES[hero3DStageIndex];
+  document.querySelectorAll('#hero-stage-pills .stage-pill-btn').forEach((btn) => {
+    btn.classList.toggle('active', Number(btn.dataset.stage) === hero3DStageIndex);
+  });
+  const lbl = document.getElementById('hero-3d-layer-label');
+  const note = document.getElementById('hero-3d-stage-note');
+  if (lbl) lbl.textContent = st.label;
+  if (note) note.textContent = st.note;
+  if (fromUser && hero3DAutoTimer) {
+    clearInterval(hero3DAutoTimer);
+    hero3DAutoTimer = setInterval(() => selectHeroStage(hero3DStageIndex + 1, false), 5200);
+  }
+}
+
+function initHero3DScene() {
+  if (hero3DInitialized) return;
+  const canvas = document.getElementById('hero-3d-canvas');
+  if (!canvas) return;
+  hero3DInitialized = true;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  const wrap = canvas.parentElement;
+  const resize = () => {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const rect = wrap.getBoundingClientRect();
+    canvas.width = Math.max(300, Math.floor(rect.width * dpr));
+    canvas.height = Math.max(220, Math.floor(rect.height * dpr));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  };
+  resize();
+  window.addEventListener('resize', resize);
+
+  wrap.addEventListener('mousemove', (e) => {
+    const r = wrap.getBoundingClientRect();
+    hero3DMouse.tx = ((e.clientX - r.left) / r.width - 0.5) * 2;
+    hero3DMouse.ty = ((e.clientY - r.top) / r.height - 0.5) * 2;
+  });
+  wrap.addEventListener('mouseleave', () => {
+    hero3DMouse.tx = 0;
+    hero3DMouse.ty = 0;
+  });
+
+  hero3DAutoTimer = setInterval(() => {
+    if (!document.getElementById('shell-public').classList.contains('hidden')) {
+      selectHeroStage(hero3DStageIndex + 1, false);
+    }
+  }, 4600);
+
+  let t = 0;
+  const isoProject = (x, y, z, cx, cy, scale, yaw, pitch) => {
+    const cosY = Math.cos(yaw);
+    const sinY = Math.sin(yaw);
+    const rx = x * cosY - z * sinY;
+    const rz = x * sinY + z * cosY;
+    const sx = cx + rx * scale;
+    const sy = cy + (rz * pitch - y) * scale;
+    return { x: sx, y: sy, depth: rz };
+  };
+
+  const drawPrism = (cx, cy, scale, yaw, pitch, bx, bz, w, d, h, baseY, colors, glow) => {
+    const p = (dx, dy, dz) => isoProject(bx + dx, baseY + dy, bz + dz, cx, cy, scale, yaw, pitch);
+    const b0 = p(-w / 2, 0, -d / 2);
+    const b1 = p(w / 2, 0, -d / 2);
+    const b2 = p(w / 2, 0, d / 2);
+    const b3 = p(-w / 2, 0, d / 2);
+    const t0 = p(-w / 2, h, -d / 2);
+    const t1 = p(w / 2, h, -d / 2);
+    const t2 = p(w / 2, h, d / 2);
+    const t3 = p(-w / 2, h, d / 2);
+
+    const poly = (pts, fill, stroke) => {
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+      ctx.closePath();
+      if (fill) {
+        ctx.fillStyle = fill;
+        ctx.fill();
+      }
+      if (stroke) {
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = glow ? 1.25 : 0.85;
+        ctx.stroke();
+      }
+    };
+
+    poly([b3, b2, t2, t3], colors.front, colors.edge);
+    poly([b2, b1, t1, t2], colors.side, colors.edge);
+    poly([t0, t1, t2, t3], colors.top, colors.edge);
+  };
+
+  const loop = () => {
+    t += 0.014;
+    hero3DMouse.x += (hero3DMouse.tx - hero3DMouse.x) * 0.07;
+    hero3DMouse.y += (hero3DMouse.ty - hero3DMouse.y) * 0.07;
+
+    const w = wrap.clientWidth || 440;
+    const h = wrap.clientHeight || 270;
+    ctx.clearRect(0, 0, w, h);
+
+    const cx = w * 0.5;
+    const cy = h * 0.64;
+    const scale = Math.min(w, h) * 0.21;
+    const yaw = 0.62 + Math.sin(t * 0.45) * 0.14 + hero3DMouse.x * 0.28;
+    const pitch = 0.48 + hero3DMouse.y * 0.08;
+
+    // 1. 3D Architectural Ground Parcel Grid
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+    ctx.lineWidth = 0.8;
+    for (let g = -3; g <= 3; g++) {
+      const a = isoProject(g * 0.85, 0, -2.55, cx, cy, scale, yaw, pitch);
+      const b = isoProject(g * 0.85, 0, 2.55, cx, cy, scale, yaw, pitch);
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+
+      const c = isoProject(-2.55, 0, g * 0.85, cx, cy, scale, yaw, pitch);
+      const d = isoProject(2.55, 0, g * 0.85, cx, cy, scale, yaw, pitch);
+      ctx.beginPath();
+      ctx.moveTo(c.x, c.y);
+      ctx.lineTo(d.x, d.y);
+      ctx.stroke();
+    }
+
+    // 2. Orbiting Zoning Radar Ring on ground plane
+    const pulseR = 1.65 + Math.sin(t * 1.8) * 0.12;
+    ctx.beginPath();
+    for (let i = 0; i <= 48; i++) {
+      const ang = (i / 48) * Math.PI * 2;
+      const pt = isoProject(Math.cos(ang) * pulseR, 0.02, Math.sin(ang) * pulseR, cx, cy, scale, yaw, pitch);
+      if (i === 0) ctx.moveTo(pt.x, pt.y);
+      else ctx.lineTo(pt.x, pt.y);
+    }
+    ctx.strokeStyle = 'rgba(59, 130, 246, 0.42)';
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+
+    // 3. Surrounding context low-rise buildings (matte graphite)
+    const ctxCol = {
+      front: 'rgba(39, 39, 42, 0.72)',
+      side: 'rgba(24, 24, 27, 0.85)',
+      top: 'rgba(63, 63, 70, 0.75)',
+      edge: 'rgba(255, 255, 255, 0.11)'
+    };
+    drawPrism(cx, cy, scale, yaw, pitch, -1.65, -1.1, 0.82, 0.75, 0.58, 0, ctxCol, false);
+    drawPrism(cx, cy, scale, yaw, pitch, 1.55, -0.95, 0.78, 0.85, 0.82, 0, ctxCol, false);
+    drawPrism(cx, cy, scale, yaw, pitch, -1.45, 1.25, 0.72, 0.7, 0.44, 0, ctxCol, false);
+    drawPrism(cx, cy, scale, yaw, pitch, 1.5, 1.15, 0.68, 0.68, 0.52, 0, ctxCol, false);
+
+    // 4. Center Hero Commercial Building (3 animated architectural glass-graphite tiers)
+    const breathe = Math.sin(t * 1.6) * 0.06;
+    const stageH = 1.55 + (hero3DStageIndex * 0.08) + breathe;
+    const mainCol = {
+      front: 'rgba(37, 99, 235, 0.34)',
+      side: 'rgba(15, 23, 42, 0.82)',
+      top: 'rgba(96, 165, 250, 0.46)',
+      edge: 'rgba(147, 197, 253, 0.72)'
+    };
+    drawPrism(cx, cy, scale, yaw, pitch, 0, 0, 1.15, 1.15, 0.55, 0, {
+      front: 'rgba(30, 41, 59, 0.88)',
+      side: 'rgba(15, 23, 42, 0.94)',
+      top: 'rgba(51, 65, 85, 0.9)',
+      edge: 'rgba(148, 163, 184, 0.45)'
+    }, true);
+    drawPrism(cx, cy, scale, yaw, pitch, 0, 0, 0.92, 0.92, stageH, 0.56, mainCol, true);
+
+    // Floating verification cap (Emerald / Cobalt glow)
+    const capFloat = 0.56 + stageH + 0.24 + Math.sin(t * 2.2) * 0.07;
+    drawPrism(cx, cy, scale, yaw, pitch, 0, 0, 0.76, 0.76, 0.12, capFloat, {
+      front: 'rgba(16, 185, 129, 0.5)',
+      side: 'rgba(13, 148, 136, 0.68)',
+      top: 'rgba(110, 231, 183, 0.62)',
+      edge: 'rgba(167, 243, 208, 0.9)'
+    }, true);
+
+    // 5. Floating Telemetry Nodes (CIP, DOM, SEREMI, OGUC)
+    const pins = [
+      { x: -1.15, y: 1.55, z: -0.6, tag: 'CIP', col: '#60A5FA' },
+      { x: 1.25, y: 1.8, z: -0.35, tag: 'DOM', col: '#34D399' },
+      { x: -1.05, y: 1.05, z: 0.95, tag: 'OGUC', col: '#818CF8' },
+      { x: 1.12, y: 1.25, z: 0.85, tag: 'SEREMI', col: '#34D399' }
+    ];
+    pins.forEach((pin, idx) => {
+      const bob = Math.sin(t * 2 + idx * 1.4) * 0.09;
+      const pt = isoProject(pin.x, pin.y + bob, pin.z, cx, cy, scale, yaw, pitch);
+      const anchor = isoProject(pin.x * 0.45, 0.9, pin.z * 0.45, cx, cy, scale, yaw, pitch);
+      ctx.beginPath();
+      ctx.moveTo(anchor.x, anchor.y);
+      ctx.lineTo(pt.x, pt.y);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 3.2, 0, Math.PI * 2);
+      ctx.fillStyle = pin.col;
+      ctx.fill();
+
+      ctx.font = '500 9px "JetBrains Mono", monospace';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.fillText(pin.tag, pt.x + 7, pt.y + 3);
+    });
+
+    requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
+}
+
+function renderIsoCommunesChart() {
+  const stage = document.getElementById('iso-communes-stage');
+  if (!stage || !BOOT) return;
+  const palettes = [
+    { top: '#2563eb', bot: '#18181b', side: '#1e3a8a', cap: '#60a5fa', h: 148, rules: 'PRC + 17 giros + OGUC' },
+    { top: '#0d9488', bot: '#18181b', side: '#115e59', cap: '#5eead4', h: 142, rules: 'PRC + 17 giros + OGUC' },
+    { top: '#4f46e5', bot: '#18181b', side: '#312e81', cap: '#818cf8', h: 136, rules: 'PRC + 17 giros + Patrimonio' },
+    { top: '#0284c7', bot: '#18181b', side: '#0c4a6e', cap: '#38bdf8', h: 126, rules: 'PRC + 17 giros + OGUC' },
+    { top: '#3f3f46', bot: '#111113', side: '#18181b', cap: '#a1a1aa', h: 120, rules: 'PRC + 17 giros + OGUC' }
+  ];
+
+  stage.innerHTML = BOOT.communes
+    .map((c, idx) => {
+      const p = palettes[idx % palettes.length];
+      return `
+        <div class="iso-col"
+             onmouseenter="setIsoHoverDetail('${escapeHtml(c.name)} · ${escapeHtml(p.rules)} · Cobertura comercial activa')"
+             onclick="wizard = createInitialWizardState(); wizard.communeId='${escapeHtml(c.id)}'; openWorkspace('nueva')">
+          <span class="iso-val">17</span>
+          <div class="iso-pillar-wrap" style="--bar-h:${p.h}px;--c-top:${p.top};--c-bot:${p.bot};--c-side:${p.side};--c-cap:${p.cap}">
+            <div class="iso-face iso-front"></div>
+            <div class="iso-face iso-side"></div>
+            <div class="iso-face iso-top"></div>
+          </div>
+          <span class="iso-lbl">${escapeHtml(c.name)}</span>
+        </div>`;
+    })
+    .join('');
+}
+
+function setIsoHoverDetail(text) {
+  const el = document.getElementById('iso-hover-detail');
+  if (el) el.textContent = text;
+}
+
+function init3DInteractions() {
+  // 1. 3D Cursor Tilt & Spotlight Glare
+  document.querySelectorAll('.tilt-3d').forEach((card) => {
+    if (card.dataset.tiltBound === '1') return;
+    card.dataset.tiltBound = '1';
+    card.addEventListener('mousemove', (e) => {
+      const rect = card.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      const rx = ((y / rect.height) - 0.5) * -7;
+      const ry = ((x / rect.width) - 0.5) * 7;
+      card.style.setProperty('--mx', `${x}px`);
+      card.style.setProperty('--my', `${y}px`);
+      card.style.transform = `perspective(1000px) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg) translateY(-3px)`;
+    });
+    card.addEventListener('mouseleave', () => {
+      card.style.transform = '';
+    });
+  });
+
+  // 2. Scroll Reveal Choreography
+  const revealEls = document.querySelectorAll('.reveal-up');
+  if ('IntersectionObserver' in window) {
+    const io = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            entry.target.classList.add('is-visible');
+            io.unobserve(entry.target);
+          }
+        });
+      },
+      { threshold: 0.1 }
+    );
+    revealEls.forEach((el) => io.observe(el));
+  } else {
+    revealEls.forEach((el) => el.classList.add('is-visible'));
+  }
+
+  // 3. Smooth Counter Animation on Hero Stats
+  document.querySelectorAll('[data-count-to]').forEach((el) => {
+    if (el.dataset.counted === '1') return;
+    el.dataset.counted = '1';
+    const target = Number(el.dataset.countTo || 0);
+    const start = performance.now();
+    const dur = 900;
+    const step = (now) => {
+      const p = Math.min(1, (now - start) / dur);
+      const eased = 1 - Math.pow(1 - p, 3);
+      el.textContent = String(Math.max(1, Math.round(target * eased)));
+      if (p < 1) requestAnimationFrame(step);
+      else el.textContent = String(target);
+    };
+    requestAnimationFrame(step);
+  });
+}
 
 window.addEventListener('DOMContentLoaded', () => {
   initApp().catch((err) => {

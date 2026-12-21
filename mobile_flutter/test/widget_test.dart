@@ -5,7 +5,7 @@ import 'package:localcheck_app/main.dart';
 void main() {
   testWidgets('LOCALCHECK White & Graphite workspace renders cleanly with zero fake records', (WidgetTester tester) async {
     await tester.pumpWidget(const LocalCheckApp());
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 400));
 
     expect(find.text('LOCAL'), findsOneWidget);
     expect(find.text('CHECK'), findsOneWidget);

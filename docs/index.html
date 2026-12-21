@@ -61,11 +61,11 @@
           </p>
 
           <div style="display:flex;flex-wrap:wrap;gap:10px">
-            <button type="button" class="btn btn-white btn-lg" onclick="openWorkspace('nueva')">
+            <button type="button" class="btn btn-white btn-lg btn-shimmer" onclick="openWorkspace('nueva')">
               Evaluar una propiedad →
             </button>
-            <button type="button" class="btn btn-dark-ghost btn-lg" onclick="openPublicSection('como-funciona')">
-              Conocer cómo funciona ↗
+            <button type="button" class="btn btn-dark-ghost btn-lg" onclick="openPublicSection('inteligencia-3d')">
+              Explorar motor 3D ↗
             </button>
           </div>
 
@@ -79,46 +79,142 @@
           </p>
 
           <div class="hero-stats-strip">
-            <div><span>COMUNAS</span><strong>5</strong></div>
-            <div><span>ACTIVIDADES</span><strong>17</strong></div>
-            <div><span>ETAPAS</span><strong>6</strong></div>
+            <div><span>COMUNAS</span><strong data-count-to="5">5</strong></div>
+            <div><span>ACTIVIDADES</span><strong data-count-to="17">17</strong></div>
+            <div><span>ETAPAS</span><strong data-count-to="6">6</strong></div>
           </div>
         </div>
 
-        <!-- TARJETA RUTA DE EVALUACIÓN -->
-        <div class="hero-route-card">
-          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">
-            <span class="eyebrow" style="color:rgba(255,255,255,0.55)">RUTA DE EVALUACIÓN</span>
-            <span style="font-family:var(--font-mono);font-size:9.5px;letter-spacing:0.16em;padding:3px 10px;border-radius:999px;border:1px solid rgba(255,255,255,0.2);color:rgba(255,255,255,0.8)">METODOLOGÍA</span>
+        <!-- ESCENARIO 3D INTERACTIVO: MOTOR ARQUITECTÓNICO + RUTA DE 6 ETAPAS -->
+        <div class="hero-3d-stage tilt-3d tilt-3d-dark">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
+            <span class="eyebrow" style="color:rgba(255,255,255,0.62)">MODELO 3D DE FACTIBILIDAD</span>
+            <span style="font-family:var(--font-mono);font-size:9.5px;letter-spacing:0.15em;padding:3px 10px;border-radius:999px;border:1px solid rgba(96,165,250,0.4);background:rgba(37,99,235,0.16);color:#bfdbfe">INTERACTIVO</span>
           </div>
 
-          <div class="route-step-row">
-            <div><span style="font-family:var(--font-mono);font-size:11px;color:rgba(255,255,255,0.45);margin-right:10px">01</span><strong>Dirección</strong><div style="font-size:12px;color:rgba(255,255,255,0.55);margin-left:26px">Comuna y región del inmueble</div></div>
-            <span style="color:rgba(255,255,255,0.3)">—</span>
-          </div>
-          <div class="route-step-row">
-            <div><span style="font-family:var(--font-mono);font-size:11px;color:rgba(255,255,255,0.45);margin-right:10px">02</span><strong>Actividad</strong><div style="font-size:12px;color:rgba(255,255,255,0.55);margin-left:26px">Giro comercial que se quiere desarrollar</div></div>
-            <span style="color:rgba(255,255,255,0.3)">—</span>
-          </div>
-          <div class="route-step-row">
-            <div><span style="font-family:var(--font-mono);font-size:11px;color:rgba(255,255,255,0.45);margin-right:10px">03</span><strong>Inmueble</strong><div style="font-size:12px;color:rgba(255,255,255,0.55);margin-left:26px">Superficie, destino y recepción</div></div>
-            <span style="color:rgba(255,255,255,0.3)">—</span>
-          </div>
-          <div class="route-step-row">
-            <div><span style="font-family:var(--font-mono);font-size:11px;color:rgba(255,255,255,0.45);margin-right:10px">04</span><strong>Documentos</strong><div style="font-size:12px;color:rgba(255,255,255,0.55);margin-left:26px">CIP, planos y certificados</div></div>
-            <span style="color:rgba(255,255,255,0.3)">—</span>
-          </div>
-          <div class="route-step-row">
-            <div><span style="font-family:var(--font-mono);font-size:11px;color:rgba(255,255,255,0.45);margin-right:10px">05</span><strong>Evaluación</strong><div style="font-size:12px;color:rgba(255,255,255,0.55);margin-left:26px">Reglas, fuentes y documentos</div></div>
-            <span style="color:rgba(255,255,255,0.3)">—</span>
-          </div>
-          <div class="route-step-row">
-            <div><span style="font-family:var(--font-mono);font-size:11px;color:#fff;margin-right:10px">06</span><strong>Resultado</strong><div style="font-size:12px;color:rgba(255,255,255,0.7);margin-left:26px">Pasaporte comercial del inmueble</div></div>
-            <span style="color:#fff">✓</span>
+          <div class="hero-3d-canvas-wrap">
+            <canvas id="hero-3d-canvas" aria-label="Visualización 3D isométrica de evaluación comercial"></canvas>
+            <div class="hero-3d-hud">
+              <span class="hud-chip"><span class="dot-c"></span><span id="hero-3d-layer-label">CAPA 01 · PREDIO Y COMUNA</span></span>
+              <span class="hud-chip"><span class="dot-e"></span><span>4 ESTADOS</span></span>
+            </div>
           </div>
 
-          <div style="margin-top:16px;padding:12px 14px;border-radius:12px;border:1px solid rgba(255,255,255,0.12);background:rgba(255,255,255,0.04);font-size:11.5px;color:rgba(255,255,255,0.65)">
-            Evaluación preliminar. No es una autorización municipal ni reemplaza certificados oficiales.
+          <div class="hero-stage-pills" id="hero-stage-pills">
+            <button type="button" class="stage-pill-btn active" data-stage="0" onclick="selectHeroStage(0)"><span class="num">01</span><span>Dirección</span></button>
+            <button type="button" class="stage-pill-btn" data-stage="1" onclick="selectHeroStage(1)"><span class="num">02</span><span>Actividad</span></button>
+            <button type="button" class="stage-pill-btn" data-stage="2" onclick="selectHeroStage(2)"><span class="num">03</span><span>Inmueble</span></button>
+            <button type="button" class="stage-pill-btn" data-stage="3" onclick="selectHeroStage(3)"><span class="num">04</span><span>Documentos</span></button>
+            <button type="button" class="stage-pill-btn" data-stage="4" onclick="selectHeroStage(4)"><span class="num">05</span><span>Normativa</span></button>
+            <button type="button" class="stage-pill-btn" data-stage="5" onclick="selectHeroStage(5)"><span class="num">06</span><span>Pasaporte ✓</span></button>
+          </div>
+
+          <div id="hero-3d-stage-note" style="padding:10px 13px;border-radius:10px;border:1px solid rgba(255,255,255,0.11);background:rgba(255,255,255,0.04);font-size:11.5px;color:rgba(255,255,255,0.72)">
+            Evaluación preliminar trazable por fuentes oficiales. No es una autorización municipal ni reemplaza certificados DOM.
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- CINTA ANIMADA DE COBERTURA Y MARCOS OFICIALES -->
+    <div class="marquee-band" aria-label="Cobertura activa">
+      <div class="marquee-track">
+        <span class="marquee-item"><span class="marquee-dot"></span>PROVIDENCIA · PRC ACTIVO</span>
+        <span class="marquee-item"><span class="marquee-dot em"></span>LAS CONDES · PRC ACTIVO</span>
+        <span class="marquee-item"><span class="marquee-dot in"></span>SANTIAGO · PRC ACTIVO</span>
+        <span class="marquee-item"><span class="marquee-dot"></span>ÑUÑOA · PRC ACTIVO</span>
+        <span class="marquee-item"><span class="marquee-dot em"></span>VITACURA · PRC ACTIVO</span>
+        <span class="marquee-item"><span class="marquee-dot in"></span>17 GIROS COMERCIALES</span>
+        <span class="marquee-item"><span class="marquee-dot"></span>OGUC · DS 47</span>
+        <span class="marquee-item"><span class="marquee-dot em"></span>SEREMI DE SALUD · DS 977</span>
+        <span class="marquee-item"><span class="marquee-dot in"></span>LEY DE RENTAS · DL 3.063</span>
+        <!-- Duplicado para bucle continuo -->
+        <span class="marquee-item"><span class="marquee-dot"></span>PROVIDENCIA · PRC ACTIVO</span>
+        <span class="marquee-item"><span class="marquee-dot em"></span>LAS CONDES · PRC ACTIVO</span>
+        <span class="marquee-item"><span class="marquee-dot in"></span>SANTIAGO · PRC ACTIVO</span>
+        <span class="marquee-item"><span class="marquee-dot"></span>ÑUÑOA · PRC ACTIVO</span>
+        <span class="marquee-item"><span class="marquee-dot em"></span>VITACURA · PRC ACTIVO</span>
+        <span class="marquee-item"><span class="marquee-dot in"></span>17 GIROS COMERCIALES</span>
+        <span class="marquee-item"><span class="marquee-dot"></span>OGUC · DS 47</span>
+        <span class="marquee-item"><span class="marquee-dot em"></span>SEREMI DE SALUD · DS 977</span>
+        <span class="marquee-item"><span class="marquee-dot in"></span>LEY DE RENTAS · DL 3.063</span>
+      </div>
+    </div>
+
+    <!-- VISUALIZACIÓN 3D: COBERTURA ISOMÉTRICA + PASAPORTE EN CAPAS -->
+    <section class="pub-section reveal-up" id="inteligencia-3d">
+      <div class="pub-container">
+        <div class="eyebrow" style="color:var(--cobalt)">ARQUITECTURA VISUAL 3D</div>
+        <h2 class="h-section">Cobertura territorial y expediente estructurado en capas verificables.</h2>
+        <p style="font-size:14.5px;color:var(--graphite-500);max-width:660px;margin:0">
+          Cada consulta integra criterios de la comuna, el giro comercial y los certificados aportados en un formato claro para equipos comerciales y directorios.
+        </p>
+
+        <div class="viz-3d-grid">
+          <!-- GRÁFICA 3D ISOMÉTRICA DE LAS 5 COMUNAS -->
+          <div class="iso-chart-card tilt-3d">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px">
+              <div>
+                <div class="eyebrow">COBERTURA COMUNAL 3D</div>
+                <h3 style="font-family:var(--font-heading);font-size:18px;font-weight:500;margin:4px 0 2px">5 comunas activas · 17 actividades</h3>
+                <p id="iso-hover-detail" style="font-size:12px;color:var(--graphite-500);margin:0">Pasa el cursor sobre cada columna 3D para revisar el alcance normativo de la comuna.</p>
+              </div>
+              <span class="status-pill st-FAVORABLE">Cobertura RM</span>
+            </div>
+
+            <div class="iso-stage" id="iso-communes-stage"></div>
+
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px;padding-top:12px;border-top:1px solid var(--border);font-size:11.5px;color:var(--graphite-500)">
+              <span>Categorías: Gastronomía · Salud · Comercio · Servicios</span>
+              <button type="button" class="btn btn-ghost" style="height:28px;padding:0 10px;font-size:11.5px;color:var(--cobalt)" onclick="openWorkspace('nueva')">Evaluar comuna →</button>
+            </div>
+          </div>
+
+          <!-- PASAPORTE DIGITAL EN 3 CAPAS 3D -->
+          <div class="passport-3d-scene tilt-3d tilt-3d-dark">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <div>
+                <div class="eyebrow" style="color:#93c5fd">ESTRUCTURA DEL PASAPORTE</div>
+                <h3 style="font-family:var(--font-heading);font-size:18px;font-weight:500;margin:4px 0 0;color:#fff">Expediente reutilizable en 3 capas</h3>
+              </div>
+              <span style="font-family:var(--font-mono);font-size:9.5px;padding:3px 9px;border-radius:999px;background:rgba(16,185,129,0.18);border:1px solid rgba(16,185,129,0.45);color:#6ee7b7">TRAZABLE</span>
+            </div>
+
+            <div class="passport-stack-3d" aria-hidden="true">
+              <div class="p3d-layer p3d-back">
+                <div style="font-family:var(--font-mono);font-size:9px;letter-spacing:0.16em;color:#c7d2fe">CAPA 03 · PERMISOS SECTORIALES</div>
+              </div>
+              <div class="p3d-layer p3d-mid">
+                <div style="font-family:var(--font-mono);font-size:9px;letter-spacing:0.16em;color:#99f6e4">CAPA 02 · RESGUARDO DOCUMENTAL (CIP / DOM)</div>
+              </div>
+              <div class="p3d-layer p3d-front">
+                <div style="display:flex;justify-content:space-between;align-items:center">
+                  <div style="display:flex;align-items:center;gap:8px">
+                    <img src="/assets/localcheck-logo-round.png" alt="LOCALCHECK" style="width:24px;height:24px;border-radius:50%;border:1px solid rgba(255,255,255,0.25)" />
+                    <span style="font-family:var(--font-mono);font-size:10px;letter-spacing:0.16em;color:#e4e4e7">PASAPORTE COMERCIAL</span>
+                  </div>
+                  <span style="font-family:var(--font-mono);font-size:10px;color:#93c5fd">PAS-2026-XXXX</span>
+                </div>
+                <div>
+                  <div style="font-family:var(--font-heading);font-size:15px;font-weight:500;color:#ffffff">Diagnóstico en 4 estados oficiales</div>
+                  <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">
+                    <span class="status-pill st-FAVORABLE">Favorable</span>
+                    <span class="status-pill st-CONDICIONADO">Condicionado</span>
+                    <span class="status-pill st-INCOMPATIBLE">Incompatible</span>
+                    <span class="status-pill st-INSUFICIENTE">Insuficiente</span>
+                  </div>
+                </div>
+                <div style="display:flex;justify-content:space-between;font-family:var(--font-mono);font-size:9.5px;color:rgba(255,255,255,0.58)">
+                  <span>FUENTES · FECHA · EVIDENCIA</span>
+                  <span>PDF MARCA BLANCA</span>
+                </div>
+              </div>
+            </div>
+
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:11.5px;color:rgba(255,255,255,0.68)">
+              <span>Comparte un enlace limpio con arrendatarios sin rehacer la investigación.</span>
+              <button type="button" class="btn btn-white" style="height:32px;padding:0 12px;font-size:11.5px" onclick="openWorkspace('pasaportes')">Crear pasaporte →</button>
+            </div>
           </div>
         </div>
       </div>
@@ -169,36 +265,36 @@
     </section>
 
     <!-- SOLUCIONES: TRES HERRAMIENTAS EN UNA -->
-    <section class="pub-section-muted" id="soluciones">
+    <section class="pub-section-muted reveal-up" id="soluciones">
       <div class="pub-container">
-        <div class="eyebrow">SOLUCIONES</div>
+        <div class="eyebrow" style="color:var(--emerald)">SOLUCIONES</div>
         <h2 class="h-section">Tres herramientas diseñadas para la decisión inmobiliaria comercial.</h2>
 
         <div class="grid-3" style="margin-top:32px">
-          <div class="card-lg card-hover">
+          <div class="card-lg card-hover tilt-3d">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px">
-              <div style="width:40px;height:40px;border-radius:11px;background:var(--graphite-900);color:#fff;display:grid;place-items:center">⊕</div>
-              <span class="eyebrow">01</span>
+              <div class="exec-icon-badge cobalt">⊕</div>
+              <span class="eyebrow" style="color:var(--cobalt)">01</span>
             </div>
             <h3 style="font-family:var(--font-heading);font-size:17px;font-weight:500;margin:0 0 8px">Evaluador de factibilidad comercial</h3>
             <p style="font-size:13px;color:var(--graphite-500);margin:0 0 18px">Cruza antecedentes del inmueble, giro comercial, requisitos municipales y permisos sanitarios o sectoriales con fuentes explícitas.</p>
             <button type="button" class="btn btn-outline" onclick="openWorkspace('nueva')">Iniciar evaluación →</button>
           </div>
 
-          <div class="card-lg card-hover">
+          <div class="card-lg card-hover tilt-3d">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px">
-              <div style="width:40px;height:40px;border-radius:11px;background:var(--graphite-900);color:#fff;display:grid;place-items:center">❐</div>
-              <span class="eyebrow">02</span>
+              <div class="exec-icon-badge emerald">❐</div>
+              <span class="eyebrow" style="color:var(--emerald)">02</span>
             </div>
             <h3 style="font-family:var(--font-heading);font-size:17px;font-weight:500;margin:0 0 8px">Pasaporte comercial del inmueble</h3>
             <p style="font-size:13px;color:var(--graphite-500);margin:0 0 18px">Expediente digital vivo por propiedad. Evita investigar el mismo local desde cero cada vez que consulta un nuevo interesado.</p>
             <button type="button" class="btn btn-outline" onclick="openWorkspace('pasaportes')">Ver pasaportes →</button>
           </div>
 
-          <div class="card-lg card-hover">
+          <div class="card-lg card-hover tilt-3d">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px">
-              <div style="width:40px;height:40px;border-radius:11px;background:var(--graphite-900);color:#fff;display:grid;place-items:center">⇄</div>
-              <span class="eyebrow">03</span>
+              <div class="exec-icon-badge indigo">⇄</div>
+              <span class="eyebrow" style="color:var(--indigo)">03</span>
             </div>
             <h3 style="font-family:var(--font-heading);font-size:17px;font-weight:500;margin:0 0 8px">Comparador de ubicaciones</h3>
             <p style="font-size:13px;color:var(--graphite-500);margin:0 0 18px">Contrasta hasta diez propiedades bajo la misma actividad comercial con antecedentes verificables y cero puntajes inventados.</p>
