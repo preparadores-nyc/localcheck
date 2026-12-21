@@ -1,0 +1,17 @@
+{
+  "name": "localcheck",
+  "version": "1.0.0",
+  "description": "LOCALCHECK — Pasaporte de Factibilidad Comercial B2B SaaS (Evaluador normativo por dirección, Pasaporte Comercial reutilizable del inmueble, Comparador de 10 ubicaciones, Marca Blanca e Informes PDF profesionales para Chile).",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2"
+  }
+}

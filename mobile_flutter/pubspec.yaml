@@ -1,0 +1,39 @@
+name: localcheck_app
+description: "LOCALCHECK — Pasaporte de Factibilidad Comercial B2B SaaS (Android & iPhone). Evaluador normativo por dirección, Pasaporte reutilizable y Comparador de 10 ubicaciones."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.4.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  http: ^1.2.2
+  shared_preferences: ^2.3.2
+  google_sign_in: ^6.2.2
+  sign_in_with_apple: ^6.1.4
+  url_launcher: ^6.3.1
+  device_preview: ^1.2.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+  flutter_launcher_icons: ^0.14.1
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/logo_localcheck.png
+    - assets/localcheck_banner.png
+
+flutter_launcher_icons:
+  android: true
+  ios: true
+  image_path: "assets/logo_localcheck.png"
+  adaptive_icon_background: "#11110F"
+  adaptive_icon_foreground: "assets/logo_localcheck.png"
+  remove_alpha_ios: true
+  background_color_ios: "#11110F"

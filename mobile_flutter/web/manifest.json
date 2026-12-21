@@ -1,0 +1,19 @@
+{
+    "name": "localcheck_app",
+    "short_name": "localcheck_app",
+    "start_url": ".",
+    "display": "standalone",
+    "background_color": "#11110F",
+    "theme_color": "#FFD21A",
+    "description": "LOCALCHECK: factibilidad comercial, documentos y ubicaciones en una sola vista.",
+    "orientation": "portrait-primary",
+    "prefer_related_applications": false,
+    "icons": [
+        {
+            "src": "localcheck-logo.png",
+            "sizes": "any",
+            "type": "image/png",
+            "purpose": "any maskable"
+        }
+    ]
+}
