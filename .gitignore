@@ -1,0 +1,12 @@
+node_modules/
+data/*.runtime.json
+.env
+mobile_flutter/android/local.properties
+mobile_flutter/android/key.properties
+*.jks
+*.keystore
+mobile_flutter/.dart_tool/
+mobile_flutter/build/
+mobile_flutter/.flutter-plugins
+mobile_flutter/.flutter-plugins-dependencies
+*.log

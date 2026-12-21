@@ -1,0 +1,6 @@
+node_modules
+mobile_flutter
+.git
+.github
+data/*.runtime.json
+*.log

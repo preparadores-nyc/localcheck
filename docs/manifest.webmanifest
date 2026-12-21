@@ -1,0 +1,18 @@
+{
+  "name": "LOCALCHECK — Pasaporte de Factibilidad Comercial",
+  "short_name": "LOCALCHECK",
+  "description": "Seguridad documental para decisiones inmobiliarias comerciales en Chile. Evaluador de factibilidad, Pasaporte Comercial reutilizable y Comparador de ubicaciones.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#11110F",
+  "theme_color": "#FFD21A",
+  "lang": "es-CL",
+  "icons": [
+    {
+      "src": "/assets/localcheck-logo-square.png",
+      "sizes": "any",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
