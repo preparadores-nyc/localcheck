@@ -3,151 +3,321 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#11110F" />
-  <title>LOCALCHECK | Revisa un local antes de arrendar</title>
-  <meta name="description" content="Revisa documentos, uso comercial y condiciones de un local antes de tomar una decisión. Compara ubicaciones y comparte un resumen claro." />
+  <meta name="theme-color" content="#0B0B0A" />
+  <title>LOCALCHECK — Revisa si un local sirve para tu negocio antes de arrendar</title>
+  <meta name="description" content="Conoce en palabras simples qué negocios pueden funcionar en un local, qué obstáculos revisar y qué documentos pedir antes de firmar un arriendo o compra." />
+  <link rel="icon" type="image/png" href="/assets/localcheck-logo-square.png" />
+  <link rel="apple-touch-icon" href="/assets/localcheck-logo-square.png" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
+  <!-- BARRA SUPERIOR CON MENÚ DE 3 LÍNEAS -->
   <header class="topbar">
     <div class="topbar-inner">
-      <button class="menu-toggle" type="button" aria-label="Abrir menú" aria-controls="client-navigation" aria-expanded="false" onclick="toggleClientMenu()">
-        <span></span><span></span><span></span>
-      </button>
-      <a href="#propuesta" class="brand" onclick="switchTab('landing'); return false;">
-        <img class="brand-logo" src="/assets/localcheck-logo-round.png" alt="LOCALCHECK" />
-        <div>
-          <span class="brand-title">LOCALCHECK</span>
-          <span class="brand-sub">Revisa antes de arrendar</span>
-        </div>
-      </a>
+      <div class="topbar-left">
+        <button
+          class="menu-toggle"
+          type="button"
+          aria-label="Abrir menú principal de 3 líneas"
+          aria-controls="side-drawer"
+          aria-expanded="false"
+          onclick="toggleDrawer()"
+        >
+          <span class="burger-lines" aria-hidden="true">
+            <span></span><span></span><span></span>
+          </span>
+          <span class="menu-label-text">Menú</span>
+        </button>
 
-      <nav class="nav-tabs" id="client-navigation" aria-label="Menú principal">
-        <div class="drawer-heading"><span>Explora LOCALCHECK</span><button type="button" aria-label="Cerrar menú" onclick="toggleClientMenu(false)">×</button></div>
-        <div class="nav-menu-item"><button class="nav-tab active" data-tab="landing" onclick="switchTab('landing')">Inicio</button></div>
-        <div class="nav-menu-item"><button class="nav-tab" data-tab="evaluador" onclick="switchTab('evaluador')">Revisar un local</button></div>
-        <div class="nav-menu-item"><button class="nav-tab" data-tab="pasaportes" onclick="switchTab('pasaportes')">Mis propiedades <span id="nav-passport-count">5</span></button></div>
-        <div class="nav-menu-item"><button class="nav-tab" data-tab="comparador" onclick="switchTab('comparador')">Comparar ubicaciones</button></div>
-        <a class="nav-tab nav-link" href="/privacidad.html">Privacidad</a>
-        <a class="nav-tab nav-link" href="/terminos.html">Términos de uso</a>
+        <a href="#inicio" class="brand" onclick="switchTab('landing'); return false;">
+          <img class="brand-logo" src="/assets/localcheck-logo-round.png" alt="Logo LOCALCHECK" />
+          <div>
+            <span class="brand-title">LOCALCHECK</span>
+            <span class="brand-sub">Pasaporte de Factibilidad Comercial</span>
+          </div>
+        </a>
+      </div>
+
+      <nav class="quick-nav" aria-label="Accesos rápidos">
+        <button class="quick-pill active" data-tab="landing" onclick="switchTab('landing')">Inicio</button>
+        <button class="quick-pill" data-tab="evaluador" onclick="switchTab('evaluador')">Revisar un local</button>
+        <button class="quick-pill" data-tab="pasaportes" onclick="switchTab('pasaportes')">
+          Mis locales (<span id="top-passport-count">0</span>)
+        </button>
+        <button class="quick-pill" data-tab="comparador" onclick="switchTab('comparador')">Comparar opciones</button>
+        <button class="quick-pill" data-tab="personalizar" onclick="switchTab('personalizar')">Personalizar informes</button>
+        <button class="quick-pill" data-tab="planes" onclick="switchTab('planes')">Planes</button>
       </nav>
 
-      <button class="user-btn" id="account-btn" onclick="openAccountModal()">Ayuda de LOCALCHECK</button>
+      <div class="topbar-right">
+        <button
+          type="button"
+          class="guide-trigger-btn"
+          onclick="switchTab('guia')"
+          title="Aprende en palabras simples qué significa cada documento"
+        >
+          <span>?</span>
+          <span class="guide-text">Guía fácil</span>
+        </button>
+      </div>
     </div>
   </header>
-  <button class="menu-scrim" type="button" aria-label="Cerrar menú" tabindex="-1" onclick="toggleClientMenu(false)"></button>
 
+  <!-- MENÚ LATERAL ORDENADO DE 3 LÍNEAS CON AYUDA (?) EN CADA OPCIÓN -->
+  <div class="drawer-scrim" onclick="toggleDrawer(false)" aria-hidden="true"></div>
+  <aside class="side-drawer" id="side-drawer" aria-label="Menú lateral de navegación">
+    <div class="drawer-top">
+      <div class="drawer-brand">
+        <img src="/assets/localcheck-logo-square.png" alt="LOCALCHECK App" />
+        <div>
+          <strong style="display:block;letter-spacing:0.07em;font-size:15px">LOCALCHECK</strong>
+          <span style="font-size:11.5px;color:#c7c4b8">Navegación paso a paso</span>
+        </div>
+      </div>
+      <button type="button" class="drawer-close" aria-label="Cerrar menú lateral" onclick="toggleDrawer(false)">×</button>
+    </div>
+
+    <div class="drawer-intro">
+      Toca cualquier sección para avanzar en orden, o presiona el botón <strong>?</strong> al costado para saber en palabras simples para qué sirve.
+    </div>
+
+    <nav class="drawer-nav">
+      <div class="drawer-item-row">
+        <button class="drawer-btn active" data-tab="landing" onclick="switchTab('landing')">
+          <span><span class="drawer-step-num">0</span>Inicio y resumen</span>
+        </button>
+        <button type="button" class="help-q" data-help-title="Inicio y resumen" data-help="Muestra de un vistazo cómo funciona LOCALCHECK, qué significan los 4 resultados posibles y por dónde empezar.">?</button>
+      </div>
+
+      <div class="drawer-item-row">
+        <button class="drawer-btn" data-tab="evaluador" onclick="switchTab('evaluador')">
+          <span><span class="drawer-step-num">1</span>Revisar un local</span>
+        </button>
+        <button type="button" class="help-q" data-help-title="1. Revisar un local" data-help="Aquí ingresas la dirección de una propiedad, el negocio que quieres abrir y los papeles que tienes. Te diremos qué sirve, qué falta y qué cuidados tomar antes de firmar.">?</button>
+      </div>
+
+      <div class="drawer-item-row">
+        <button class="drawer-btn" data-tab="pasaportes" onclick="switchTab('pasaportes')">
+          <span><span class="drawer-step-num">2</span>Mis locales guardados (<span id="drawer-passport-count">0</span>)</span>
+        </button>
+        <button type="button" class="help-q" data-help-title="2. Mis locales guardados" data-help="Cada local que revisas queda guardado aquí en tu dispositivo como una carpeta ordenada. Así no tienes que empezar de cero cuando te envían un documento nuevo y puedes descargar su informe en PDF.">?</button>
+      </div>
+
+      <div class="drawer-item-row">
+        <button class="drawer-btn" data-tab="comparador" onclick="switchTab('comparador')">
+          <span><span class="drawer-step-num">3</span>Comparar hasta 10 locales</span>
+        </button>
+        <button type="button" class="help-q" data-help-title="3. Comparar ubicaciones" data-help="Si estás dudando entre varios locales para abrir tu negocio o sucursal, ponlos lado a lado aquí. El sistema los ordena según papeles al día, facilidad de apertura y costo en UF.">?</button>
+      </div>
+
+      <div class="drawer-item-row">
+        <button class="drawer-btn" data-tab="personalizar" onclick="switchTab('personalizar')">
+          <span><span class="drawer-step-num">4</span>Personalizar mis informes</span>
+        </button>
+        <button type="button" class="help-q" data-help-title="4. Personalizar informes" data-help="Si eres corredor de propiedades o inmobiliaria, escribe aquí tu nombre, empresa, teléfono y correo para que aparezcan en el encabezado de los informes PDF que entregues a tus clientes.">?</button>
+      </div>
+
+      <div class="drawer-item-row">
+        <button class="drawer-btn" data-tab="planes" onclick="switchTab('planes')">
+          <span><span class="drawer-step-num">5</span>Planes y tarifas</span>
+        </button>
+        <button type="button" class="help-q" data-help-title="5. Planes y tarifas" data-help="Revisa los valores transparentes para evaluar un local puntual, manejar una cartera mensual de propiedades o pedir que un especialista revise tus documentos.">?</button>
+      </div>
+
+      <div class="drawer-item-row">
+        <button class="drawer-btn" data-tab="guia" onclick="switchTab('guia')">
+          <span><span class="drawer-step-num">6</span>Diccionario fácil (Sin tecnicismos)</span>
+        </button>
+        <button type="button" class="help-q" data-help-title="6. Diccionario fácil" data-help="¿No sabes qué es un CIP, una Recepción Definitiva o la SEREMI? Aquí te explicamos cada documento en lenguaje cotidiano y dónde se pide.">?</button>
+      </div>
+    </nav>
+
+    <div class="drawer-footer">
+      <a href="/privacidad.html">Privacidad</a>
+      <a href="/terminos.html">Términos de uso</a>
+      <a href="mailto:contacto@localcheck.cl">Contacto</a>
+    </div>
+  </aside>
+
+  <!-- FRANJA ACLARATORIA SIMPLE -->
   <div class="legal-strip">
-    La revisión es orientativa. Confirma siempre los permisos y documentos con la municipalidad antes de firmar o invertir.
+    <div>
+      <strong>Guía clara antes de firmar:</strong> Cada revisión ordena tus documentos y requisitos según las normas vigentes en Chile. Confirma siempre los permisos finales en la municipalidad.
+      <button type="button" class="help-q" data-help-title="Alcance de esta guía" data-help="LOCALCHECK te ayuda a detectar riesgos y saber qué papeles pedir antes de gastar dinero en un arriendo, pero el permiso oficial definitivo siempre lo emite la municipalidad o la autoridad de salud.">?</button>
+    </div>
+    <span style="font-weight:800;white-space:nowrap">Providencia · Las Condes · Santiago · Ñuñoa · Vitacura</span>
   </div>
 
-  <!-- VIEW 1: EXECUTIVE LANDING & PRICING -->
+  <!-- =========================================================
+       VISTA 0: INICIO CORPORATIVO 3D FULL-WIDTH
+       ========================================================= -->
   <main id="view-landing" class="view-panel active">
-    <section class="hero">
+    <section class="hero-3d-stage">
       <div>
-        <span class="pill-kicker">Información clara para elegir un local en Chile</span>
-        <h1>Antes de arrendar un local, revisa si puede funcionar para tu negocio.</h1>
-        <p class="lead">
-          Reúne los datos importantes de una propiedad, entiende qué falta por revisar y compara tus opciones antes de tomar una decisión.
+        <span class="hero-kicker">
+          Seguridad documental para elegir tu próximo local
+          <button type="button" class="help-q" data-help-title="¿Qué es seguridad documental?" data-help="Significa revisar con calma los papeles del local antes de firmar el contrato de arriendo, para no descubrir después que la municipalidad o el edificio no permiten tu negocio.">?</button>
+        </span>
+
+        <h1>
+          Antes de firmar por un local, confirma <span class="gold-accent">qué negocios puedes abrir</span> y qué papeles te faltan.
+        </h1>
+
+        <p class="hero-lead">
+          Pensado para <strong>corredores de propiedades, inmobiliarias, franquicias y emprendedores</strong>. Todo explicado en palabras sencillas, con una ayuda <strong>(?)</strong> en cada paso para que tomes decisiones claras y sin sorpresas.
         </p>
+
         <div class="hero-actions">
-          <button class="btn btn-primary" onclick="switchTab('evaluador')">Revisar un local</button>
-          <button class="btn btn-secondary" onclick="switchTab('pasaportes')">Ver mis propiedades</button>
-          <button class="btn btn-secondary" onclick="switchTab('comparador')">Comparar ubicaciones</button>
+          <button class="btn btn-primary" type="button" onclick="switchTab('evaluador')">
+            Empezar a revisar un local →
+          </button>
+          <button class="btn btn-secondary" type="button" onclick="switchTab('comparador')">
+            Comparar varios locales
+          </button>
+          <button class="btn btn-secondary" type="button" onclick="switchTab('guia')">
+            Aprender conceptos básicos (?)
+          </button>
         </div>
       </div>
 
-      <div class="hero-preview-card">
-        <div class="hero-banner">
-          <img src="/assets/localcheck-banner-no-text.png" alt="Panorámica urbana LOCALCHECK" />
-          <span>LOCALCHECK</span>
+      <!-- MONUMENTO 3D CON BANNER OFICIAL LOCALCHECK -->
+      <div class="hero-monument-3d tilt-3d" data-tilt>
+        <div class="hero-banner-frame">
+          <img src="/assets/localcheck-banner-with-text.png" alt="LOCALCHECK — Pasaporte de Factibilidad Comercial" />
         </div>
-        <h3>Entiende qué está listo y qué falta revisar</h3>
+
+        <div class="hero-prisms-title">
+          <span>Los 4 resultados claros que recibirás</span>
+          <button type="button" class="help-q" data-help-title="¿Cómo leer los 4 resultados?" data-help="Nunca damos respuestas ambiguas. Según los papeles que tengas del local, te mostraremos uno de estos cuatro estados para que sepas exactamente si avanzar, pedir más documentos o descartar.">?</button>
+        </div>
+
         <div class="state-grid-4">
-          <div class="state-mini" style="border-left-color:#10b981">
-            <strong>Se ve posible</strong>
-            <span>Los datos disponibles no muestran un impedimento evidente.</span>
+          <div class="state-prism" style="border-left-color:#22c55e">
+            <strong>1. Viable con tus datos</strong>
+            <span>Los documentos municipales que indicaste permiten abrir el negocio elegido.</span>
           </div>
-          <div class="state-mini" style="border-left-color:#f59e0b">
-            <strong>Hay que resolver algunos puntos</strong>
-            <span>Puede ser necesario hacer ajustes o conseguir documentos.</span>
+          <div class="state-prism" style="border-left-color:#f59e0b">
+            <strong>2. Con puntos por resolver</strong>
+            <span>Se puede abrir si antes haces trámites, arreglos en el local o confirmas reglas del edificio.</span>
           </div>
-          <div class="state-mini" style="border-left-color:#ef4444">
-            <strong>Se encontró una restricción</strong>
-            <span>Un documento o una regla podría impedir el negocio elegido.</span>
+          <div class="state-prism" style="border-left-color:#ef4444">
+            <strong>3. Restricción detectada</strong>
+            <span>Una regla municipal, del edificio o la falta de ducto impide instalar ese rubro.</span>
           </div>
-          <div class="state-mini" style="border-left-color:#6366f1">
-            <strong>Faltan datos</strong>
-            <span>Se necesitan más antecedentes para llegar a una conclusión.</span>
+          <div class="state-prism" style="border-left-color:#ffd000">
+            <strong>4. Faltan documentos</strong>
+            <span>Te entregamos la lista exacta de papeles que debes pedir al dueño antes de firmar.</span>
           </div>
         </div>
-        <p style="margin:14px 0 0;font-size:12px;color:#94a3b8;">
-          Cobertura inicial verificada: <strong>Providencia · Las Condes · Santiago · Ñuñoa · Vitacura</strong> (Gastronomía, Salud y Comercio).
-        </p>
       </div>
     </section>
 
-    <!-- 1. EL PROBLEMA -->
+    <!-- LAS 6 PREGUNTAS REALES EN LENGUAJE SIMPLE -->
     <section class="section-block">
       <div class="section-header">
-        <span class="eyebrow">1 · El problema que resolvemos</span>
-        <h2>Hoy una corredora tiene 30 locales en cartera y pierde cierres por incertidumbre normativa</h2>
-        <p>La información está dispersa entre DOM municipales, Planes Reguladores Comunales, documentos del propietario, SEREMI de Salud, ISP y SEC. LOCALCHECK la convierte en un expediente comprensible y reutilizable.</p>
+        <span class="eyebrow">Preguntas frecuentes del día a día</span>
+        <h2>
+          Resuelve en minutos las dudas que frenan un arriendo comercial
+          <button type="button" class="help-q" data-help-title="¿Por qué importa responder esto antes?" data-help="Muchos arrendatarios firman un contrato y recién después descubren que no pueden sacar patente comercial. Revisar estas 6 preguntas antes protege al corredor, al propietario y al emprendedor.">?</button>
+        </h2>
+        <p>Ya sea que tengas 30 locales en tu corredora o estés buscando dónde abrir tu propio negocio, todo parte por responder con claridad estas preguntas:</p>
       </div>
+
       <div class="question-chip-grid">
-        <div class="question-chip">¿Este local sirve para una cafetería?</div>
-        <div class="question-chip">¿Se puede instalar una consulta médica?</div>
-        <div class="question-chip">¿Podría funcionar una farmacia (ISP)?</div>
-        <div class="question-chip">¿Tiene restricciones de extracción para un restaurante?</div>
-        <div class="question-chip">¿Qué documentación debe exigir el interesado?</div>
-        <div class="question-chip">¿Qué riesgos existen antes de firmar el contrato?</div>
+        <div class="question-chip tilt-3d" data-tilt>
+          <span>¿Este local sirve para abrir una cafetería?</span>
+          <button type="button" class="help-q" data-help-title="Cafeterías y salones de té" data-help="Requieren que la zona municipal acepte comercio, permiso de Salud para preparar alimentos, baño para personal y certificado eléctrico al día.">?</button>
+        </div>
+        <div class="question-chip tilt-3d" data-tilt>
+          <span>¿Se puede instalar una consulta médica o dental?</span>
+          <button type="button" class="help-q" data-help-title="Consultas médicas y dentales" data-help="Necesitan uso permitido para salud o servicios profesionales, entrada accesible sin escalones y permiso sanitario especial si se hacen procedimientos.">?</button>
+        </div>
+        <div class="question-chip tilt-3d" data-tilt>
+          <span>¿Cumple lo necesario para una farmacia?</span>
+          <button type="button" class="help-q" data-help-title="Farmacias" data-help="Además de patente comercial municipal, toda farmacia necesita autorización del Instituto de Salud Pública (ISP), control de temperatura y Químico Farmacéutico.">?</button>
+        </div>
+        <div class="question-chip tilt-3d" data-tilt>
+          <span>¿Puedo poner un restaurante con cocina caliente?</span>
+          <button type="button" class="help-q" data-help-title="Restaurantes" data-help="El punto más delicado suele ser el ducto de extracción de humos hasta el techo y que el reglamento del edificio no prohíba cocinas o ruidos.">?</button>
+        </div>
+        <div class="question-chip tilt-3d" data-tilt>
+          <span>¿Qué papeles debo pedirle hoy mismo al dueño?</span>
+          <button type="button" class="help-q" data-help-title="Papeles básicos del dueño" data-help="Los dos más importantes son el Certificado de Informaciones Previas (CIP) y la Recepción Definitiva Municipal, más el Reglamento del Edificio si está en condominio.">?</button>
+        </div>
+        <div class="question-chip tilt-3d" data-tilt>
+          <span>¿Qué riesgos conviene dejar escritos en el contrato?</span>
+          <button type="button" class="help-q" data-help-title="Protección en el contrato" data-help="Si falta confirmar un permiso o cambio de uso, puedes negociar que el contrato quede sujeto a que la municipalidad apruebe el destino comercial.">?</button>
+        </div>
       </div>
     </section>
 
-    <!-- 2. TRES HERRAMIENTAS EN UNA -->
+    <!-- 3 HERRAMIENTAS ORDENADAS EN PALABRAS SENCILLAS -->
     <section class="section-block">
       <div class="section-header">
-        <span class="eyebrow">2 · El producto: tres herramientas en una</span>
-        <h2>Un flujo de trabajo real para quienes comercializan y seleccionan propiedades</h2>
+        <span class="eyebrow">Tres herramientas simples en un solo lugar</span>
+        <h2>
+          Todo ordenado para revisar, guardar y comparar propiedades
+          <button type="button" class="help-q" data-help-title="Cómo usar las 3 herramientas" data-help="Primero revisas un local (Paso 1), luego queda guardado en tu carpeta para actualizarlo o imprimirlo en PDF (Paso 2), y si tienes varias alternativas las comparas juntas (Paso 3).">?</button>
+        </h2>
       </div>
+
       <div class="grid-3">
-        <div class="card">
-          <span class="price-badge">Revisión guiada</span>
-          <h3 style="margin:6px 0 8px">Revisa un local</h3>
-          <p style="font-size:13.5px;color:#475569">Cuéntanos dónde está, qué negocio quieres abrir y qué documentos tienes. Recibirás una lista clara de los puntos que conviene confirmar.</p>
-          <button class="btn btn-outline btn-sm" onclick="switchTab('evaluador')">Empezar revisión →</button>
-        </div>
-        <div class="card" style="border-color:#059669;border-width:1.5px">
-          <span class="price-badge">Tu información en un solo lugar</span>
-          <h3 style="margin:6px 0 8px">Guarda tus propiedades</h3>
-          <p style="font-size:13.5px;color:#475569">Encuentra la información y los documentos que ya reuniste para cada local, y comparte un resumen cuando lo necesites.</p>
-          <button class="btn btn-primary btn-sm" onclick="switchTab('pasaportes')">Ver propiedades →</button>
-        </div>
-        <div class="card">
-          <span class="price-badge">Mira tus opciones juntas</span>
-          <h3 style="margin:6px 0 8px">Compara ubicaciones</h3>
-          <p style="font-size:13.5px;color:#475569">Pon varias propiedades lado a lado para ver sus documentos pendientes, condiciones y costos estimados.</p>
-          <button class="btn btn-outline btn-sm" onclick="switchTab('comparador')">Ver comparación →</button>
-        </div>
+        <article class="card tilt-3d" data-tilt>
+          <span class="step-tag">Paso 1 · Revisión guiada</span>
+          <h3 style="margin:12px 0 8px;font-size:20px">
+            Evaluador por Dirección
+            <button type="button" class="help-q" data-help-title="Evaluador por Dirección" data-help="Completa un formulario sencillo sobre el local y el rubro que deseas instalar. Cada campo tiene su propio signo (?) por si no conoces algún término.">?</button>
+          </h3>
+          <p style="font-size:14px;color:var(--ink-500);margin:0 0 18px">
+            Selecciona la comuna, ubica la dirección en el mapa, marca uno o varios rubros y descubre qué permisos municipales y sanitarios te pedirán.
+          </p>
+          <button class="btn btn-outline btn-sm" type="button" onclick="switchTab('evaluador')">Ir a revisar un local →</button>
+        </article>
+
+        <article class="card tilt-3d" data-tilt style="border-color:var(--gold-600);border-width:2px">
+          <span class="step-tag">Paso 2 · Tu carpeta reutilizable</span>
+          <h3 style="margin:12px 0 8px;font-size:20px">
+            Pasaporte Comercial del Local
+            <button type="button" class="help-q" data-help-title="Pasaporte Comercial del Local" data-help="Es la ficha ordenada de una propiedad. En vez de buscar los papeles de nuevo cada vez que llega un interesado, guardas todo aquí y descargas un PDF limpio con tus datos de contacto.">?</button>
+          </h3>
+          <p style="font-size:14px;color:var(--ink-500);margin:0 0 18px">
+            Guarda la ficha de cada propiedad, actualiza sus documentos cuando el dueño te los entregue y genera un informe PDF elegante para compartir.
+          </p>
+          <button class="btn btn-primary btn-sm" type="button" onclick="switchTab('pasaportes')">Ver mis locales guardados →</button>
+        </article>
+
+        <article class="card tilt-3d" data-tilt>
+          <span class="step-tag">Paso 3 · Decisión inteligente</span>
+          <h3 style="margin:12px 0 8px;font-size:20px">
+            Comparador de hasta 10 Locales
+            <button type="button" class="help-q" data-help-title="Comparador de Locales" data-help="Ideal si estás visitando varios locales comerciales y quieres ver en una sola tabla cuál tiene menos trabas, menos papeles faltantes y mejor relación de costo en UF.">?</button>
+          </h3>
+          <p style="font-size:14px;color:var(--ink-500);margin:0 0 18px">
+            Coloca tus direcciones candidatas frente a frente y obtén un orden de prioridad claro según facilidad documental, riesgos y presupuesto en UF.
+          </p>
+          <button class="btn btn-outline btn-sm" type="button" onclick="switchTab('comparador')">Comparar mis opciones →</button>
+        </article>
       </div>
     </section>
 
-    <!-- 3. VENTAJA COMPETITIVA & 6. COBERTURA INICIAL CHILE -->
-    <section class="section-block grid-2 internal-copy">
-      <div class="card">
-        <div class="section-header">
-          <span class="eyebrow">3 · Nuestra diferenciación comercial</span>
-          <h2 style="font-size:20px">Competidor tradicional vs. LOCALCHECK</h2>
-          <p style="font-size:12.5px">Nota estratégica: En Chile operan actores de inteligencia territorial como TRAMA y 2IT. Nuestra propuesta no es re-inventar el GIS urbanístico, sino estructurar el expediente comercial reutilizable para corredores y expansión.</p>
+    <!-- COBERTURA VERIFICADA Y POR QUÉ ES DIFERENTE -->
+    <section class="section-block grid-2">
+      <div class="card tilt-3d" data-tilt>
+        <div class="section-header" style="margin-bottom:14px">
+          <span class="eyebrow">Diferencia práctica</span>
+          <h2 style="font-size:22px">
+            Por qué es mucho más fácil trabajar con LOCALCHECK
+            <button type="button" class="help-q" data-help-title="Nuestra diferencia" data-help="No te entregamos planos difíciles de leer. Traducimos los requisitos reales de apertura en una lista accionable para cerrar operaciones con confianza.">?</button>
+          </h2>
         </div>
         <div class="table-wrap">
           <table class="clean-table">
             <thead>
               <tr>
-                <th>Enfoque Urbano Tradicional</th>
-                <th>LOCALCHECK (Seguridad Documental)</th>
+                <th>Revisión tradicional por separado</th>
+                <th>Con LOCALCHECK</th>
               </tr>
             </thead>
             <tbody id="competitive-matrix-body"></tbody>
@@ -155,362 +325,504 @@
         </div>
       </div>
 
-      <div class="card">
-        <div class="section-header">
-          <span class="eyebrow">4 &amp; 6 · Clientes y Despliegue Inicial en Chile</span>
-          <h2 style="font-size:20px">5 Comunas verificadas + 3 Categorías activas</h2>
-          <p style="font-size:13px">Regla de gobernanza: ninguna categoría comercial se activa sin fuentes normativas y reglas sectoriales verificadas.</p>
+      <div class="card tilt-3d" data-tilt>
+        <div class="section-header" style="margin-bottom:14px">
+          <span class="eyebrow">Cobertura activa en Santiago</span>
+          <h2 style="font-size:22px">
+            5 Comunas y 3 Rubros con guía completa
+            <button type="button" class="help-q" data-help-title="Comunas y rubros disponibles" data-help="Trabajamos sobre las 5 comunas con mayor movimiento comercial de Santiago, con acceso directo a las páginas oficiales de Obras Municipales de cada una.">?</button>
+          </h2>
         </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px">
-          <div style="background:#f8fafc;padding:12px;border-radius:12px;border:1px solid #e2e8f0">
-            <strong style="font-size:12.5px;display:block;margin-bottom:6px">Comunas Activas RM (Fase 1)</strong>
-            <div style="font-size:13px;color:#334155">• Providencia (UpEC / UpR-EC / UR)<br>• Las Condes (UC1 / UC3 / UV)<br>• Santiago (Centro / ZCH Lastarria)<br>• Ñuñoa (Z-1 Irarrázaval / Z-3 / Z-4m)<br>• Vitacura (E-Ab1 / E-Am2 / U-V)</div>
-          </div>
-          <div style="background:#f8fafc;padding:12px;border-radius:12px;border:1px solid #e2e8f0">
-            <strong style="font-size:12.5px;display:block;margin-bottom:6px">Segmentos de Cliente</strong>
-            <div style="font-size:13px;color:#334155"><strong>1. Corredores comerciales</strong> (Prioridad)<br>2. Inmobiliarias comerciales<br>3. Franquicias y cadenas<br>4. Inversionistas y emprendedores</div>
-          </div>
-        </div>
-        <div style="background:#ecfdf5;border:1px solid #a7f3d0;padding:13px;border-radius:12px;font-size:13px;color:#065f46">
-          <strong>Categorías Verificadas Activas:</strong><br>
-          1. <strong>Gastronomía:</strong> Cafeterías/Salones de té y Restaurantes comerciales.<br>
-          2. <strong>Salud:</strong> Consultas médicas/dentales, Centros médicos y Farmacias (ISP).<br>
-          3. <strong>Comercio:</strong> Tiendas minoristas/showrooms y Minimarkets.
-        </div>
-      </div>
-    </section>
 
-    <!-- 5. MODELO DE INGRESOS -->
-    <section class="section-block internal-copy" id="planes">
-      <div class="section-header">
-        <span class="eyebrow">5 · Modelo de ingresos B2B SaaS (Precios de validación en CLP)</span>
-        <h2>Planes diseñados por unidad económica y recurrencia de cartera</h2>
-        <p>Incluye opción de Marca Blanca para inmobiliarias y servicio separado de Validación Documental Asistida por especialistas.</p>
+        <div class="form-row-2" style="margin-bottom:14px">
+          <div style="background:var(--surface-50);padding:14px;border-radius:14px;border:1px solid var(--border-light)">
+            <strong style="font-size:13px;display:block;margin-bottom:6px">Comunas disponibles hoy</strong>
+            <div style="font-size:13.3px;color:var(--ink-700)">
+              • Providencia<br>
+              • Las Condes<br>
+              • Santiago Centro y barrios históricos<br>
+              • Ñuñoa<br>
+              • Vitacura
+            </div>
+          </div>
+          <div style="background:var(--surface-50);padding:14px;border-radius:14px;border:1px solid var(--border-light)">
+            <strong style="font-size:13px;display:block;margin-bottom:6px">Rubros comerciales cubiertos</strong>
+            <div style="font-size:13.3px;color:var(--ink-700)">
+              • <strong>Comida:</strong> Cafeterías y Restaurantes<br>
+              • <strong>Salud:</strong> Consultas, Centros Médicos y Farmacias<br>
+              • <strong>Comercio:</strong> Tiendas y Minimarkets
+            </div>
+          </div>
+        </div>
+
+        <div style="border-radius:14px;overflow:hidden;border:1px solid var(--border-light)">
+          <img src="/assets/localcheck-banner-no-text.png" alt="Arquitectura comercial LOCALCHECK" style="width:100%;height:118px;object-fit:cover;display:block" />
+        </div>
       </div>
-      <div class="pricing-grid" id="pricing-grid"></div>
     </section>
   </main>
 
-  <!-- VIEW 2: TOOL A — EVALUADOR DE FACTIBILIDAD POR DIRECCIÓN -->
+  <!-- =========================================================
+       VISTA 1: REVISAR UN LOCAL (EVALUADOR POR DIRECCIÓN)
+       ========================================================= -->
   <section id="view-evaluador" class="view-panel">
     <div class="section-header">
-      <span class="eyebrow">Revisión de una propiedad</span>
-      <h2>¿Este local sirve para mi negocio?</h2>
-      <p>Indica dónde está el local, qué negocio quieres abrir y qué documentos tienes. Te mostraremos los puntos que conviene revisar antes de decidir.</p>
+      <span class="eyebrow">Paso 1 · Revisión guiada</span>
+      <h2>
+        Revisar si un local sirve para tu negocio
+        <button type="button" class="help-q" data-help-title="Cómo completar esta revisión" data-help="Completa los datos que conozcas del local. Si todavía no tienes algún documento municipal, elige la opción 'Aún no lo tengo' y te diremos exactamente cómo y dónde pedirlo.">?</button>
+      </h2>
+      <p>Ingresa la dirección real del inmueble y selecciona qué sabes hasta ahora. Toca cualquier icono <strong>?</strong> si necesitas que te expliquemos un campo.</p>
     </div>
 
     <div class="evaluator-layout">
       <form class="card" id="eval-form" onsubmit="submitEvaluation(event)">
-        <div id="santiago-map" aria-label="Mapa de las 5 comunas iniciales en Santiago"></div>
+        <div class="label-with-help" style="margin-bottom:8px">
+          <span>Ubicación referencial en el mapa</span>
+          <button type="button" class="help-q" data-help-title="Uso del mapa" data-help="Puedes buscar la dirección escrita con el botón 'Ubicar en mapa' o tocar directamente sobre el mapa de Santiago para marcar dónde está el local.">?</button>
+        </div>
+        <div id="santiago-map" aria-label="Mapa interactivo de comunas comerciales"></div>
 
         <div class="form-row-2">
           <div class="form-group">
-          <label for="ev-commune">Comuna</label>
+            <label for="ev-commune">
+              <span>Comuna del local</span>
+              <button type="button" class="help-q" data-help-title="Comuna del local" data-help="Cada municipalidad tiene su propio Plan Regulador y su propia Dirección de Obras. Elige la comuna exacta donde está ubicada la propiedad.">?</button>
+            </label>
             <select id="ev-commune" class="form-control" onchange="onCommuneChange()"></select>
           </div>
+
           <div class="form-group">
-          <label for="ev-area">Tamaño aproximado (m²)</label>
-            <input id="ev-area" type="number" min="12" max="5000" value="95" class="form-control" required />
+            <label for="ev-area">
+              <span>Tamaño aproximado (m²)</span>
+              <button type="button" class="help-q" data-help-title="Tamaño útil en metros cuadrados" data-help="Es la superficie interior del local. Nos sirve para avisarte si el espacio podría quedar muy justo para los baños y áreas que exige tu rubro.">?</button>
+            </label>
+            <input id="ev-area" type="number" min="10" max="10000" placeholder="Ej: 85" class="form-control" required />
           </div>
         </div>
 
         <div class="form-group">
-          <label for="ev-address">Dirección del local</label>
-          <input id="ev-address" type="text" class="form-control" value="Av. Nueva Providencia 2210, Local 4" placeholder="Ej: Av. Apoquindo 4500 / Merced 348 / Las Lilas 1920" required />
-          <div style="margin-top:6px;display:flex;gap:5px;flex-wrap:wrap">
-            <button type="button" class="btn btn-outline btn-sm" onclick="fillSampleCase('favorable')">Ej. Favorable</button>
-            <button type="button" class="btn btn-outline btn-sm" onclick="fillSampleCase('patrimonial')">Ej. Patrimonial</button>
-            <button type="button" class="btn btn-outline btn-sm" onclick="fillSampleCase('incompatible')">Ej. Residencial Incompatible</button>
-            <button type="button" class="btn btn-outline btn-sm" onclick="fillSampleCase('insuficiente')">Ej. Sin Documentos</button>
+          <label for="ev-address">
+            <span>Dirección y número del local</span>
+            <button type="button" class="help-q" data-help-title="Dirección comercial" data-help="Escribe la calle, la numeración y el número de local o piso si corresponde. Luego puedes presionar 'Ubicar en mapa' para centrarlo.">?</button>
+          </label>
+          <div class="address-search-row">
+            <input id="ev-address" type="text" class="form-control" placeholder="Ejemplo: Av. Providencia 1550, Local 3" required />
+            <button type="button" class="btn btn-outline btn-sm" onclick="geocodeAddressOnMap()" style="white-space:nowrap">
+              Ubicar en mapa
+            </button>
           </div>
         </div>
 
         <div class="form-group">
-          <label>¿Qué tipo de negocio quieres abrir? (puedes elegir varios)</label>
+          <div class="label-with-help">
+            <span>¿Qué negocio(s) quieres evaluar en este local?</span>
+            <button type="button" class="help-q" data-help-title="Elección de rubros o giros" data-help="Puedes marcar uno o varios tipos de negocio a la vez. Por ejemplo, si eres corredor puedes revisar en un solo paso si tu local sirve para cafetería, farmacia o tienda.">?</button>
+          </div>
           <div id="ev-activities-list" class="giro-checkbox-grid"></div>
         </div>
 
+        <div class="form-group">
+          <label for="ev-cip">
+            <span>¿Qué dice el Certificado Municipal de Uso de Suelo (CIP)?</span>
+            <button type="button" class="help-q" data-help-title="¿Qué es el CIP?" data-help="El Certificado de Informaciones Previas (CIP) es la hoja oficial de la municipalidad que dice qué negocios están permitidos en ese terreno exacto. Si aún no lo tienes, elige 'Todavía no tengo este documento' para no adivinar a ciegas.">?</button>
+          </label>
+          <select id="ev-cip" class="form-control">
+            <option value="no_aportado">Todavía no tengo el CIP (quiero saber qué pedir)</option>
+            <option value="permitido_cip">Tengo el CIP y dice que el uso comercial está permitido</option>
+            <option value="condicionado_cip">Tengo el CIP y permite el uso bajo ciertas condiciones</option>
+            <option value="prohibido_cip">Tengo el CIP y dice que este uso NO está permitido</option>
+            <option value="en_tramite">Ya lo pedí en la municipalidad (en espera)</option>
+          </select>
+        </div>
+
         <div class="form-row-2">
           <div class="form-group">
-            <label for="ev-cip">Documento municipal de uso permitido (CIP)</label>
-            <select id="ev-cip" class="form-control">
-              <option value="vigente">CIP vigente aportado</option>
-              <option value="en_tramite">En solicitud / trámite</option>
-              <option value="no_aportado">No disponible aún</option>
-            </select>
+            <label for="ev-cip-num">
+              <span>N° o Zona del CIP (opcional)</span>
+              <button type="button" class="help-q" data-help-title="Número o Zona del CIP" data-help="Si tienes el documento en mano, puedes anotar su número o el código de zona que aparece en él para que quede registrado en tu informe PDF.">?</button>
+            </label>
+            <input id="ev-cip-num" type="text" class="form-control" placeholder="Opcional (ej: CIP N° 1420)" />
           </div>
+
           <div class="form-group">
-            <label for="ev-recepcion">Uso aprobado del inmueble</label>
+            <label for="ev-recepcion">
+              <span>Recepción Definitiva Municipal</span>
+              <button type="button" class="help-q" data-help-title="¿Qué es la Recepción Definitiva?" data-help="Es el certificado donde la municipalidad aprobó la construcción del local. Si fue aprobado como 'Vivienda' u 'Oficina', no te darán patente comercial hasta hacer un trámite de Cambio de Destino.">?</button>
+            </label>
             <select id="ev-recepcion" class="form-control">
-              <option value="comprobada_comercial">Comprobada (Destino Comercial)</option>
-              <option value="comprobada_otro_destino">Comprobada (Vivienda / Oficina)</option>
-              <option value="no_comprobada">Sin respaldo de Recepción DOM</option>
+              <option value="no_comprobada">Aún no la he revisado / No me la han entregado</option>
+              <option value="comprobada_comercial">Sí, está aprobado como Local Comercial</option>
+              <option value="comprobada_otro_destino">Está aprobado como Casa, Vivienda u Oficina</option>
             </select>
           </div>
         </div>
 
         <div class="form-row-2">
           <div class="form-group">
-            <label for="ev-copropiedad">Reglas del edificio o condominio</label>
+            <label for="ev-copropiedad">
+              <span>Reglas del edificio o galería</span>
+              <button type="button" class="help-q" data-help-title="Reglamento de Copropiedad" data-help="Si el local está en la planta baja de un edificio o dentro de una galería, la comunidad tiene un reglamento interno que puede prohibir restaurantes, olores o ciertos horarios.">?</button>
+            </label>
             <select id="ev-copropiedad" class="form-control">
-              <option value="permite_comercio">Edificio permite comercio</option>
-              <option value="no_revisado">Edificio sin reglamento revisado</option>
-              <option value="prohibe_giro">Reglamento prohíbe giro comercial</option>
-              <option value="no_aplica">Predio independiente (No aplica)</option>
+              <option value="no_revisado">Está en edificio/galería, pero aún no leo el reglamento</option>
+              <option value="permite_comercio">El reglamento del edificio permite este negocio</option>
+              <option value="prohibe_giro">El reglamento del edificio prohíbe este rubro</option>
+              <option value="no_aplica">Es una propiedad independiente (sin condominio)</option>
             </select>
           </div>
+
           <div class="form-group">
-            <label for="ev-ducto">Extracción de humo y olores</label>
+            <label for="ev-ducto">
+              <span>Salida de humos y olores</span>
+              <button type="button" class="help-q" data-help-title="Ducto de extracción de cocina" data-help="Es fundamental para restaurantes con cocina caliente. Indica si el local ya tiene ducto hacia el techo, si se puede instalar uno o si es imposible hacerlo.">?</button>
+            </label>
             <select id="ev-ducto" class="form-control">
-              <option value="factible_adecuacion">Factible con adecuación técnica</option>
-              <option value="instalado_aprobado">Ducto a 4 vientos instalado</option>
-              <option value="por_verificar">Por verificar en terreno</option>
-              <option value="no_factible">Sin shaft / No factible</option>
+              <option value="por_verificar">Por revisar en visita al local</option>
+              <option value="instalado_aprobado">Ya cuenta con ducto instalado hasta el techo</option>
+              <option value="factible_adecuacion">No tiene aún, pero es posible instalarlo</option>
+              <option value="no_factible">No se puede instalar ducto en este local</option>
             </select>
           </div>
         </div>
 
         <div class="form-row-2">
           <div class="form-group">
-            <label for="ev-rol">Número de rol de la propiedad (opcional)</label>
-            <input id="ev-rol" type="text" class="form-control" value="00415-00032" />
-          </div>
-          <div class="form-group">
-            <label for="ev-accesibilidad">Acceso para personas con movilidad reducida</label>
+            <label for="ev-accesibilidad">
+              <span>Entrada para silla de ruedas</span>
+              <button type="button" class="help-q" data-help-title="Acceso Universal" data-help="La norma chilena exige que cualquier persona pueda entrar al local sin escalones (o mediante una rampa suave reglamentaria) y, según el caso, contar con baño accesible.">?</button>
+            </label>
             <select id="ev-accesibilidad" class="form-control">
-              <option value="cumple_verificado">Acceso y baño cumplen D.S. 50</option>
-              <option value="adecuacion_menor">Requiere rampa / ajuste baño</option>
-              <option value="desnivel_sin_solucion">Desnivel crítico en acceso</option>
+              <option value="por_verificar">Por confirmar en terreno</option>
+              <option value="cumple_verificado">Entrada a nivel de vereda y baño accesible</option>
+              <option value="adecuacion_menor">Requiere construir rampa o adaptar baño</option>
+              <option value="desnivel_sin_solucion">Tiene escalones difíciles de resolver</option>
             </select>
           </div>
+
+          <div class="form-group">
+            <label for="ev-rol">
+              <span>Rol de la propiedad (opcional)</span>
+              <button type="button" class="help-q" data-help-title="Número de Rol SII" data-help="Es el número con que Impuestos Internos y la municipalidad identifican el terreno (por ejemplo 412-89). Aparece en las contribuciones. Si no lo sabes, déjalo en blanco.">?</button>
+            </label>
+            <input id="ev-rol" type="text" class="form-control" placeholder="Opcional (ej: 412-89)" />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="giro-option" style="background:#fff">
+            <span>
+              <input type="checkbox" id="ev-patrimonial" />
+              <strong>¿Está en un barrio o edificio histórico / patrimonial?</strong>
+            </span>
+            <button type="button" class="help-q" data-help-title="Zona o edificio patrimonial" data-help="Márcalo si el local está en barrios antiguos protegidos (como Lastarria, Bellas Artes, Concha y Toro, etc.) o es un inmueble de conservación histórica, ya que remodelar o poner letreros pide un permiso adicional.">?</button>
+          </label>
         </div>
 
         <button type="submit" class="btn btn-primary" style="width:100%" id="ev-submit-btn">
-          Revisar este local
+          Obtener diagnóstico claro y guardar en Mis Locales
         </button>
       </form>
 
+      <!-- PANEL DE RESULTADOS EXPLICADO EN PALABRAS SIMPLES -->
       <div id="eval-result-container">
-        <div class="card">
-          <p style="margin:0;color:#64748b">Preparando la información de esta propiedad…</p>
+        <div class="card empty-state-3d">
+          <img src="/assets/localcheck-logo-round.png" alt="LOCALCHECK" style="width:68px;height:68px;border-radius:50%;margin-bottom:12px" />
+          <h3 style="margin:0 0 8px">Tu diagnóstico aparecerá aquí</h3>
+          <p style="margin:0 auto;max-width:460px;font-size:14px;color:var(--ink-500)">
+            Completa los datos reales de tu propiedad a la izquierda y presiona el botón amarillo. Te mostraremos en lenguaje claro qué está listo, qué obstáculos revisar, dónde pedir los certificados oficiales de la comuna y podrás descargar el informe en PDF.
+          </p>
         </div>
       </div>
     </div>
   </section>
 
-  <!-- VIEW 3: TOOL B — PASAPORTE COMERCIAL DEL INMUEBLE -->
+  <!-- =========================================================
+       VISTA 2: MIS LOCALES GUARDADOS (PASAPORTES COMERCIALES)
+       ========================================================= -->
   <section id="view-pasaportes" class="view-panel">
-    <div class="section-header" style="display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:12px">
+    <div class="section-header" style="display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:14px">
       <div>
-        <span class="eyebrow">Herramienta B · Activo Reutilizable para Corredoras e Inmobiliarias</span>
-      <h2>Información de mis propiedades</h2>
-        <p>Consulta los datos y documentos guardados de cada local. Puedes compartir un resumen con las personas interesadas.</p>
+        <span class="eyebrow">Paso 2 · Tu carpeta privada en este dispositivo</span>
+        <h2>
+          Mis locales guardados (Pasaportes Comerciales)
+          <button type="button" class="help-q" data-help-title="¿Cómo funciona Mis Locales?" data-help="Aquí se guardan únicamente los locales que tú mismo has revisado, sin datos de relleno. Cuando el propietario te envíe un documento nuevo, puedes actualizar el estado aquí mismo sin escribir todo otra vez.">?</button>
+        </h2>
+        <p>Consulta la carpeta de cada propiedad que has evaluado, actualiza sus documentos y abre su informe listo para imprimir o guardar en PDF.</p>
       </div>
-      <button class="btn btn-primary" onclick="switchTab('evaluador')">+ Nuevo Pasaporte Comercial</button>
+      <button class="btn btn-primary" type="button" onclick="switchTab('evaluador')">+ Revisar otro local</button>
     </div>
 
-    <div class="passport-layout">
-      <div>
-        <div id="passports-sidebar-list"></div>
-      </div>
-      <div id="passport-detail-pane" class="card"></div>
-    </div>
+    <div id="passports-workspace"></div>
   </section>
 
-  <!-- VIEW 4: TOOL C — COMPARADOR DE UBICACIONES COMERCIALES (10x) -->
+  <!-- =========================================================
+       VISTA 3: COMPARADOR DE HASTA 10 LOCALES
+       ========================================================= -->
   <section id="view-comparador" class="view-panel">
-    <div class="section-header" style="display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:12px">
+    <div class="section-header" style="display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:14px">
       <div>
-        <span class="eyebrow">Herramienta C · Expansión de Franquicias y Cadenas Comerciales</span>
-      <h2>Compara varios locales</h2>
-        <p>Revisa hasta 10 ubicaciones a la vez y ordénalas según documentos, condiciones del inmueble y costos estimados.</p>
+        <span class="eyebrow">Paso 3 · Compara antes de elegir</span>
+        <h2>
+          Comparador de Ubicaciones Comerciales (2 a 10 locales)
+          <button type="button" class="help-q" data-help-title="¿Para qué sirve el comparador?" data-help="Ingresa las direcciones reales que estás visitando (o tráelas con un clic desde 'Mis locales guardados'). Las ordenaremos de la opción más preparada y conveniente a la más riesgosa.">?</button>
+        </h2>
+        <p>Pon tus alternativas reales lado a lado para descubrir cuál tiene sus documentos más claros y mejor equilibrio de arriendo y habilitación en UF.</p>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button class="btn btn-outline" onclick="loadTenPreset()">Restaurar Set 10 Locales RM</button>
-        <button class="btn btn-primary" onclick="runComparisonNow()">Recalcular Ranking Ahora</button>
+        <button class="btn btn-outline" type="button" onclick="importSavedToComparator()">
+          Traer mis locales guardados
+        </button>
+        <button class="btn btn-outline" type="button" onclick="addComparatorRow()">
+          + Agregar fila (máx. 10)
+        </button>
+        <button class="btn btn-primary" type="button" onclick="runComparisonNow()">
+          Comparar mis opciones →
+        </button>
       </div>
     </div>
 
-    <div class="card" style="margin-bottom:20px">
-      <div class="grid-4">
-        <div class="form-group">
-          <label for="cmp-activity">Giro Objetivo de Expansión</label>
+    <div class="card" style="margin-bottom:22px">
+      <div class="grid-4" style="margin-bottom:16px">
+        <div class="form-group" style="margin-bottom:0">
+          <label for="cmp-activity">
+            <span>Negocio que deseas abrir</span>
+            <button type="button" class="help-q" data-help-title="Negocio a comparar" data-help="Todos los locales de la lista se medirán con las mismas reglas del negocio que elijas aquí.">?</button>
+          </label>
           <select id="cmp-activity" class="form-control"></select>
         </div>
-        <div class="form-group">
-          <label for="cmp-openings">Meta de Aperturas a Seleccionar</label>
+
+        <div class="form-group" style="margin-bottom:0">
+          <label for="cmp-openings">
+            <span>¿Cuántos locales planeas abrir?</span>
+            <button type="button" class="help-q" data-help-title="Cantidad de locales a elegir" data-help="Destacaremos en los primeros lugares la cantidad de locales que necesitas abrir (por ejemplo, elegir el mejor local o los 3 mejores para una cadena).">?</button>
+          </label>
           <select id="cmp-openings" class="form-control">
-            <option value="2">Top 2 Locales</option>
-            <option value="3" selected>Top 3 Locales (Franquicia)</option>
-            <option value="5">Top 5 Locales</option>
+            <option value="1">Quiero elegir 1 ganador</option>
+            <option value="2">Quiero elegir los 2 mejores</option>
+            <option value="3" selected>Quiero elegir los 3 mejores</option>
+            <option value="5">Quiero elegir hasta 5 locales</option>
           </select>
         </div>
-        <div class="form-group">
-          <label for="cmp-w-norm">Peso Normativa PRC + Documentos (%)</label>
-          <input id="cmp-w-norm" type="number" min="10" max="90" value="60" class="form-control" />
+
+        <div class="form-group" style="margin-bottom:0">
+          <label for="cmp-w-norm">
+            <span>Importancia de papeles al día (%)</span>
+            <button type="button" class="help-q" data-help-title="Peso de los documentos" data-help="Si pones un número alto (por ejemplo 65%), daremos prioridad a los locales que ya tienen sus certificados municipales listos para abrir sin demoras.">?</button>
+          </label>
+          <input id="cmp-w-norm" type="number" min="10" max="90" value="65" class="form-control" />
         </div>
-        <div class="form-group">
-          <label for="cmp-w-cost">Peso Riesgo Técnico + Eficiencia UF (%)</label>
-          <input id="cmp-w-cost" type="number" min="10" max="90" value="40" class="form-control" />
+
+        <div class="form-group" style="margin-bottom:0">
+          <label for="cmp-w-cost">
+            <span>Importancia de menor costo UF (%)</span>
+            <button type="button" class="help-q" data-help-title="Peso del presupuesto en UF" data-help="Mide cuánto pesa para ti que el arriendo mensual más el arreglo inicial del local (en UF) sean más económicos frente a las demás opciones.">?</button>
+          </label>
+          <input id="cmp-w-cost" type="number" min="10" max="90" value="35" class="form-control" />
         </div>
       </div>
 
-      <details style="margin-top:6px">
-        <summary style="cursor:pointer;font-weight:700;font-size:13px;color:#059669">
-          Editar o agregar direcciones al lote de evaluación (hasta 10 locales candidatos)
-        </summary>
-        <div id="cmp-editable-rows" style="margin-top:12px"></div>
-      </details>
+      <div class="label-with-help" style="margin-bottom:8px">
+        <span>Direcciones candidatas a comparar (escribe tus opciones reales)</span>
+        <button type="button" class="help-q" data-help-title="Cómo llenar cada fila" data-help="Para cada local escribe su dirección, comuna, qué sabes de su CIP y Recepción Municipal, sus m², cuánto piden de arriendo mensual en UF y cuánto estimas gastar en arreglarlo en UF.">?</button>
+      </div>
+      <div id="cmp-editable-rows"></div>
     </div>
 
     <div id="comparison-results-box"></div>
   </section>
 
-  <!-- VIEW 5: MARCA BLANCA, PANEL ADMIN & PILOTO COMERCIAL -->
-  <section id="view-admin" class="view-panel" hidden aria-hidden="true">
+  <!-- =========================================================
+       VISTA 4: PERSONALIZAR MIS INFORMES (MARCA PROPIA)
+       ========================================================= -->
+  <section id="view-personalizar" class="view-panel">
     <div class="section-header">
-      <span class="eyebrow">Secciones 7, 8 y 9 · Operación SaaS, Gobernanza Normativa y Tracción Piloto</span>
-      <h2>Marca Blanca para Corredoras + Panel de Administración</h2>
-      <p>Personaliza los informes PDF y enlaces compartidos con la identidad de la corredora, controla fuentes verificadas y mide los KPIs reales del programa piloto.</p>
+      <span class="eyebrow">Paso 4 · Presentación profesional para tus clientes</span>
+      <h2>
+        Personaliza tus informes PDF con tus datos de contacto
+        <button type="button" class="help-q" data-help-title="¿Para qué sirve personalizar?" data-help="Si eres corredor de propiedades, asesor o inmobiliaria, los datos que guardes aquí saldrán en la portada de los informes PDF que imprimas o envíes a tus clientes.">?</button>
+      </h2>
+      <p>Tus datos quedan guardados únicamente en tu navegador para que cada expediente lleve tu firma comercial.</p>
     </div>
 
-    <!-- KPIs PILOTO SECCIÓN 9 -->
-    <div class="grid-4" id="pilot-kpis-grid" style="margin-bottom:22px"></div>
+    <div class="grid-2">
+      <form class="card" id="whitelabel-form" onsubmit="saveWhiteLabelLocal(event)">
+        <div class="form-row-2">
+          <div class="form-group">
+            <label for="wl-name">
+              <span>Nombre de tu Corredora o Empresa</span>
+              <button type="button" class="help-q" data-help-title="Nombre comercial" data-help="Aparecerá en el título superior del informe PDF como empresa responsable de presentar el local.">?</button>
+            </label>
+            <input id="wl-name" class="form-control" placeholder="Ej: Propiedades Comerciales Sur" />
+          </div>
 
-    <div class="grid-2" style="margin-bottom:22px">
-      <!-- MARCA BLANCA -->
-      <form class="card" id="whitelabel-form" onsubmit="saveWhiteLabel(event)">
-        <h3 style="margin-top:0">Identidad Marca Blanca (Informes PDF y Enlaces)</h3>
-        <div class="form-row-2">
           <div class="form-group">
-            <label>Nombre Corredora / Inmobiliaria</label>
-            <input id="wl-name" class="form-control" required />
-          </div>
-          <div class="form-group">
-            <label>Sigla Logo (2-3 letras) y RUT</label>
-            <div style="display:flex;gap:6px">
-              <input id="wl-initials" class="form-control" maxlength="3" style="width:74px" required />
-              <input id="wl-rut" class="form-control" required />
-            </div>
+            <label for="wl-broker">
+              <span>Tu nombre y apellido</span>
+              <button type="button" class="help-q" data-help-title="Persona de contacto" data-help="Nombre del corredor o ejecutivo al que el interesado debe llamar o escribir.">?</button>
+            </label>
+            <input id="wl-broker" class="form-control" placeholder="Ej: Juan Pérez" />
           </div>
         </div>
+
         <div class="form-row-2">
           <div class="form-group">
-            <label>Corredor Responsable</label>
-            <input id="wl-broker" class="form-control" required />
+            <label for="wl-phone">
+              <span>Teléfono o WhatsApp</span>
+              <button type="button" class="help-q" data-help-title="Teléfono en el informe" data-help="Número directo que verá tu cliente en el encabezado del PDF.">?</button>
+            </label>
+            <input id="wl-phone" class="form-control" placeholder="Ej: +56 9 1234 5678" />
           </div>
+
           <div class="form-group">
-            <label>Teléfono / WhatsApp Comercial</label>
-            <input id="wl-phone" class="form-control" required />
+            <label for="wl-email">
+              <span>Correo electrónico de contacto</span>
+              <button type="button" class="help-q" data-help-title="Correo comercial" data-help="Correo profesional donde recibes consultas por las propiedades.">?</button>
+            </label>
+            <input id="wl-email" type="email" class="form-control" placeholder="Ej: contacto@tucorredora.cl" />
           </div>
         </div>
-        <div class="form-row-2">
-          <div class="form-group">
-            <label>Email de Contacto</label>
-            <input id="wl-email" type="email" class="form-control" required />
-          </div>
-          <div class="form-group">
-            <label>Colores Corporativos (Primario / Acento)</label>
-            <div style="display:flex;gap:8px">
-              <input id="wl-primary" type="color" class="form-control" style="height:39px;padding:3px" />
-              <input id="wl-accent" type="color" class="form-control" style="height:39px;padding:3px" />
-            </div>
-          </div>
-        </div>
+
         <div class="form-group">
-          <label>Pie de Página Personalizado en Informes</label>
-          <input id="wl-footer" class="form-control" />
+          <label for="wl-footer">
+            <span>Nota al pie de tus informes (opcional)</span>
+            <button type="button" class="help-q" data-help-title="Mensaje al pie del PDF" data-help="Una frase breve para cerrar tus informes, como horarios de visita o condiciones comerciales.">?</button>
+          </label>
+          <input id="wl-footer" class="form-control" placeholder="Ej: Coordina tu visita técnica con nuestro equipo comercial." />
         </div>
-        <button type="submit" class="btn btn-primary">Guardar Marca Blanca para Informes PDF</button>
+
+        <div style="display:flex;gap:10px;flex-wrap:wrap">
+          <button type="submit" class="btn btn-primary">Guardar mis datos para informes PDF</button>
+          <button type="button" class="btn btn-danger" onclick="clearAllLocalData()">Borrar todos mis datos guardados</button>
+        </div>
       </form>
 
-      <!-- PROSPECCIÓN PILOTO SECCIÓN 7 -->
-      <div class="card">
-        <h3 style="margin-top:0">Prospección Directa de Primeros Clientes (Sección 7)</h3>
-        <p style="font-size:13px;color:#475569;margin-top:0">Ofrece evaluar gratuitamente 1 propiedad real de la cartera de una corredora para demostrar utilidad y convertir a pago.</p>
-        <div class="form-row-2">
-          <div class="form-group">
-            <label>Corredora Contactada</label>
-            <input id="out-agency" class="form-control" placeholder="Ej: Propiedades El Golf" value="Propiedades El Golf SpA" />
-          </div>
-          <div class="form-group">
-            <label>Nombre Corredor(a)</label>
-            <input id="out-contact" class="form-control" placeholder="Ej: Matías Larraín" value="Matías" />
+      <div class="card tilt-3d" data-tilt style="background:linear-gradient(150deg,#0f0f0d,#1c1b16);color:#fff;border-color:rgba(255,208,0,0.35)">
+        <span class="step-tag" style="background:var(--gold-500);color:var(--ink-950)">Vista previa de tu encabezado</span>
+        <div style="display:flex;align-items:center;gap:14px;margin:18px 0;padding-bottom:16px;border-bottom:1px solid rgba(255,255,255,0.14)">
+          <img src="/assets/localcheck-logo-round.png" alt="LOCALCHECK" style="width:54px;height:54px;border-radius:50%;border:1.5px solid var(--gold-500)" />
+          <div>
+            <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.1em;color:var(--gold-400);font-weight:800" id="preview-wl-agency">LOCALCHECK</div>
+            <div style="font-size:18px;font-weight:900;margin:2px 0">Pasaporte de Factibilidad Comercial</div>
+            <div style="font-size:12.5px;color:#cbc8bc" id="preview-wl-contact">Completa tus datos a la izquierda para mostrarlos en cada PDF.</div>
           </div>
         </div>
-        <div class="form-group">
-          <label>Propiedad de su cartera para muestra gratuita</label>
-          <input id="out-prop" class="form-control" value="Av. Apoquindo 3910, Las Condes" />
-        </div>
-        <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">
-          <button type="button" class="btn btn-outline btn-sm" onclick="generateOutreachText()">Personalizar Mensaje</button>
-          <button type="button" class="btn btn-primary btn-sm" onclick="registerBrokerContact()">+ Registrar Corredor Contactado</button>
-          <button type="button" class="btn btn-outline btn-sm" onclick="copyOutreachText()">Copiar para WhatsApp / Email</button>
-        </div>
-        <textarea id="out-message" rows="6" class="form-control" style="font-size:12.5px"></textarea>
-      </div>
-    </div>
-
-    <!-- GOBERNANZA DE CATEGORÍAS Y FUENTES -->
-    <div class="grid-2">
-      <div class="card">
-        <h3 style="margin-top:0">Gobernanza de Categorías Comerciales</h3>
-        <p style="font-size:12.5px;color:#64748b">Política LOCALCHECK: Solo activar categorías que cuenten con reglas y fuentes sectoriales verificadas en las 5 comunas.</p>
-        <div id="admin-categories-list"></div>
-      </div>
-
-      <div class="card">
-        <h3 style="margin-top:0">Fuentes Normativas Oficiales Verificadas</h3>
-        <div id="admin-sources-list" style="max-height:320px;overflow-y:auto"></div>
+        <p style="font-size:13.5px;color:#d6d3c9;margin:0">
+          Cada vez que abras el botón <strong>Descargar / Imprimir PDF</strong> dentro de cualquiera de tus locales revisados, el documento saldrá listo para enviar por correo o WhatsApp a propietarios, socios o arrendatarios interesados.
+        </p>
       </div>
     </div>
   </section>
 
-  <!-- MODAL CUENTA / LOGIN / ELIMINACIÓN DE CUENTA (CUMPLIMIENTO TIENDAS) -->
-  <div id="account-modal" class="modal-backdrop" onclick="if(event.target===this)closeAccountModal()">
-    <div class="modal-card">
-      <h3 style="margin-top:0">Mi Perfil B2B — LOCALCHECK</h3>
-      <p style="font-size:13px;color:#475569">Sincroniza tus Pasaportes Comerciales y Marca Blanca entre Web, Android e iPhone.</p>
-      <div id="account-active-box" style="background:#f8fafc;border:1px solid #e2e8f0;padding:12px;border-radius:12px;margin-bottom:14px;font-size:13px"></div>
+  <!-- =========================================================
+       VISTA 5: PLANES Y TARIFAS CLARAS
+       ========================================================= -->
+  <section id="view-planes" class="view-panel">
+    <div class="section-header">
+      <span class="eyebrow">Paso 5 · Valores transparentes en Chile</span>
+      <h2>
+        Planes pensados según cuántos locales necesitas revisar
+        <button type="button" class="help-q" data-help-title="¿Cómo elegir un plan?" data-help="Si estás buscando un solo local para tu emprendimiento, te conviene una revisión individual. Si eres corredor o inmobiliaria con varias propiedades al mes, los planes mensuales reducen el costo por local e incluyen personalización de marca.">?</button>
+      </h2>
+      <p>Desde emprendedores que evalúan su primer arriendo hasta corredoras, inmobiliarias y cadenas comerciales en expansión.</p>
+    </div>
 
-      <form onsubmit="loginDemoUser(event)">
-        <div class="form-group">
-          <label>Nombre Profesional</label>
-          <input id="acc-name" class="form-control" value="Camila Valdés R." required />
-        </div>
-        <div class="form-group">
-          <label>Correo Corporativo</label>
-          <input id="acc-email" type="email" class="form-control" value="cvaldes@andinacomercial.cl" required />
-        </div>
-        <div class="form-group">
-          <label>Corredora / Empresa</label>
-          <input id="acc-company" class="form-control" value="Andina Propiedades Comerciales" required />
-        </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">
-          <button type="submit" class="btn btn-primary" style="flex:1">Actualizar / Iniciar Sesión</button>
-          <button type="button" class="btn btn-outline" onclick="loginWithGoogleQuick()">Google OAuth</button>
-        </div>
-      </form>
+    <div class="pricing-grid" id="pricing-grid"></div>
+  </section>
 
-      <hr style="border:0;border-top:1px solid #e2e8f0;margin:18px 0" />
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
-        <span style="font-size:12px;color:#64748b">Privacidad y autoservicio de datos</span>
-        <button type="button" class="btn btn-danger btn-sm" onclick="deleteCurrentAccount()">Eliminar mi cuenta</button>
+  <!-- =========================================================
+       VISTA 6: DICCIONARIO FÁCIL (GUÍA DE APRENDIZAJE)
+       ========================================================= -->
+  <section id="view-guia" class="view-panel">
+    <div class="section-header">
+      <span class="eyebrow">Paso 6 · Aprende sin tecnicismos</span>
+      <h2>
+        Guía rápida: ¿Qué significa cada documento al arrendar un local?
+        <button type="button" class="help-q" data-help-title="Tu guía de bolsillo" data-help="Reunimos aquí los 6 conceptos que más confusión causan al arrendar un local en Chile, explicados en español simple y con enlaces oficiales a las 5 municipalidades.">?</button>
+      </h2>
+      <p>No necesitas ser arquitecto ni abogado. Conocer estos 6 puntos te ahorrará meses de trámites y malas inversiones.</p>
+    </div>
+
+    <div class="grid-3" style="margin-bottom:28px">
+      <div class="card tilt-3d" data-tilt>
+        <span class="price-badge">Documento N° 1</span>
+        <h3 style="margin:6px 0 8px">CIP (Certificado de Informaciones Previas)</h3>
+        <p style="font-size:13.8px;color:var(--ink-500);margin:0">
+          Es la "ficha de reglas del terreno" que entrega la municipalidad. Te dice con exactitud qué tipos de negocios están permitidos o prohibidos en esa dirección y cuántos estacionamientos exigen. <strong>Nunca firmes sin verlo.</strong>
+        </p>
+      </div>
+
+      <div class="card tilt-3d" data-tilt>
+        <span class="price-badge">Documento N° 2</span>
+        <h3 style="margin:6px 0 8px">Recepción Definitiva Municipal</h3>
+        <p style="font-size:13.8px;color:var(--ink-500);margin:0">
+          Confirma que la construcción fue revisada y aprobada por la Dirección de Obras Municipales. Fíjate siempre en el <strong>destino aprobado</strong>: debe decir "Local Comercial" (o Salud/Oficina según tu giro). Si dice "Vivienda", tendrás que hacer un trámite de cambio de uso.
+        </p>
+      </div>
+
+      <div class="card tilt-3d" data-tilt>
+        <span class="price-badge">Documento N° 3</span>
+        <h3 style="margin:6px 0 8px">Reglamento de Copropiedad</h3>
+        <p style="font-size:13.8px;color:var(--ink-500);margin:0">
+          Si el local forma parte de un edificio o centro comercial, los copropietarios tienen reglas propias. A veces la municipalidad sí permite un restaurante, pero el edificio lo prohíbe para evitar olores o ruidos.
+        </p>
+      </div>
+
+      <div class="card tilt-3d" data-tilt>
+        <span class="price-badge">Documento N° 4</span>
+        <h3 style="margin:6px 0 8px">Resolución Sanitaria (Salud / ISP)</h3>
+        <p style="font-size:13.8px;color:var(--ink-500);margin:0">
+          Si vas a preparar o vender alimentos (cafetería, restaurante, minimarket con refrigerados) o abrir un centro médico, la SEREMI de Salud debe aprobar tus baños, lavamanos y cocina antes de que la municipalidad te dé patente. En farmacias, este permiso lo da el ISP.
+        </p>
+      </div>
+
+      <div class="card tilt-3d" data-tilt>
+        <span class="price-badge">Documento N° 5</span>
+        <h3 style="margin:6px 0 8px">Acceso Universal (Sin escalones)</h3>
+        <p style="font-size:13.8px;color:var(--ink-500);margin:0">
+          Todo local que atiende público en Chile debe permitir que una persona en silla de ruedas entre de forma autónoma desde la vereda y se mueva con comodidad. Los desniveles sin espacio para rampa son una causa común de rechazo.
+        </p>
+      </div>
+
+      <div class="card tilt-3d" data-tilt>
+        <span class="price-badge">Documento N° 6</span>
+        <h3 style="margin:6px 0 8px">Certificados Eléctrico (TE1) y de Gas (TC6)</h3>
+        <p style="font-size:13.8px;color:var(--ink-500);margin:0">
+          Son los comprobantes de que los enchufes, el tablero eléctrico (capacidad para máquinas de café, hornos o equipos de frío) y las cañerías de gas fueron declarados ante la SEC por un instalador autorizado.
+        </p>
       </div>
     </div>
+
+    <div class="card">
+      <h3 style="margin-top:0">Enlaces directos a las Direcciones de Obras Municipales (DOM) oficiales</h3>
+      <p style="font-size:13.5px;color:var(--ink-500)">Haz clic en la comuna correspondiente para consultar su Plan Regulador o pedir el Certificado de Informaciones Previas oficial:</p>
+      <div id="official-communes-links" style="display:flex;gap:10px;flex-wrap:wrap"></div>
+    </div>
+  </section>
+
+  <!-- BURBUJA FLOTANTE GLOBAL PARA TODAS LAS AYUDAS (?) -->
+  <div id="help-floating-bubble" class="help-floating-bubble" role="dialog" aria-live="polite">
+    <div class="help-floating-head">
+      <span id="help-floating-title">Explicación sencilla</span>
+      <button type="button" class="help-floating-close" aria-label="Cerrar explicación" onclick="closeFloatingHelp()">×</button>
+    </div>
+    <div id="help-floating-body"></div>
   </div>
 
   <div id="toast" class="toast"></div>
 
   <footer class="site-footer">
-    <div style="max-width:1320px;margin:0 auto;display:flex;justify-content:space-between;flex-wrap:wrap;gap:14px">
-      <div>
-      <strong style="color:#fff">LOCALCHECK</strong> · Información práctica para revisar un local antes de arrendar.<br>
-        Esta orientación no reemplaza los permisos ni certificados oficiales. Confirma cada requisito con la municipalidad correspondiente.
+    <div class="footer-inner">
+      <div class="footer-brand">
+        <img src="/assets/localcheck-logo-square.png" alt="LOCALCHECK" />
+        <div>
+          <strong style="color:#fff;letter-spacing:0.06em">LOCALCHECK — Pasaporte de Factibilidad Comercial</strong><br>
+          Orientación documental clara para elegir y comercializar locales en Chile. Confirma siempre los certificados oficiales vigentes en cada municipalidad.
+        </div>
       </div>
       <div>
         <a href="/privacidad.html">Política de Privacidad</a>
-        <a href="/terminos.html">Términos y Condiciones</a>
+        <a href="/terminos.html">Términos de Uso</a>
         <a href="mailto:contacto@localcheck.cl">contacto@localcheck.cl</a>
       </div>
     </div>

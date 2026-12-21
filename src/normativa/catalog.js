@@ -1,40 +1,44 @@
 'use strict';
 
 const LEGAL_DISCLAIMER =
-  'ADVERTENCIA LEGAL Y TÉCNICA: Este documento constituye una evaluación preliminar de factibilidad comercial elaborada a partir de antecedentes normativos públicos y documentos declarados o aportados a la fecha de consulta. NO reemplaza el Certificado de Informaciones Previas (CIP), Permiso de Edificación, Recepción Definitiva de Obras (DOM), Resolución Sanitaria (SEREMI de Salud / ISP) ni Patente Municipal definitiva.';
+  'IMPORTANTE: Esta guía organiza los documentos y requisitos habituales según los antecedentes que tú ingresas y las normas públicas vigentes en Chile. Es una orientación práctica previa y no reemplaza el Certificado de Informaciones Previas (CIP), la Recepción Definitiva Municipal, los permisos de Salud ni la Patente Comercial definitiva.';
 
 const EVALUATION_STATES = {
   FAVORABLE: {
     code: 'FAVORABLE',
-    label: 'Favorable según antecedentes encontrados',
-    shortLabel: 'Favorable',
-    color: '#059669',
-    bg: '#ECFDF5',
-    description: 'El uso de suelo del PRC admite la actividad y los antecedentes técnicos disponibles no muestran impedimentos estructurales.'
+    label: 'Viable según los documentos indicados',
+    shortLabel: 'Viable',
+    color: '#15803D',
+    bg: '#F0FDF4',
+    description:
+      'Los documentos que indicaste son compatibles con este negocio. Igual debes tramitar tu patente municipal y los permisos propios de tu rubro antes de abrir.'
   },
   CONDICIONADO: {
     code: 'CONDICIONADO',
-    label: 'Condicionado',
-    shortLabel: 'Condicionado',
-    color: '#D97706',
+    label: 'Posible, pero debes resolver puntos pendientes',
+    shortLabel: 'Con condiciones',
+    color: '#B45309',
     bg: '#FFFBEB',
-    description: 'La actividad es admisible bajo condiciones específicas (cambio de destino DOM, adecuación sanitaria, extracción, accesibilidad o copropiedad).'
+    description:
+      'El local podría servir, pero antes de firmar el contrato conviene aclarar o presupuestar las adaptaciones y permisos pendientes que aparecen en la lista.'
   },
   INCOMPATIBLE: {
     code: 'INCOMPATIBLE',
-    label: 'Incompatibilidad detectada',
-    shortLabel: 'Incompatible',
-    color: '#DC2626',
+    label: 'Restricción importante detectada',
+    shortLabel: 'Con restricción',
+    color: '#B91C1C',
     bg: '#FEF2F2',
-    description: 'Se detectó prohibición expresa de uso de suelo en la zona PRC, restricción de reglamento de copropiedad o incumplimiento físico insubsanable.'
+    description:
+      'Según los datos ingresados, existe una regla municipal, del edificio o una condición física del local que impediría abrir este tipo de negocio.'
   },
   INSUFICIENTE: {
     code: 'INSUFICIENTE',
-    label: 'Información insuficiente',
-    shortLabel: 'Info. insuficiente',
-    color: '#4F46E5',
-    bg: '#EEF2FF',
-    description: 'El uso territorial preliminar podría admitir el giro, pero faltan documentos críticos (CIP vigente o Recepción Definitiva DOM) para emitir pronunciamiento.'
+    label: 'Faltan documentos básicos para confirmar',
+    shortLabel: 'Faltan documentos',
+    color: '#52524E',
+    bg: '#F5F4EE',
+    description:
+      'Aún no cuentas con los documentos municipales clave del local. Te mostramos exactamente cuáles pedir al dueño o en la municipalidad antes de comprometer tu dinero.'
   }
 };
 
@@ -44,317 +48,137 @@ const COMMUNES = [
     name: 'Providencia',
     region: 'Región Metropolitana',
     center: { lat: -33.4288, lng: -70.6110 },
-    prcInstrument: 'Plan Regulador Comunal de Providencia (D.A. EX. N° 131 / Mod. 2019-2024)',
-    prcVerifiedAt: '2026-11-15',
-    domPortal: 'https://www.providencia.cl/tramites/direccion-de-obras',
-    patentesNote: 'Dirección de Atención al Contribuyente — Patentes Comerciales y Alcoholes (DL 3.063)',
-    zones: [
-      {
-        code: 'UpEC',
-        name: 'Uso Preferente Equipamiento Comercial',
-        matchKeywords: ['providencia', 'nueva providencia', '11 de septiembre', 'orrego luco', 'guardia vieja', 'pedro de valdivia', 'manuel montt', 'tobalaba', 'costanera', 'suecia', 'general holley', 'santa magdalena'],
-        allowedActivities: ['cafeteria', 'restaurante', 'consulta_medica', 'centro_medico', 'farmacia', 'tienda_comercial', 'minimarket'],
-        conditionedActivities: [],
-        prohibitedActivities: [],
-        parkingRule: '1 estacionamiento cada 50 m² útiles en comercio/gastronomía; exención parcial bajo 100 m² en galería o local existente con recepción comercial.',
-        heritageDefault: false,
-        noiseRestriction: 'Zona II D.S. N° 38/2011 MMA (máx. 60 dBA diurno / 45 dBA nocturno).'
-      },
-      {
-        code: 'UpR-EC',
-        name: 'Uso Preferente Residencial con Equipamiento Controlado (Barrio Italia / Bellavista / Santa Isabel)',
-        matchKeywords: ['italia', 'condell', 'santa isabel', 'girardi', 'tegualda', 'seminario', 'bilbao', 'pocuro', 'rancagua', 'salvador', 'bellavista', 'constitución'],
-        allowedActivities: ['cafeteria', 'consulta_medica', 'tienda_comercial', 'minimarket', 'farmacia'],
-        conditionedActivities: ['restaurante', 'centro_medico'],
-        prohibitedActivities: [],
-        parkingRule: 'Exigencia estricta de estacionamientos para centros médicos (>150 m²) y mitigación acústica/olores en gastronomía.',
-        heritageDefault: false,
-        noiseRestriction: 'Zona II D.S. N° 38/2011 MMA con fiscalización reforzada en terrazas y extracción.'
-      },
-      {
-        code: 'UR',
-        name: 'Uso Preferente Residencial Exclusivo (Cuadrantes interiores Las Lilas / Los Leones interior)',
-        matchKeywords: ['las lilas', 'eleodoro yañez interior', 'carlos antunez residencial', 'las dalias', 'las hortensias', 'presidente riesco interior', 'los estanques', 'residencial'],
-        allowedActivities: [],
-        conditionedActivities: ['consulta_medica'],
-        prohibitedActivities: ['cafeteria', 'restaurante', 'centro_medico', 'farmacia', 'tienda_comercial', 'minimarket'],
-        parkingRule: 'Destino comercial minorista y gastronómico restringido por PRC salvo locales con derechos adquiridos comprobados en Recepción Definitiva.',
-        heritageDefault: false,
-        noiseRestriction: 'Zona I/II Residencial D.S. N° 38/2011 MMA.'
-      }
-    ]
+    prcInstrument: 'Plan Regulador Comunal de Providencia (Ordenanza Local vigente)',
+    prcPortal: 'https://www.providencia.cl/provi/municipalidad/servicios/plan-regulador-comunal/plan-regulador-comunal-providencia',
+    domPortal: 'https://www.providencia.cl/provi/site/edic/base/port/direccion_de_obras.html',
+    patentesNote: 'Solicita en la Dirección de Obras Municipales (DOM) el Certificado de Informaciones Previas (CIP) exacto del rol para confirmar la zona del predio.'
   },
   {
     id: 'las_condes',
     name: 'Las Condes',
     region: 'Región Metropolitana',
     center: { lat: -33.4145, lng: -70.5835 },
-    prcInstrument: 'Plan Regulador Comunal de Las Condes (Texto Refundido Ordenanza Local 2023-2025)',
-    prcVerifiedAt: '2026-11-20',
-    domPortal: 'https://www.lascondes.cl/tramites/direccion-de-obras/',
-    patentesNote: 'Departamento de Patentes Municipales Las Condes — Declaración Jurada + Certificado DOM de destino coincidente',
-    zones: [
-      {
-        code: 'UC1',
-        name: 'Uso Comercial Intensivo Eje Apoquindo / El Golf / Nueva Las Condes',
-        matchKeywords: ['apoquindo', 'isidora goyenechea', 'el bosque', 'alonso de cordova', 'rosario norte', 'cerro el plomo', 'manquehue', 'kennedy', 'iv centenario', 'escuela militar', 'hendaya'],
-        allowedActivities: ['cafeteria', 'restaurante', 'consulta_medica', 'centro_medico', 'farmacia', 'tienda_comercial', 'minimarket'],
-        conditionedActivities: [],
-        prohibitedActivities: [],
-        parkingRule: '1 est. cada 35-50 m² según cuadro normativo PRC Las Condes; locales en placa comercial utilizan dotación aprobada del edificio.',
-        heritageDefault: false,
-        noiseRestriction: 'Zona III/II D.S. N° 38/2011 MMA; ductos gastronómicos con filtro carbón activado/electroestático certificado.'
-      },
-      {
-        code: 'UC3',
-        name: 'Uso Comercial Vecinal y Servicios (Colón / Tomás Moro / Bilbao / Padre Hurtado)',
-        matchKeywords: ['colon', 'cristobal colon', 'tomas moro', 'padre hurtado', 'fleming', 'francisco bilbao', 'las tranqueras', 'chesterton'],
-        allowedActivities: ['cafeteria', 'consulta_medica', 'farmacia', 'tienda_comercial', 'minimarket'],
-        conditionedActivities: ['restaurante', 'centro_medico'],
-        prohibitedActivities: [],
-        parkingRule: 'Requiere acreditar estacionamientos propios dentro del predio para atención de público y carga/descarga.',
-        heritageDefault: false,
-        noiseRestriction: 'Zona II D.S. N° 38/2011 MMA; restricción horaria en colindancia residencial.'
-      },
-      {
-        code: 'UV-R',
-        name: 'Uso Vivienda Baja Densidad (San Carlos de Apoquindo / Los Dominicos interior)',
-        matchKeywords: ['san carlos', 'camino el alba interior', 'los dominicos residencial', 'paul harris residencial', 'quinchamali', 'vivienda exclusiva'],
-        allowedActivities: [],
-        conditionedActivities: [],
-        prohibitedActivities: ['cafeteria', 'restaurante', 'consulta_medica', 'centro_medico', 'farmacia', 'tienda_comercial', 'minimarket'],
-        parkingRule: 'Solo uso residencial unifamiliar/colectivo; prohibido equipamiento comercial fuera de núcleos comerciales expresos.',
-        heritageDefault: false,
-        noiseRestriction: 'Zona I Residencial Exclusiva D.S. N° 38/2011 MMA.'
-      }
-    ]
+    prcInstrument: 'Plan Regulador Comunal de Las Condes (Ordenanza Local vigente)',
+    prcPortal: 'https://www.lascondes.cl/tramites/obras-municipales/otras-informaciones/',
+    domPortal: 'https://www.lascondes.cl/tramites/obras-municipales/',
+    patentesNote: 'Verifica con el número de Rol SII el Certificado de Informaciones Previas (CIP) y la Recepción Definitiva en la Dirección de Obras de Las Condes.'
   },
   {
     id: 'santiago',
     name: 'Santiago',
     region: 'Región Metropolitana',
     center: { lat: -33.4417, lng: -70.6506 },
-    prcInstrument: 'Plan Regulador Comunal de Santiago (Ordenanza Local refundida + Zonas Típicas CMN)',
-    prcVerifiedAt: '2026-11-18',
+    prcInstrument: 'Plan Regulador Comunal de Santiago y normas de conservación patrimonial',
+    prcPortal: 'https://www.munistgo.cl/plan-regulador/',
     domPortal: 'https://www.munistgo.cl/direccion-de-obras-municipales/',
-    patentesNote: 'Subdirección de Rentas y Finanzas — Requiere revisión especial en Zonas de Conservación Histórica (Art. 60 LGUC) y Zonas Típicas (Ley 17.288)',
-    zones: [
-      {
-        code: 'ZONA-A',
-        name: 'Centro Histórico y Cívico Comercial (Huérfanos / Ahumada / Estado / Alameda / Moneda)',
-        matchKeywords: ['huerfanos', 'ahumada', 'estado', 'alameda', 'bernardo ohiggins', 'moneda', 'agustinas', 'bandera', 'teatinos', 'morande', 'mac iver', 'san antonio'],
-        allowedActivities: ['cafeteria', 'restaurante', 'consulta_medica', 'centro_medico', 'farmacia', 'tienda_comercial', 'minimarket'],
-        conditionedActivities: [],
-        prohibitedActivities: [],
-        parkingRule: 'Exención frecuente de nuevos estacionamientos en locales existentes de galerías y placas comerciales céntricas; restricción acceso vehicular en paseos peatonales.',
-        heritageDefault: false,
-        noiseRestriction: 'Zona III Céntrica D.S. N° 38/2011 MMA.'
-      },
-      {
-        code: 'ZCH-B',
-        name: 'Zona de Conservación Histórica / Barrio Lastarria - Bellas Artes - París Londres - Concha y Toro',
-        matchKeywords: ['merced', 'lastarria', 'rosal', 'monjitas', 'mosqueto', 'paris', 'londres', 'concha y toro', 'brasil', 'yungay', 'compañia', 'catedral'],
-        allowedActivities: ['cafeteria', 'consulta_medica', 'tienda_comercial', 'farmacia'],
-        conditionedActivities: ['restaurante', 'centro_medico', 'minimarket'],
-        prohibitedActivities: [],
-        parkingRule: 'Intervenciones de fachada, letreros y ductos requieren autorización SEREMI MINVU (Art. 60 LGUC) y/o Consejo de Monumentos Nacionales si es Zona Típica.',
-        heritageDefault: true,
-        noiseRestriction: 'Zona II/III con ordenanza municipal especial de terrazas, letreros y alcoholes.'
-      },
-      {
-        code: 'ZONA-D',
-        name: 'Corredores Mixtos Sur-Oriente (Av. Matta / Santa Rosa / Vicuña Mackenna / Lira / Portugal)',
-        matchKeywords: ['matta', 'santa rosa', 'vicuña mackenna', 'lira', 'portugal', 'carmen', 'san isidro', 'diez de julio', 'blanco encalada'],
-        allowedActivities: ['cafeteria', 'consulta_medica', 'centro_medico', 'farmacia', 'tienda_comercial', 'minimarket'],
-        conditionedActivities: ['restaurante'],
-        prohibitedActivities: [],
-        parkingRule: 'Acreditar zona de carga/descarga y dotación según superficie de atención de público.',
-        heritageDefault: false,
-        noiseRestriction: 'Zona III Mixta D.S. N° 38/2011 MMA.'
-      }
-    ]
+    patentesNote: 'En barrios históricos o edificios antiguos de Santiago, confirma además si aplica protección patrimonial para letreros o remodelaciones.'
   },
   {
     id: 'nunoa',
     name: 'Ñuñoa',
     region: 'Región Metropolitana',
     center: { lat: -33.4542, lng: -70.5975 },
-    prcInstrument: 'Plan Regulador Comunal de Ñuñoa (Modificación N° 18 y Ordenanza Local Vigente)',
-    prcVerifiedAt: '2026-11-12',
-    domPortal: 'https://www.nunoa.cl/tramites/direccion-de-obras-municipales/',
-    patentesNote: 'Departamento de Patentes Comerciales Ñuñoa — Cuota limitada en patentes de alcoholes y control vecinal de terrazas',
-    zones: [
-      {
-        code: 'Z-1',
-        name: 'Eje Comercial Principal Irarrázaval / Plaza Ñuñoa / Jorge Washington / Ossa',
-        matchKeywords: ['irarrazaval', 'plaza ñuñoa', 'jorge washington', 'ossa', 'juan moya', 'chile españa', 'suecia', 'los leones', 'grecia', 'vicuña mackenna'],
-        allowedActivities: ['cafeteria', 'restaurante', 'consulta_medica', 'centro_medico', 'farmacia', 'tienda_comercial', 'minimarket'],
-        conditionedActivities: [],
-        prohibitedActivities: [],
-        parkingRule: '1 estacionamiento cada 50 m² en comercio y servicios; revisión de accesos vehiculares sobre eje troncal Irarrázaval.',
-        heritageDefault: false,
-        noiseRestriction: 'Zona II/III D.S. N° 38/2011 MMA; control estricto de ruidos en entorno Plaza Ñuñoa.'
-      },
-      {
-        code: 'Z-3',
-        name: 'Mixta Residencial con Equipamiento Vecinal (Simón Bolívar comercial / Ñuñoa centro / Coventry / Diagonal Oriente)',
-        matchKeywords: ['diagonal oriente', 'simon bolivar', 'coventry', 'campo de deportes', 'antonio varas', 'jose domingo cañas', 'sucre', 'dublé almeyda'],
-        allowedActivities: ['cafeteria', 'consulta_medica', 'tienda_comercial', 'minimarket', 'farmacia'],
-        conditionedActivities: ['restaurante', 'centro_medico'],
-        prohibitedActivities: [],
-        parkingRule: 'Restaurantes y centros médicos requieren enfrentar vía colectora o de servicio (ancho mín. entre líneas oficiales según OGUC Art. 2.1.36).',
-        heritageDefault: false,
-        noiseRestriction: 'Zona II Residencial Mixta D.S. N° 38/2011 MMA.'
-      },
-      {
-        code: 'Z-4m',
-        name: 'Barrio Residencial Protegido (Suárez Mujica / Empart / Pasajes interiores)',
-        matchKeywords: ['pasaje', 'suarez mujica interior', 'empart', 'barrio residencial', 'las flores interior'],
-        allowedActivities: [],
-        conditionedActivities: ['consulta_medica'],
-        prohibitedActivities: ['cafeteria', 'restaurante', 'centro_medico', 'farmacia', 'tienda_comercial', 'minimarket'],
-        parkingRule: 'Vías locales y pasajes no admiten equipamiento comercial de afluencia pública conforme a PRC Ñuñoa y Art. 2.1.36 OGUC.',
-        heritageDefault: true,
-        noiseRestriction: 'Zona II Protegida.'
-      }
-    ]
+    prcInstrument: 'Plan Regulador Comunal de Ñuñoa (Ordenanza Local vigente)',
+    prcPortal: 'https://www.nunoa.cl/plan-regulador-comunal/',
+    domPortal: 'https://www.nunoa.cl/direccion-de-obras-municipales/',
+    patentesNote: 'En calles interiores o mixtas de Ñuñoa es indispensable revisar el CIP del predio y el ancho de la vía que enfrenta el local.'
   },
   {
     id: 'vitacura',
     name: 'Vitacura',
     region: 'Región Metropolitana',
     center: { lat: -33.3905, lng: -70.5880 },
-    prcInstrument: 'Plan Regulador Comunal de Vitacura (Ordenanza Local y Modificaciones Ejes Comerciales)',
-    prcVerifiedAt: '2026-11-22',
-    domPortal: 'https://www.vitacura.cl/direccion_obras.html',
-    patentesNote: 'Departamento de Patentes Comerciales Vitacura — Revisión rigurosa de dotación de estacionamientos y antejardines',
-    zones: [
-      {
-        code: 'E-Ab1',
-        name: 'Eje Comercial y Servicios (Av. Vitacura / Nueva Costanera / Alonso de Córdova / Luis Pasteur / Tabancura)',
-        matchKeywords: ['vitacura', 'nueva costanera', 'alonso de cordova', 'luis pasteur', 'tabancura', 'kennedy', 'geronimo de alderete comercial', 'espacio urbano', 'manquehue norte'],
-        allowedActivities: ['cafeteria', 'restaurante', 'consulta_medica', 'centro_medico', 'farmacia', 'tienda_comercial', 'minimarket'],
-        conditionedActivities: [],
-        prohibitedActivities: [],
-        parkingRule: 'Alta exigencia de estacionamientos (1 cada 30-40 m² en gastronomía y centros médicos); prohibido habilitar estacionamientos no aprobados sobre bien nacional de uso público.',
-        heritageDefault: false,
-        noiseRestriction: 'Zona II D.S. N° 38/2011 MMA; extracción oculta en cubierta sin impacto visual.'
-      },
-      {
-        code: 'E-Am2',
-        name: 'Equipamiento Moderado / Transición (Las Hualtatas / Pio XI / Monseñor Escrivá de Balaguer)',
-        matchKeywords: ['las hualtatas', 'pio xi', 'escriva de balaguer', 'candelaria goyenechea', 'padre hurtado norte'],
-        allowedActivities: ['cafeteria', 'consulta_medica', 'tienda_comercial', 'farmacia', 'minimarket'],
-        conditionedActivities: ['restaurante', 'centro_medico'],
-        prohibitedActivities: [],
-        parkingRule: 'Requiere proyecto de accesos y estacionamientos validados por Dirección de Tránsito y DOM.',
-        heritageDefault: false,
-        noiseRestriction: 'Zona II D.S. N° 38/2011 MMA.'
-      },
-      {
-        code: 'U-V',
-        name: 'Uso Vivienda Exclusiva Jardín (Santa María de Manquehue / Lo Curro / Jardín del Este)',
-        matchKeywords: ['santa maria de manquehue', 'lo curro', 'jardin del este', 'lo beltran residencial', 'agua del palo', 'vivienda jardin'],
-        allowedActivities: [],
-        conditionedActivities: [],
-        prohibitedActivities: ['cafeteria', 'restaurante', 'consulta_medica', 'centro_medico', 'farmacia', 'tienda_comercial', 'minimarket'],
-        parkingRule: 'Uso exclusivamente habitacional; prohibición expresa de comercio, gastronomía y servicios de salud.',
-        heritageDefault: false,
-        noiseRestriction: 'Zona I D.S. N° 38/2011 MMA.'
-      }
-    ]
+    prcInstrument: 'Plan Regulador Comunal de Vitacura (Ordenanza Local vigente)',
+    prcPortal: 'https://vitacura.cl/municipalidad/planificacion-urbana/visor-interactivo-prcv/',
+    domPortal: 'https://vitacura.cl/tramites-y-servicios/direccion-de-obras-municipales/',
+    patentesNote: 'Revisa especialmente la exigencia de estacionamientos del local en el CIP y en la Recepción Definitiva aprobada por la DOM de Vitacura.'
   }
 ];
 
 const CATEGORIES = [
   {
     id: 'gastronomia',
-    name: 'Gastronomía',
+    name: 'Comida y Cafeterías',
     subtitle: 'Cafeterías, salones de té y restaurantes',
-    verified: false,
+    verified: true,
     icon: 'coffee',
+    helpText: 'Negocios donde se preparan o sirven alimentos y bebidas al público.',
     activities: [
       {
         id: 'cafeteria',
-        name: 'Cafetería / Salón de Té',
+        name: 'Cafetería o Salón de Té',
         categoryId: 'gastronomia',
-        ogucClass: 'Equipamiento — Clase Comercio (Cafetería / Fuente de Soda)',
+        plainDescription: 'Venta de café, pastelería, sándwiches fríos o preparación liviana sin frituras pesadas.',
+        ogucClass: 'Equipamiento Comercial — Cafetería / Fuente de Soda',
         minRecommendedAreaM2: 35,
         requiresSeremiSalud: true,
         requiresIsp: false,
         requiresExtractionDuct: false,
         requiresUniversalAccess: true,
-        typicalApprovalDays: '25 a 45 días hábiles',
+        typicalApprovalDays: 'Entre 5 y 9 semanas aprox. según estado del local',
         sectorialPermits: [
           {
-            authority: 'SEREMI de Salud RM',
-            permit: 'Autorización Sanitaria de Elaboración y Expendio de Alimentos',
-            norm: 'Reglamento Sanitario de los Alimentos (D.S. N° 977/1996 MINSAL, Arts. 6 al 73)',
-            verifiedAt: '2026-11-24',
-            detail: 'Exige área de elaboración lavable, lavamanos independiente, servicios higiénicos para personal separados del público (o exención bajo normativa específica de centros comerciales) y manejo de residuos.'
+            authority: 'SEREMI de Salud',
+            permit: 'Permiso sanitario para preparar y vender alimentos',
+            norm: 'Reglamento Sanitario de los Alimentos (D.S. N° 977/1996 MINSAL)',
+            detail: 'Pide piso y muros lavables en zona de preparación, lavamanos exclusivo para el personal, baño para trabajadores y manejo ordenado de basura.'
           },
           {
-            authority: 'SEC (Superintendencia de Electricidad y Combustibles)',
-            permit: 'Certificado TE1 Eléctrico (y Sello Verde TC6 si usa gas)',
-            norm: 'RIC Pliegos Técnicos Eléctricos / D.S. N° 66 SEC',
-            verifiedAt: '2026-11-20',
-            detail: 'Obligatorio para cafeteras espresso comerciales de alta potencia, hornos convectores y vitrinas refrigeradas.'
+            authority: 'Electricidad y Gas (SEC)',
+            permit: 'Certificado eléctrico al día (TE1) y de gas (TC6 si usas gas)',
+            norm: 'Normativa eléctrica y de gas SEC vigente',
+            detail: 'Necesario para conectar máquinas de café profesionales, vitrinas refrigeradas y hornos sin riesgo de rechazo.'
           }
         ],
         municipalRequirements: [
           {
             authority: 'Dirección de Obras Municipales (DOM)',
-            requirement: 'Recepción Definitiva con destino Comercio / Local Comercial + Accesibilidad Universal',
-            norm: 'OGUC Art. 5.1.4 (Cambio de destino) y Art. 4.1.7 / D.S. N° 50 Accesibilidad Universal',
-            verifiedAt: '2026-11-22'
+            requirement: 'Local recibido como comercial y entrada accesible para todo público',
+            norm: 'Ordenanza General de Urbanismo y Construcciones (Art. 5.1.4 y D.S. N° 50)'
           },
           {
-            authority: 'Departamento de Patentes Municipales',
-            requirement: 'Patente Comercial Giro Cafetería / Salón de Té',
-            norm: 'D.L. N° 3.063 Ley de Rentas Municipales Arts. 23 al 26',
-            verifiedAt: '2026-11-22'
+            authority: 'Patentes Municipales',
+            requirement: 'Patente comercial municipal para el giro de cafetería',
+            norm: 'Ley de Rentas Municipales (D.L. N° 3.063)'
           }
         ]
       },
       {
         id: 'restaurante',
-        name: 'Restaurante Comercial',
+        name: 'Restaurante con Cocina',
         categoryId: 'gastronomia',
-        ogucClass: 'Equipamiento — Clase Comercio (Restaurante / Gastronomía con cocina caliente)',
-        minRecommendedAreaM2: 75,
+        plainDescription: 'Preparación de platos calientes, plancha, hornos o frituras con atención en mesas o retiro.',
+        ogucClass: 'Equipamiento Comercial — Restaurante',
+        minRecommendedAreaM2: 70,
         requiresSeremiSalud: true,
         requiresIsp: false,
         requiresExtractionDuct: true,
         requiresUniversalAccess: true,
-        typicalApprovalDays: '45 a 90 días hábiles',
+        typicalApprovalDays: 'Entre 8 y 16 semanas aprox. según obras y permisos',
         sectorialPermits: [
           {
-            authority: 'SEREMI de Salud RM',
-            permit: 'Resolución Sanitaria para Elaboración con Consumo al Paso o en Salón (Cocina Caliente)',
-            norm: 'D.S. N° 977/1996 MINSAL Arts. 24-41 + Campana y Extracción de Vapores/Grasas',
-            verifiedAt: '2026-11-24',
-            detail: 'Requiere cámara interceptora de grasas, campana con extracción forzada a cuatro vientos (o sistema de filtrado autorizado por DOM/Copropiedad), baños diferenciados público/personal con accesibilidad universal.'
+            authority: 'SEREMI de Salud',
+            permit: 'Resolución sanitaria para cocina caliente y atención de público',
+            norm: 'Reglamento Sanitario de los Alimentos (D.S. N° 977/1996 MINSAL)',
+            detail: 'Exige campana con extracción de humos y olores, trampa de grasas en desagüe, baños separados para público y personal, y bodega de alimentos.'
           },
           {
-            authority: 'SEC',
-            permit: 'Certificación Gas Comercial TC6 (Sello Verde) y Eléctrica TE1 Trifásica',
-            norm: 'D.S. N° 66/2007 SEC Instalaciones Interiores de Gas',
-            verifiedAt: '2026-11-20',
-            detail: 'Requisito crítico antes de solicitar inspección sanitaria y patente definitiva.'
+            authority: 'Electricidad y Gas (SEC)',
+            permit: 'Sello Verde de gas comercial (TC6) y certificado eléctrico (TE1)',
+            norm: 'D.S. N° 66/2007 SEC e instalaciones eléctricas interiores',
+            detail: 'Indispensable antes de pedir la visita de Salud y la patente municipal.'
           }
         ],
         municipalRequirements: [
           {
             authority: 'Dirección de Obras Municipales (DOM)',
-            requirement: 'Recepción Definitiva Comercial, Ducto Extracción aprobado y Baño Universal (D.S. N° 50)',
-            norm: 'OGUC Arts. 4.1.7, 4.3.1 (Protección contra incendio) y 5.1.4',
-            verifiedAt: '2026-11-22'
+            requirement: 'Destino comercial aprobado, ducto de extracción permitido y baño accesible',
+            norm: 'Ordenanza General de Urbanismo y Construcciones (Arts. 4.1.7 y 5.1.4)'
           },
           {
-            authority: 'Concejo Municipal / Patentes (Opcional Alcoholes)',
-            requirement: 'Patente Comercial Restaurante (y Patente de Alcoholes Cat. C si vende alcohol)',
-            norm: 'D.L. N° 3.063 y Ley N° 19.925 de Alcoholes (consulta Junta de Vecinos + Carabineros)',
-            verifiedAt: '2026-11-22'
+            authority: 'Patentes Municipales',
+            requirement: 'Patente comercial de restaurante (si venderás alcohol, requiere patente de alcoholes aparte)',
+            norm: 'Ley de Rentas Municipales (D.L. N° 3.063) y Ley de Alcoholes N° 19.925'
           }
         ]
       }
@@ -362,113 +186,108 @@ const CATEGORIES = [
   },
   {
     id: 'salud',
-    name: 'Salud',
-    subtitle: 'Consultas médicas, centros médicos y farmacias',
-    verified: false,
+    name: 'Salud y Farmacias',
+    subtitle: 'Consultas profesionales, centros médicos y farmacias',
+    verified: true,
     icon: 'medical',
+    helpText: 'Atención de pacientes, consultas médicas, dentales, toma de muestras o venta de medicamentos.',
     activities: [
       {
         id: 'consulta_medica',
-        name: 'Consulta Médica / Dental / Psicológica',
+        name: 'Consulta Médica, Psicológica o Dental',
         categoryId: 'salud',
-        ogucClass: 'Equipamiento — Clase Salud / Servicios Profesionales Ambulatorios',
-        minRecommendedAreaM2: 28,
+        plainDescription: 'Atención ambulatoria en box o consulta individual.',
+        ogucClass: 'Equipamiento de Salud o Servicios Profesionales',
+        minRecommendedAreaM2: 25,
         requiresSeremiSalud: false,
         requiresIsp: false,
         requiresExtractionDuct: false,
         requiresUniversalAccess: true,
-        typicalApprovalDays: '20 a 40 días hábiles',
+        typicalApprovalDays: 'Entre 4 y 8 semanas aprox.',
         sectorialPermits: [
           {
-            authority: 'SEREMI de Salud RM',
-            permit: 'Evaluación de Sala de Procedimientos (solo si realiza odontología invasiva o procedimientos)',
-            norm: 'D.S. N° 283/1997 MINSAL Reglamento sobre Salas de Procedimientos y Pabellones de Cirugía Menor',
-            verifiedAt: '2026-11-24',
-            detail: 'Consultas médicas puramente conversacionales/diagnósticas sin procedimientos invasivos tramitan patente profesional/sociedad médica; odontología con rayos X o procedimientos requiere autorización SEREMI y REAS (D.S. 6/2009).'
+            authority: 'SEREMI de Salud (cuando hay procedimientos)',
+            permit: 'Autorización de sala de procedimientos si realizas intervenciones o rayos X',
+            norm: 'Reglamento de Salas de Procedimientos (D.S. N° 283/1997 MINSAL)',
+            detail: 'Si es solo consulta conversacional o diagnóstica simple no requiere sala de procedimientos; odontología o procedimientos sí requieren autorización sanitaria y retiro especial de residuos.'
           }
         ],
         municipalRequirements: [
           {
             authority: 'Dirección de Obras Municipales (DOM)',
-            requirement: 'Destino Salud u Oficina/Servicios compatible según PRC + Ruta Accesible (Ley 20.422)',
-            norm: 'OGUC Art. 2.1.33 y Art. 4.1.7 Accesibilidad Universal en atención de público',
-            verifiedAt: '2026-11-22'
+            requirement: 'Uso aprobado para salud u oficina profesional compatible y ruta sin escalones',
+            norm: 'Ordenanza General de Urbanismo y Construcciones (Arts. 2.1.33 y 4.1.7)'
           },
           {
-            authority: 'Departamento de Patentes Municipales',
-            requirement: 'Patente Comercial de Sociedad Médica o Patente Profesional',
-            norm: 'D.L. N° 3.063 Arts. 23 y 32',
-            verifiedAt: '2026-11-22'
+            authority: 'Patentes Municipales',
+            requirement: 'Patente profesional o patente comercial de sociedad médica',
+            norm: 'Ley de Rentas Municipales (D.L. N° 3.063)'
           }
         ]
       },
       {
         id: 'centro_medico',
-        name: 'Centro Médico / Toma de Muestras',
+        name: 'Centro Médico o Toma de Muestras',
         categoryId: 'salud',
-        ogucClass: 'Equipamiento — Clase Salud (Centro Médico Ambulatorio)',
-        minRecommendedAreaM2: 110,
+        plainDescription: 'Varios boxes de atención, especialidades médicas, kinesiología o laboratorio de muestras.',
+        ogucClass: 'Equipamiento — Clase Salud Ambulatoria',
+        minRecommendedAreaM2: 100,
         requiresSeremiSalud: true,
         requiresIsp: false,
         requiresExtractionDuct: false,
         requiresUniversalAccess: true,
-        typicalApprovalDays: '50 a 95 días hábiles',
+        typicalApprovalDays: 'Entre 10 y 18 semanas aprox.',
         sectorialPermits: [
           {
-            authority: 'SEREMI de Salud RM',
-            permit: 'Autorización Sanitaria de Instalación y Funcionamiento de Salas de Procedimientos / Toma de Muestras + Sala REAS',
-            norm: 'D.S. N° 283/1997 MINSAL, D.S. N° 20/2012 (Laboratorios/Toma muestras) y D.S. N° 6/2009 REAS',
-            verifiedAt: '2026-11-24',
-            detail: 'Exige Director Técnico médico/profesional habilitado, área limpia y área sucia en boxes de procedimiento, almacenamiento transitorio de Residuos de Establecimientos de Atención de Salud (REAS) y baño universal.'
+            authority: 'SEREMI de Salud',
+            permit: 'Autorización sanitaria de instalación, funcionamiento y sala de residuos médicos (REAS)',
+            norm: 'D.S. N° 283/1997, D.S. N° 20/2012 y D.S. N° 6/2009 MINSAL',
+            detail: 'Requiere Director Técnico del área de salud, áreas limpias y sucias en salas de procedimiento, baño universal para pacientes y recinto cerrado para residuos clínicos.'
           }
         ],
         municipalRequirements: [
           {
             authority: 'Dirección de Obras Municipales (DOM)',
-            requirement: 'Recepción Definitiva con Destino Equipamiento Salud + Dotación Estacionamientos PRC + Accesibilidad D.S. N° 50',
-            norm: 'OGUC Arts. 2.1.33, 2.4.2 y 4.1.7',
-            verifiedAt: '2026-11-22'
+            requirement: 'Recepción Definitiva con destino Salud, estacionamientos exigidos y accesibilidad universal',
+            norm: 'Ordenanza General de Urbanismo y Construcciones (Arts. 2.1.33, 2.4.2 y 4.1.7)'
           },
           {
-            authority: 'Departamento de Patentes Municipales',
-            requirement: 'Patente Comercial Centro de Salud Ambulatorio (previa Resolución SEREMI)',
-            norm: 'D.L. N° 3.063 Art. 26',
-            verifiedAt: '2026-11-22'
+            authority: 'Patentes Municipales',
+            requirement: 'Patente comercial de centro de salud (con resolución sanitaria aprobada)',
+            norm: 'Ley de Rentas Municipales (D.L. N° 3.063)'
           }
         ]
       },
       {
         id: 'farmacia',
-        name: 'Farmacia Comercial',
+        name: 'Farmacia',
         categoryId: 'salud',
-        ogucClass: 'Equipamiento — Clase Comercio / Salud (Farmacia)',
+        plainDescription: 'Venta al público de medicamentos y productos de salud.',
+        ogucClass: 'Equipamiento Comercial / Salud — Farmacia',
         minRecommendedAreaM2: 45,
         requiresSeremiSalud: false,
         requiresIsp: true,
         requiresExtractionDuct: false,
         requiresUniversalAccess: true,
-        typicalApprovalDays: '45 a 75 días hábiles',
+        typicalApprovalDays: 'Entre 8 y 14 semanas aprox.',
         sectorialPermits: [
           {
-            authority: 'Instituto de Salud Pública (ISP) / SEREMI según competencia',
-            permit: 'Autorización Sanitaria de Instalación y Funcionamiento de Farmacia',
-            norm: 'D.S. N° 466/1984 MINSAL Reglamento de Farmacias, Droguerías y Almacenes Farmacéuticos + Código Sanitario Art. 129',
-            verifiedAt: '2026-11-24',
-            detail: 'Requiere Químico Farmacéutico Director Técnico durante todo el horario de funcionamiento, bodega climatizada con control termohigrométrico, estantería bajo llave para psicotrópicos/estupefacientes y cadena de frío.'
+            authority: 'Instituto de Salud Pública (ISP)',
+            permit: 'Autorización sanitaria de apertura y funcionamiento de farmacia',
+            norm: 'Reglamento de Farmacias (D.S. N° 466/1984 MINSAL) y Código Sanitario',
+            detail: 'Exige presencia de Químico Farmacéutico durante todo el horario de atención, control de temperatura, refrigeración para cadena de frío y mueble bajo llave para medicamentos controlados.'
           }
         ],
         municipalRequirements: [
           {
             authority: 'Dirección de Obras Municipales (DOM)',
-            requirement: 'Recepción Definitiva destino Local Comercial + Ruta y Mesón Accesible D.S. N° 50',
-            norm: 'OGUC Art. 4.1.7 y Art. 5.1.4',
-            verifiedAt: '2026-11-22'
+            requirement: 'Recepción Definitiva como local comercial y entrada accesible',
+            norm: 'Ordenanza General de Urbanismo y Construcciones (Arts. 4.1.7 y 5.1.4)'
           },
           {
-            authority: 'Departamento de Patentes Municipales',
-            requirement: 'Patente Comercial Farmacia con Resolución ISP adjunta',
-            norm: 'D.L. N° 3.063 Art. 26',
-            verifiedAt: '2026-11-22'
+            authority: 'Patentes Municipales',
+            requirement: 'Patente comercial de farmacia adjuntando resolución del ISP',
+            norm: 'Ley de Rentas Municipales (D.L. N° 3.063)'
           }
         ]
       }
@@ -476,104 +295,77 @@ const CATEGORIES = [
   },
   {
     id: 'comercio',
-    name: 'Comercio',
-    subtitle: 'Tiendas minoristas, showrooms y minimarkets',
-    verified: false,
+    name: 'Tiendas y Minimarkets',
+    subtitle: 'Tiendas de barrio, vestuario, artículos y minimarkets',
+    verified: true,
     icon: 'store',
+    helpText: 'Venta directa de productos, ropa, tecnología, regalos o abarrotes envasados.',
     activities: [
       {
         id: 'tienda_comercial',
-        name: 'Tienda Minorista / Boutique / Showroom',
+        name: 'Tienda Comercial o Showroom',
         categoryId: 'comercio',
-        ogucClass: 'Equipamiento — Clase Comercio (Local Comercial Minorista)',
+        plainDescription: 'Venta de productos no perecibles (ropa, decoración, electrónica, librería, accesorios).',
+        ogucClass: 'Equipamiento — Clase Comercio Minorista',
         minRecommendedAreaM2: 20,
         requiresSeremiSalud: false,
         requiresIsp: false,
         requiresExtractionDuct: false,
         requiresUniversalAccess: true,
-        typicalApprovalDays: '15 a 30 días hábiles',
+        typicalApprovalDays: 'Entre 3 y 6 semanas aprox.',
         sectorialPermits: [
           {
-            authority: 'SEREMI de Salud RM / Municipio',
-            permit: 'Informe Sanitario o Condiciones Básicas en Lugares de Trabajo (según dotación personal)',
-            norm: 'D.S. N° 594/1999 MINSAL Condiciones Sanitarias y Ambientales Básicas en los Lugares de Trabajo',
-            verifiedAt: '2026-11-20',
-            detail: 'Servicio higiénico para trabajadores, ventilación, extintores certificados según carga combustible y TE1 eléctrico.'
+            authority: 'Seguridad y Condiciones Laborales',
+            permit: 'Condiciones básicas para trabajadores y certificado eléctrico TE1',
+            norm: 'D.S. N° 594/1999 MINSAL (Condiciones en lugares de trabajo)',
+            detail: 'Contar con baño disponible para el personal, buena ventilación, extintor vigente e instalación eléctrica segura.'
           }
         ],
         municipalRequirements: [
           {
             authority: 'Dirección de Obras Municipales (DOM)',
-            requirement: 'Recepción Definitiva con destino Local Comercial + Acceso Universal a nivel o rampa normativa',
-            norm: 'OGUC Art. 4.1.7 y Art. 5.1.6',
-            verifiedAt: '2026-11-22'
+            requirement: 'Recepción Definitiva como local comercial y acceso apto para todo público',
+            norm: 'Ordenanza General de Urbanismo y Construcciones (Arts. 4.1.7 y 5.1.6)'
           },
           {
-            authority: 'Departamento de Patentes Municipales',
-            requirement: 'Patente Comercial Definitiva (o Patente Provisoria por 1 año si cumple uso de suelo PRC)',
-            norm: 'D.L. N° 3.063 Art. 26 inciso 5° (Patente Provisoria)',
-            verifiedAt: '2026-11-22'
+            authority: 'Patentes Municipales',
+            requirement: 'Patente comercial definitiva (o provisoria si cumple uso de suelo municipal)',
+            norm: 'Ley de Rentas Municipales (D.L. N° 3.063 Art. 26)'
           }
         ]
       },
       {
         id: 'minimarket',
-        name: 'Minimarket / Almacén de Comestibles',
+        name: 'Minimarket o Almacén de Alimentos',
         categoryId: 'comercio',
-        ogucClass: 'Equipamiento — Clase Comercio (Minimarket / Abastecimiento Vecinal)',
+        plainDescription: 'Venta de abarrotes, bebidas, lácteos refrigerados, congelados, pan o cecinas.',
+        ogucClass: 'Equipamiento — Clase Comercio (Minimarket)',
         minRecommendedAreaM2: 40,
         requiresSeremiSalud: true,
         requiresIsp: false,
         requiresExtractionDuct: false,
         requiresUniversalAccess: true,
-        typicalApprovalDays: '25 a 50 días hábiles',
+        typicalApprovalDays: 'Entre 5 y 10 semanas aprox.',
         sectorialPermits: [
           {
-            authority: 'SEREMI de Salud RM',
-            permit: 'Autorización Sanitaria Expendio de Alimentos Envasados, Refrigerados, Cecinas o Panadería',
-            norm: 'D.S. N° 977/1996 MINSAL Arts. 71-73 y cadena de frío',
-            verifiedAt: '2026-11-24',
-            detail: 'Requiere control de temperaturas en coolers/congeladores, bodega seca separada de artículos de aseo/químicos, control de plagas vigente y TE1 eléctrico para equipos de frío.'
+            authority: 'SEREMI de Salud',
+            permit: 'Autorización sanitaria para venta de alimentos refrigerados, cecinas o pan',
+            norm: 'Reglamento Sanitario de los Alimentos (D.S. N° 977/1996 MINSAL)',
+            detail: 'Requiere equipos de frío con control de temperatura, separar alimentos de productos de limpieza, control de plagas al día y capacidad eléctrica suficiente (TE1).'
           }
         ],
         municipalRequirements: [
           {
             authority: 'Dirección de Obras Municipales (DOM)',
-            requirement: 'Recepción Definitiva Local Comercial + Zona de descarga sin bloqueo de acera + Accesibilidad D.S. N° 50',
-            norm: 'OGUC Art. 4.1.7 y Ordenanza Comunal de Carga y Descarga',
-            verifiedAt: '2026-11-22'
+            requirement: 'Recepción Definitiva comercial, acceso universal y descarga sin bloquear vereda',
+            norm: 'Ordenanza General de Urbanismo y Construcciones (Art. 4.1.7)'
           },
           {
-            authority: 'Departamento de Patentes Municipales',
-            requirement: 'Patente Comercial Minimarket (Nota: patente de alcoholes Depósito Cat. A está sujeta a cupo comunal limitado)',
-            norm: 'D.L. N° 3.063 y Ley N° 19.925 Art. 3 Letra A',
-            verifiedAt: '2026-11-22'
+            authority: 'Patentes Municipales',
+            requirement: 'Patente comercial de minimarket (la venta de alcohol requiere patente especial con cupos limitados)',
+            norm: 'Ley de Rentas Municipales (D.L. N° 3.063) y Ley N° 19.925'
           }
         ]
-      }
-    ]
-  },
-  {
-    id: 'educacion_preescolar',
-    name: 'Educación Preescolar (En validación)',
-    subtitle: 'Jardines infantiles y salas cuna — desactivada hasta completar matriz JUNJI/MINEDUC',
-    verified: false,
-    verifiedAt: null,
-    icon: 'school',
-    activities: [
-      {
-        id: 'jardin_infantil',
-        name: 'Jardín Infantil / Sala Cuna',
-        categoryId: 'educacion_preescolar',
-        ogucClass: 'Equipamiento — Clase Educación',
-        minRecommendedAreaM2: 180,
-        requiresSeremiSalud: true,
-        requiresIsp: false,
-        requiresExtractionDuct: false,
-        requiresUniversalAccess: true,
-        typicalApprovalDays: '90 a 150 días hábiles',
-        sectorialPermits: [],
-        municipalRequirements: []
       }
     ]
   }
@@ -582,225 +374,150 @@ const CATEGORIES = [
 const OFFICIAL_SOURCES = [
   {
     id: 'src-oguc',
-    authority: 'MINVU',
-    title: 'Ordenanza General de Urbanismo y Construcciones (OGUC — D.S. N° 47/1992 y D.S. N° 50 Accesibilidad Universal)',
-    scope: 'Nacional',
-    verifiedAt: '2026-11-25',
-    status: 'VERIFICADA',
+    authority: 'Ministerio de Vivienda y Urbanismo (MINVU)',
+    title: 'Ordenanza General de Urbanismo y Construcciones (D.S. N° 47/1992 y D.S. N° 50 Accesibilidad Universal)',
+    scope: 'Todo Chile',
     referenceUrl: 'https://www.bcn.cl/leychile/navegar?idNorma=8201'
   },
   {
-    id: 'src-prc-providencia',
-    authority: 'I. Municipalidad de Providencia',
-    title: 'Plan Regulador Comunal de Providencia — Ordenanza Local y Cuadros de Uso de Suelo (UpEC, UpR-EC, UR)',
-    scope: 'Providencia',
-    verifiedAt: null,
-    checkedAt: '2026-12-21',
-    status: 'REFERENCIA OFICIAL; FALTA VALIDACIÓN POR PREDIO',
-    referenceUrl: 'https://www.providencia.cl/provi/municipalidad/servicios/plan-regulador-comunal/plan-regulador-comunal-providencia'
+    id: 'src-rentas',
+    authority: 'Ley de Rentas Municipales y Copropiedad',
+    title: 'D.L. N° 3.063 sobre Patentes Municipales y Ley N° 21.442 de Copropiedad Inmobiliaria',
+    scope: 'Todo Chile',
+    referenceUrl: 'https://www.bcn.cl/leychile/navegar?idNorma=1174663'
   },
   {
-    id: 'src-prc-lascondes',
-    authority: 'I. Municipalidad de Las Condes',
-    title: 'Plan Regulador Comunal de Las Condes — Texto Refundido Ordenanza Local (UC1, UC2, UC3, UV)',
-    scope: 'Las Condes',
-    verifiedAt: null,
-    checkedAt: '2026-12-21',
-    status: 'REFERENCIA OFICIAL; FALTA VALIDACIÓN POR PREDIO',
-    referenceUrl: 'https://www.lascondes.cl/tramites/obras-municipales/otras-informaciones/'
-  },
-  {
-    id: 'src-prc-santiago',
-    authority: 'I. Municipalidad de Santiago / CMN',
-    title: 'Plan Regulador Comunal de Santiago + Zonas de Conservación Histórica (Art. 60 LGUC) y Ley 17.288',
-    scope: 'Santiago',
-    verifiedAt: null,
-    checkedAt: '2026-12-21',
-    status: 'REFERENCIA OFICIAL; FALTA VALIDACIÓN POR PREDIO',
-    referenceUrl: 'https://www.munistgo.cl/plan-regulador/'
-  },
-  {
-    id: 'src-prc-nunoa',
-    authority: 'I. Municipalidad de Ñuñoa',
-    title: 'Plan Regulador Comunal de Ñuñoa — Modificación N° 18 y Cuadros Zonales (Z-1, Z-3, Z-4m)',
-    scope: 'Ñuñoa',
-    verifiedAt: null,
-    checkedAt: '2026-12-21',
-    status: 'REFERENCIA OFICIAL; FALTA VALIDACIÓN POR PREDIO',
-    referenceUrl: 'https://www.nunoa.cl/plan-regulador-comunal/'
-  },
-  {
-    id: 'src-prc-vitacura',
-    authority: 'I. Municipalidad de Vitacura',
-    title: 'Plan Regulador Comunal de Vitacura — Ordenanza Local (E-Ab1, E-Am2, U-V)',
-    scope: 'Vitacura',
-    verifiedAt: null,
-    checkedAt: '2026-12-21',
-    status: 'REFERENCIA OFICIAL; FALTA VALIDACIÓN POR PREDIO',
-    referenceUrl: 'https://vitacura.cl/municipalidad/planificacion-urbana/visor-interactivo-prcv/'
-  },
-  {
-    id: 'src-seremi-alimentos',
-    authority: 'MINSAL / SEREMI de Salud RM',
-    title: 'Reglamento Sanitario de los Alimentos (D.S. N° 977/1996) y Condiciones Laborales (D.S. N° 594/1999)',
-    scope: 'Sectorial Gastronomía y Minimarkets',
-    verifiedAt: '2026-11-24',
-    status: 'VERIFICADA',
+    id: 'src-salud',
+    authority: 'Ministerio de Salud (MINSAL / SEREMI / ISP)',
+    title: 'Reglamento Sanitario de los Alimentos (D.S. 977/96), Salas de Procedimientos (D.S. 283/97) y Farmacias (D.S. 466/84)',
+    scope: 'Permisos Sanitarios',
     referenceUrl: 'https://seremi13.redsalud.gob.cl/'
   },
   {
-    id: 'src-seremi-salud-med',
-    authority: 'MINSAL / ISP',
-    title: 'Salas de Procedimiento (D.S. N° 283/1997), REAS (D.S. N° 6/2009) y Reglamento de Farmacias (D.S. N° 466/1984)',
-    scope: 'Sectorial Salud y Farmacias',
-    verifiedAt: '2026-11-24',
-    status: 'VERIFICADA',
-    referenceUrl: 'https://www.ispch.gob.cl/'
-  },
-  {
-    id: 'src-rentas-copropiedad',
-    authority: 'Ministerio del Interior / MINVU',
-    title: 'Ley de Rentas Municipales (D.L. N° 3.063), Ley de Alcoholes (N° 19.925) y Nueva Ley de Copropiedad Inmobiliaria (N° 21.442)',
-    scope: 'Nacional — Patentes y Edificios en Copropiedad',
-    verifiedAt: '2026-11-24',
-    status: 'VERIFICADA',
-    referenceUrl: 'https://www.bcn.cl/leychile/navegar?idNorma=1174663'
+    id: 'src-dom-rm',
+    authority: 'Direcciones de Obras Municipales (DOM)',
+    title: 'Portales oficiales de Planes Reguladores y Certificados de Informaciones Previas (Providencia, Las Condes, Santiago, Ñuñoa y Vitacura)',
+    scope: '5 Comunas RM',
+    referenceUrl: 'https://www.providencia.cl/provi/municipalidad/servicios/plan-regulador-comunal/plan-regulador-comunal-providencia'
   }
 ];
 
 const PRICING_PLANS = [
   {
-    id: 'promo_inicial',
-    name: 'Primer informe promocional',
+    id: 'primer_informe',
+    name: 'Primera Revisión Individual',
     priceClp: 9990,
     priceFormatted: '$9.990',
-    cadence: 'pago único (1ª propiedad)',
-    target: 'Emprendedores e inversionistas',
-    badge: 'Validación rápida',
+    cadence: 'pago único promocional',
+    target: 'Para quien está evaluando su primer local comercial',
+    badge: 'Para empezar',
     features: [
-      '1 Evaluación de factibilidad por dirección',
-      'Hasta 3 giros comerciales evaluados',
-      'Fuentes normativas, restricciones y checklist documental',
-      'Descarga PDF preliminar con trazabilidad'
+      'Revisión guiada de 1 propiedad comercial',
+      'Evaluación de uno o varios giros en el mismo local',
+      'Lista clara de documentos que debes pedir al dueño',
+      'Resumen descargable e imprimible en PDF'
     ]
   },
   {
-    id: 'evaluacion_individual',
-    name: 'Evaluación individual',
+    id: 'evaluacion_estandar',
+    name: 'Expediente por Propiedad',
     priceClp: 19990,
     priceFormatted: '$19.990',
-    cadence: 'por informe',
-    target: 'Arrendatarios, compradores y corredores puntuales',
+    cadence: 'por propiedad',
+    target: 'Emprendedores, arrendatarios e inversionistas',
     badge: null,
     features: [
-      '1 Propiedad + múltiples giros comerciales',
-      'Creación de Pasaporte Comercial del Inmueble',
-      'Enlace privado compartible con interesados',
-      'Informe PDF ejecutivo listo para comité o propietario'
+      'Ficha completa y reutilizable del inmueble',
+      'Revisión de requisitos municipales y sanitarios por rubro',
+      'Actualización de documentos a medida que los consigues',
+      'Informe limpio listo para compartir con socios o propietarios'
     ]
   },
   {
     id: 'corredor_pro',
-    name: 'Corredor Pro — 15 informes',
+    name: 'Plan Corredor Pro (15 locales)',
     priceClp: 49990,
     priceFormatted: '$49.990/mes',
-    cadence: 'mensual',
-    target: 'Corredores comerciales (Cliente prioritario)',
-    badge: 'Más elegido por corredores',
+    cadence: 'suscripción mensual',
+    target: 'Corredores de propiedades comerciales',
+    badge: 'Más elegido',
     highlighted: true,
     features: [
-      'Hasta 15 evaluaciones / Pasaportes Comerciales al mes',
-      'Expedientes reutilizables de toda tu cartera activa',
-      'Enlaces privados para filtrar interesados antes de visitas',
-      'Marca blanca básica con tus datos de contacto comercial'
+      'Hasta 15 expedientes comerciales al mes para tu cartera',
+      'Responde al instante qué negocios sirven en cada local',
+      'Personaliza los informes con tu nombre, teléfono y correo',
+      'Filtra mejor a los interesados antes de coordinar visitas'
     ]
   },
   {
     id: 'inmobiliaria_50',
-    name: 'Inmobiliaria — 50 informes',
+    name: 'Plan Inmobiliaria (50 locales)',
     priceClp: 119990,
     priceFormatted: '$119.990/mes',
-    cadence: 'mensual',
-    target: 'Inmobiliarias comerciales y administradoras de activos',
-    badge: 'Marca Blanca Full',
+    cadence: 'suscripción mensual',
+    target: 'Inmobiliarias y administradoras de locales comerciales',
+    badge: 'Marca propia',
     features: [
-      'Hasta 50 Pasaportes Comerciales activos/mes',
-      'Marca Blanca completa (logo, colores corporativos y pie legal)',
-      'Historial de revisiones documentales multiusuario',
-      'Comparador comercial incluido para clientes corporativos'
+      'Hasta 50 expedientes activos con tus colores y marca',
+      'Carpeta ordenada de documentos por cada propiedad',
+      'Comparador incluido para presentar opciones a clientes',
+      'Historial claro de actualizaciones de cada inmueble'
     ]
   },
   {
     id: 'comparador_10',
-    name: 'Comparación de 10 propiedades',
+    name: 'Comparación de hasta 10 Locales',
     priceClp: 149990,
     priceFormatted: '$149.990',
-    cadence: 'por paquete de expansión',
-    target: 'Franquicias, cadenas gastronómicas, farmacias y retail',
-    badge: 'Expansión B2B',
+    cadence: 'por búsqueda de expansión',
+    target: 'Franquicias, cadenas y marcas abriendo sucursales',
+    badge: 'Expansión',
     features: [
-      'Evaluación simultánea de hasta 10 locales candidatos',
-      'Matriz normativa, brechas documentales y riesgos técnicos',
-      'Comparación de canon UF, capex estimado y plazos de apertura',
-      'Ranking ponderado según criterios de tu comité de expansión'
+      'Compara hasta 10 direcciones candidatas lado a lado',
+      'Ordena automáticamente según documentos, riesgos y costos en UF',
+      'Detecta qué locales están más listos para abrir rápido',
+      'Resumen ejecutivo para tomar decisiones con tu equipo'
     ]
   },
   {
     id: 'validacion_asistida',
-    name: 'Validación documental asistida',
+    name: 'Revisión Documental con Especialista',
     priceClp: 124990,
     priceFormatted: '$99.990–$149.990',
-    cadence: 'servicio especialista por inmueble',
-    target: 'Operaciones de alto ticket o contratos a largo plazo',
-    badge: 'Revisión humana',
+    cadence: 'servicio asistido por propiedad',
+    target: 'Contratos de alto monto o locales con dudas complejas',
+    badge: 'Apoyo humano',
     features: [
-      'Revisión especialista de carpeta DOM, CIP y Recepción Definitiva',
-      'Lectura de Reglamento de Copropiedad y factibilidad técnica',
-      'Solicitud/seguimiento asistido de antecedentes faltantes',
-      'Actualización certificada en el Pasaporte Comercial del Inmueble'
+      'Un especialista revisa tus certificados municipales y planos',
+      'Lectura detallada del reglamento del edificio o condominio',
+      'Orientación sobre qué trámites pedir en la municipalidad',
+      'Entrega de informe revisado para negociar con seguridad'
     ]
   }
 ];
 
 const COMPETITIVE_MATRIX = [
   {
-    traditional: 'Analiza información territorial aislada',
-    localcheck: 'Analiza propiedad + actividad comercial específica'
+    traditional: 'Información urbana difícil de entender si no eres especialista',
+    localcheck: 'Explicaciones en palabras simples sobre qué puedes abrir y qué te pedirán'
   },
   {
-    traditional: 'Entrega información urbanística cruda',
-    localcheck: 'Organiza requisitos, permisos y obstáculos reales para abrir el negocio'
+    traditional: 'Datos generales del sector sin mirar los papeles del local',
+    localcheck: 'Cruza el negocio que quieres abrir con los documentos reales de esa propiedad'
   },
   {
-    traditional: 'Informe estático de una sola evaluación',
-    localcheck: 'Pasaporte Comercial reutilizable del inmueble con enlace privado'
+    traditional: 'Investigar todo desde cero cada vez que pregunta un interesado',
+    localcheck: 'Ficha guardada y reutilizable del local para compartir en segundos'
   },
   {
-    traditional: 'Consulta individual predio a predio',
-    localcheck: 'Comparación simultánea de múltiples actividades y hasta 10 ubicaciones'
-  },
-  {
-    traditional: 'Lenguaje técnico solo para arquitectos',
-    localcheck: 'Flujo comercial diseñado para corredores, inmobiliarias y expansión'
-  },
-  {
-    traditional: 'Investigación puntual que se pierde',
-    localcheck: 'Seguimiento vivo de documentos, CIP, recepción definitiva e historial'
+    traditional: 'Revisar locales uno por uno en planillas sueltas',
+    localcheck: 'Comparación ordenada de hasta 10 opciones con costos y pendientes claros'
   }
 ];
 
-const PILOT_GOALS = {
-  brokersContactedTarget: 50,
-  brokersTrialTarget: 10,
-  payingClientsTarget: '2–3',
-  payingClientsMin: 2,
-  propertiesEvaluatedTarget: 30
-};
-
-function getAllActivities(includeUnverified = false) {
+function getAllActivities() {
   const list = [];
   for (const cat of CATEGORIES) {
-    if (!includeUnverified && !cat.verified) continue;
     for (const act of cat.activities) {
       list.push({
         ...act,
@@ -820,6 +537,5 @@ module.exports = {
   OFFICIAL_SOURCES,
   PRICING_PLANS,
   COMPETITIVE_MATRIX,
-  PILOT_GOALS,
   getAllActivities
 };

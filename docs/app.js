@@ -1,16 +1,27 @@
 'use strict';
 
+const STORAGE_KEYS = {
+  PASSPORTS: 'localcheck_saved_passports_v2',
+  WHITELABEL: 'localcheck_whitelabel_v2',
+  COMPARATOR: 'localcheck_comparator_rows_v2'
+};
+
 let BOOT = null;
+let savedPassports = [];
 let selectedPassportId = null;
-let currentComparisonLocations = [];
+let comparatorRows = [];
+let whiteLabelConfig = {
+  agencyName: '',
+  brokerName: '',
+  brokerPhone: '',
+  brokerEmail: '',
+  footerNote: ''
+};
+
 let leafletMap = null;
 let mapMarker = null;
-let currentUser = {
-  name: 'Camila Valdés R.',
-  email: 'cvaldes@andinacomercial.cl',
-  company: 'Andina Propiedades Comerciales',
-  plan: 'Corredor Pro — 15 informes'
-};
+let currentPinnedCoords = null;
+let activeHelpBtn = null;
 
 function showToast(msg) {
   const el = document.getElementById('toast');
@@ -18,7 +29,7 @@ function showToast(msg) {
   el.textContent = msg;
   el.classList.add('show');
   clearTimeout(showToast._t);
-  showToast._t = setTimeout(() => el.classList.remove('show'), 3400);
+  showToast._t = setTimeout(() => el.classList.remove('show'), 3600);
 }
 
 function escapeHtml(v) {
@@ -29,170 +40,206 @@ function escapeHtml(v) {
     .replace(/"/g, '&quot;');
 }
 
+/* =========================================================
+   LOCAL DEVICE PERSISTENCE (ZERO FICTITIOUS DATA)
+   ========================================================= */
+function loadLocalState() {
+  try {
+    const rawPassports = localStorage.getItem(STORAGE_KEYS.PASSPORTS);
+    if (rawPassports) {
+      const parsed = JSON.parse(rawPassports);
+      if (Array.isArray(parsed)) savedPassports = parsed;
+    }
+    const rawWl = localStorage.getItem(STORAGE_KEYS.WHITELABEL);
+    if (rawWl) {
+      whiteLabelConfig = { ...whiteLabelConfig, ...JSON.parse(rawWl) };
+    }
+    const rawCmp = localStorage.getItem(STORAGE_KEYS.COMPARATOR);
+    if (rawCmp) {
+      const parsedCmp = JSON.parse(rawCmp);
+      if (Array.isArray(parsedCmp) && parsedCmp.length >= 2) {
+        comparatorRows = parsedCmp;
+      }
+    }
+  } catch (_) {}
+
+  if (comparatorRows.length < 2) {
+    comparatorRows = [createEmptyComparatorRow(1), createEmptyComparatorRow(2)];
+  }
+}
+
+function persistPassports() {
+  try {
+    localStorage.setItem(STORAGE_KEYS.PASSPORTS, JSON.stringify(savedPassports));
+  } catch (_) {}
+  updatePassportCounters();
+}
+
+function updatePassportCounters() {
+  const count = String(savedPassports.length);
+  const topEl = document.getElementById('top-passport-count');
+  const drwEl = document.getElementById('drawer-passport-count');
+  if (topEl) topEl.textContent = count;
+  if (drwEl) drwEl.textContent = count;
+}
+
+function createEmptyComparatorRow(index) {
+  return {
+    label: `Opción ${index}`,
+    address: '',
+    communeId: 'providencia',
+    cipStatus: 'no_aportado',
+    recepcionStatus: 'no_comprobada',
+    areaM2: '',
+    monthlyRentUf: '',
+    estimatedCapexUf: ''
+  };
+}
+
+/* =========================================================
+   3-LINE LATERAL DRAWER & VIEW NAVIGATION
+   ========================================================= */
+function toggleDrawer(forceOpen) {
+  const isOpen = document.body.classList.contains('drawer-open');
+  const next = typeof forceOpen === 'boolean' ? forceOpen : !isOpen;
+  document.body.classList.toggle('drawer-open', next);
+  const btn = document.querySelector('.menu-toggle');
+  if (btn) btn.setAttribute('aria-expanded', String(next));
+  closeFloatingHelp();
+}
+
 function switchTab(tabId) {
-  if (tabId === 'admin') return;
-  document.querySelectorAll('.nav-tab').forEach((btn) => {
+  document.querySelectorAll('[data-tab]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.tab === tabId);
   });
   document.querySelectorAll('.view-panel').forEach((panel) => {
     panel.classList.toggle('active', panel.id === `view-${tabId}`);
   });
+
+  toggleDrawer(false);
+  closeFloatingHelp();
+
   if (tabId === 'evaluador') {
     setTimeout(() => {
       initMapIfNeeded();
       if (leafletMap) leafletMap.invalidateSize();
-    }, 80);
+    }, 90);
+  } else if (tabId === 'pasaportes') {
+    renderPassportsWorkspace();
   }
-  toggleClientMenu(false);
+
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
-function toggleClientMenu(forceOpen) {
-  const nav = document.getElementById('client-navigation');
-  const button = document.querySelector('.menu-toggle');
-  const shouldOpen = typeof forceOpen === 'boolean' ? forceOpen : !nav.classList.contains('is-open');
-  nav.classList.toggle('is-open', shouldOpen);
-  document.body.classList.toggle('menu-open', shouldOpen);
-  button.setAttribute('aria-expanded', String(shouldOpen));
-  button.setAttribute('aria-label', shouldOpen ? 'Cerrar menú' : 'Abrir menú');
+/* =========================================================
+   UNIVERSAL (?) CONTEXTUAL LEARNING POPUP
+   ========================================================= */
+function openFloatingHelp(btn) {
+  const bubble = document.getElementById('help-floating-bubble');
+  const titleEl = document.getElementById('help-floating-title');
+  const bodyEl = document.getElementById('help-floating-body');
+  if (!bubble || !btn) return;
+
+  if (activeHelpBtn === btn && bubble.classList.contains('open')) {
+    closeFloatingHelp();
+    return;
+  }
+
+  if (activeHelpBtn) activeHelpBtn.classList.remove('active');
+  activeHelpBtn = btn;
+  btn.classList.add('active');
+
+  titleEl.textContent = btn.getAttribute('data-help-title') || 'Explicación sencilla';
+  bodyEl.textContent = btn.getAttribute('data-help') || '';
+  bubble.classList.add('open');
+
+  // Position smartly within viewport so it never clips on mobile or edges
+  const rect = btn.getBoundingClientRect();
+  const bw = bubble.offsetWidth || 300;
+  const bh = bubble.offsetHeight || 120;
+  const margin = 12;
+
+  let left = rect.left + rect.width / 2 - bw / 2;
+  left = Math.max(margin, Math.min(window.innerWidth - bw - margin, left));
+
+  let top = rect.bottom + 10;
+  if (top + bh > window.innerHeight - margin) {
+    top = Math.max(margin, rect.top - bh - 10);
+  }
+
+  bubble.style.left = `${Math.round(left)}px`;
+  bubble.style.top = `${Math.round(top)}px`;
 }
 
-const CONTEXT_HELP = {
-  'ev-commune': 'Elige la comuna donde está el local. La revisión cubre por ahora Providencia, Las Condes, Santiago, Ñuñoa y Vitacura.',
-  'ev-area': 'Indica los metros cuadrados útiles del local. Si no tienes el dato exacto, usa una aproximación.',
-  'ev-address': 'Escribe la calle, el número y, si corresponde, el número del local. Esto ayuda a identificar la propiedad.',
-  'ev-cip': 'El CIP es un documento municipal que informa qué usos permite el terreno. Elige la opción que mejor describa los documentos que tienes.',
-  'ev-recepcion': 'La Recepción Definitiva confirma el uso aprobado del inmueble. Revisa el documento municipal o selecciona “Sin respaldo”.',
-  'ev-copropiedad': 'En edificios o condominios, el reglamento puede limitar los negocios permitidos. Si no lo has revisado, indícalo.',
-  'ev-ducto': 'Algunos negocios de comida necesitan extraer humo y olores hacia el exterior. Indica si existe ducto o si se debe revisar.',
-  'ev-rol': 'Número de identificación del terreno en el Servicio de Impuestos Internos. Es opcional y suele aparecer en documentos de la propiedad.',
-  'ev-accesibilidad': 'Indica si el acceso y las instalaciones permiten el ingreso y uso por personas con movilidad reducida.',
-  'cmp-activity': 'Selecciona el tipo de negocio que quieres instalar en las ubicaciones comparadas.',
-  'cmp-openings': 'Cuántos de los locales mejor evaluados quieres considerar para abrir.',
-  'cmp-w-norm': 'Cuánta importancia tendrá que los documentos y las reglas permitan el negocio. El porcentaje se compara con el criterio de costos.',
-  'cmp-w-cost': 'Cuánta importancia tendrán el arriendo y los trabajos necesarios. Este porcentaje se combina con el criterio documental.',
-  'wl-name': 'Nombre que aparecerá en los informes compartidos con tus clientes.',
-  'wl-initials': 'Letras cortas para identificar a tu empresa en el informe.',
-  'wl-rut': 'RUT de la empresa que aparecerá en el informe.',
-  'wl-broker': 'Persona responsable de atender consultas sobre esta propiedad.',
-  'wl-phone': 'Teléfono al que pueden escribir o llamar las personas interesadas.',
-  'wl-email': 'Correo de contacto que aparecerá en el informe.',
-  'wl-primary': 'Color principal usado en los informes de tu empresa.',
-  'wl-accent': 'Color secundario usado para destacar títulos y detalles.',
-  'wl-footer': 'Texto breve que quieras mostrar al final de cada informe.',
-  'acc-name': 'Nombre con el que quieres identificar tu perfil.',
-  'acc-email': 'Correo de contacto asociado a tu perfil.',
-  'acc-company': 'Empresa o corredora a la que perteneces.'
-};
-
-function addContextHelp(container, message) {
-  if (!container || container.querySelector(':scope > .context-help')) return;
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'context-help';
-  button.textContent = '?';
-  button.setAttribute('aria-label', `Ayuda: ${message}`);
-  button.setAttribute('aria-expanded', 'false');
-  const tip = document.createElement('span');
-  tip.className = 'context-help-popover';
-  tip.setAttribute('role', 'tooltip');
-  tip.textContent = message;
-  button.appendChild(tip);
-  button.addEventListener('click', (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    const open = button.classList.toggle('is-open');
-    button.setAttribute('aria-expanded', String(open));
-  });
-  container.appendChild(button);
+function closeFloatingHelp() {
+  const bubble = document.getElementById('help-floating-bubble');
+  if (bubble) bubble.classList.remove('open');
+  if (activeHelpBtn) {
+    activeHelpBtn.classList.remove('active');
+    activeHelpBtn = null;
+  }
 }
 
-function installContextHelp() {
-  document.querySelectorAll('.form-group > label').forEach((label) => {
-    const control = label.htmlFor ? document.getElementById(label.htmlFor) : label.parentElement.querySelector('input, select, textarea');
-    const id = control?.id || '';
-    const normalized = label.textContent.trim().toLowerCase();
-    const message = CONTEXT_HELP[id] || ` ${label.textContent.trim()}. Completa este dato con la información disponible; si no la tienes, revisa las opciones antes de continuar.`;
-    addContextHelp(label, message);
-  });
-  document.querySelectorAll('.section-header h2').forEach((heading) => {
-    addContextHelp(heading, `Aquí puedes ${heading.textContent.trim().toLowerCase()}. Usa el menú de tres líneas para cambiar de sección.`);
-  });
-  document.querySelectorAll('#client-navigation .nav-menu-item').forEach((item) => {
-    const itemName = item.querySelector('.nav-tab')?.textContent.trim() || 'esta sección';
-    addContextHelp(item, `Abre “${itemName}”. Aquí puedes revisar y organizar la información de tus propiedades.`);
+/* =========================================================
+   3D INTERACTIVE PERSPECTIVE TILT EFFECT
+   ========================================================= */
+function bind3DTiltEffects() {
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  document.querySelectorAll('[data-tilt]').forEach((card) => {
+    if (card._tiltBound) return;
+    card._tiltBound = true;
+
+    card.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'touch') return;
+      const rect = card.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      const px = x / rect.width;
+      const py = y / rect.height;
+      const rotY = (px - 0.5) * 7;
+      const rotX = (0.5 - py) * 6;
+      card.style.setProperty('--mx', `${Math.round(px * 100)}%`);
+      card.style.setProperty('--my', `${Math.round(py * 100)}%`);
+      card.style.transform = `perspective(1200px) rotateX(${rotX.toFixed(2)}deg) rotateY(${rotY.toFixed(2)}deg) translateY(-3px)`;
+    });
+
+    card.addEventListener('pointerleave', () => {
+      card.style.transform = '';
+    });
   });
 }
 
-document.addEventListener('DOMContentLoaded', () => {
-  installContextHelp();
-  const observer = new MutationObserver(() => installContextHelp());
-  observer.observe(document.body, { childList: true, subtree: true });
-});
-
+/* =========================================================
+   BOOTSTRAP & RENDERING
+   ========================================================= */
 async function loadBootstrap() {
+  loadLocalState();
+  updatePassportCounters();
+
   const res = await fetch('/api/bootstrap');
   const data = await res.json();
-  if (!data.ok) throw new Error('No se pudo cargar bootstrap LOCALCHECK');
+  if (!data.ok) throw new Error('No se pudo cargar la configuración inicial.');
   BOOT = data;
 
-  document.getElementById('nav-passport-count').textContent = String(BOOT.passports.length);
   renderCompetitiveMatrix();
   renderPricing();
   populateEvaluatorControls();
-  renderPassportsList();
   populateComparatorControls();
-  renderAdminPanel();
-  renderAccountState();
-  if (BOOT.publicSafetyMode) renderPublicSafetyMode();
-
-  // Check URL query ?passport=<slug> for direct private link sharing!
-  const params = new URLSearchParams(window.location.search);
-  const sharedSlug = params.get('passport');
-  if (sharedSlug) {
-    const found = BOOT.passports.find((p) => p.slug === sharedSlug || p.id === sharedSlug);
-    if (found) {
-      selectedPassportId = found.id;
-      renderPassportsList();
-      switchTab('pasaportes');
-      showToast(`Expediente compartido cargado: ${found.property.address}`);
-    }
-  }
-
-  // Render initial evaluation preview in Evaluator pane using first passport
-  if (BOOT.passports[0]) {
-    renderEvaluationOutput(BOOT.passports[0], BOOT.passports[0]);
-  }
-}
-
-function renderPublicSafetyMode() {
-  const safetyNote = 'La revisión automática y el guardado de propiedades aún no están disponibles. LOCALCHECK no mostrará una conclusión de uso hasta verificar la información oficial de cada dirección.';
-  const activityList = document.getElementById('ev-activities-list');
-  activityList.innerHTML = `<p class="readiness-note">${escapeHtml(safetyNote)}</p>`;
-  const evaluationForm = document.getElementById('eval-form');
-  document.getElementById('ev-address').value = '';
-  document.getElementById('ev-rol').value = '';
-  evaluationForm.querySelectorAll('[onclick^="fillSampleCase"]').forEach((button) => button.remove());
-  evaluationForm.querySelectorAll('input, select, button').forEach((control) => { control.disabled = true; });
-  document.getElementById('ev-submit-btn').textContent = 'Revisión pendiente';
-  document.getElementById('eval-result-container').innerHTML = `<div class="card readiness-card"><strong>Consulta todavía no disponible</strong><p>${escapeHtml(safetyNote)}</p><a href="${escapeHtml(BOOT.communes?.[0]?.domPortal || '#')}" target="_blank" rel="noopener">Consultar en la municipalidad</a></div>`;
-
-  document.getElementById('passports-sidebar-list').innerHTML = `<div class="card readiness-card">El guardado privado estará disponible cuando LOCALCHECK tenga cuentas individuales protegidas.</div>`;
-  document.getElementById('passport-detail-pane').innerHTML = '';
-
-  const comparisonView = document.getElementById('view-comparador');
-  comparisonView.querySelectorAll('input, select, button').forEach((control) => { control.disabled = true; });
-  document.getElementById('comparison-results-box').innerHTML = `<div class="card readiness-card">La comparación de propiedades se habilitará junto con el guardado privado de cada cliente.</div>`;
+  renderPassportsWorkspace();
+  populateWhiteLabelForm();
+  renderOfficialMunicipalLinks();
+  bind3DTiltEffects();
 }
 
 function renderCompetitiveMatrix() {
   const tbody = document.getElementById('competitive-matrix-body');
+  if (!tbody) return;
   tbody.innerHTML = (BOOT.competitiveMatrix || [])
     .map(
       (row) => `
       <tr>
-        <td style="color:#64748b">${escapeHtml(row.traditional)}</td>
-        <td><strong style="color:#065f46">✓ ${escapeHtml(row.localcheck)}</strong></td>
+        <td style="color:var(--ink-500)">${escapeHtml(row.traditional)}</td>
+        <td><strong style="color:var(--ink-900)">✓ ${escapeHtml(row.localcheck)}</strong></td>
       </tr>`
     )
     .join('');
@@ -200,61 +247,77 @@ function renderCompetitiveMatrix() {
 
 function renderPricing() {
   const grid = document.getElementById('pricing-grid');
+  if (!grid) return;
   grid.innerHTML = (BOOT.pricingPlans || [])
     .map(
       (plan) => `
-      <div class="price-card ${plan.highlighted ? 'featured' : ''}">
+      <article class="price-card tilt-3d ${plan.highlighted ? 'featured' : ''}" data-tilt>
         <div>
           ${plan.badge ? `<span class="price-badge">${escapeHtml(plan.badge)}</span>` : ''}
-          <h3 style="margin:4px 0">${escapeHtml(plan.name)}</h3>
-          <div style="font-size:12px;color:#64748b">${escapeHtml(plan.target)}</div>
+          <h3 style="margin:4px 0 6px;font-size:19px;display:flex;align-items:center;justify-content:space-between">
+            <span>${escapeHtml(plan.name)}</span>
+            <button type="button" class="help-q" data-help-title="${escapeHtml(plan.name)}" data-help="Ideal para: ${escapeHtml(plan.target)}. Modalidad: ${escapeHtml(plan.cadence)}.">?</button>
+          </h3>
+          <div class="price-target" style="font-size:12.8px;color:var(--ink-500)">${escapeHtml(plan.target)}</div>
           <div class="price-amount">${escapeHtml(plan.priceFormatted)}</div>
-          <div class="price-cadence">${escapeHtml(plan.cadence)} · IVA según facturación</div>
+          <div class="price-cadence">${escapeHtml(plan.cadence)}</div>
           <ul class="price-features">
             ${plan.features.map((f) => `<li>${escapeHtml(f)}</li>`).join('')}
           </ul>
         </div>
-        <button class="btn ${plan.highlighted ? 'btn-primary' : 'btn-outline'}" onclick="selectPlan('${escapeHtml(plan.name)}')">
-          Solicitar / Activar en Piloto
+        <button
+          type="button"
+          class="btn ${plan.highlighted ? 'btn-primary' : 'btn-outline'}"
+          onclick="startFromPlan('${escapeHtml(plan.id)}', '${escapeHtml(plan.name)}')"
+        >
+          Probar con mi local ahora →
         </button>
-      </div>`
+      </article>`
     )
     .join('');
 }
 
-function selectPlan(planName) {
-  currentUser.plan = planName;
-  renderAccountState();
-  switchTab('evaluador');
-  showToast(`Plan seleccionado en modo piloto: ${planName}`);
+function startFromPlan(planId, planName) {
+  if (planId === 'comparador_10') {
+    switchTab('comparador');
+  } else {
+    switchTab('evaluador');
+  }
+  showToast(`Seleccionaste "${planName}". Ingresa los datos reales de tu local para comenzar.`);
 }
 
+function renderOfficialMunicipalLinks() {
+  const box = document.getElementById('official-communes-links');
+  if (!box || !BOOT) return;
+  box.innerHTML = BOOT.communes
+    .map(
+      (c) => `
+      <a class="btn btn-outline btn-sm" href="${escapeHtml(c.prcPortal || c.domPortal)}" target="_blank" rel="noopener">
+        Municipalidad de ${escapeHtml(c.name)} ↗
+      </a>`
+    )
+    .join('');
+}
+
+/* =========================================================
+   MAP & REAL ADDRESS GEOCODING (OPENSTREETMAP CHILE)
+   ========================================================= */
 function initMapIfNeeded() {
   if (leafletMap || typeof L === 'undefined' || !BOOT) return;
   const first = BOOT.communes[0];
   leafletMap = L.map('santiago-map').setView([first.center.lat, first.center.lng], 13);
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    maxZoom: 18,
-    attribution: '© OpenStreetMap · LOCALCHECK RM'
+    maxZoom: 19,
+    attribution: '© OpenStreetMap'
   }).addTo(leafletMap);
-
-  BOOT.communes.forEach((c) => {
-    L.circle([c.center.lat, c.center.lng], {
-      color: '#059669',
-      fillColor: '#10b981',
-      fillOpacity: 0.11,
-      radius: 1350
-    })
-      .addTo(leafletMap)
-      .bindPopup(`<strong>${escapeHtml(c.name)}</strong><br>${escapeHtml(c.prcInstrument)}`);
-  });
 
   mapMarker = L.marker([first.center.lat, first.center.lng]).addTo(leafletMap);
 
   leafletMap.on('click', (ev) => {
     const { lat, lng } = ev.latlng;
+    currentPinnedCoords = { lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) };
     mapMarker.setLatLng([lat, lng]);
-    // Snap to closest verified commune
+
     let best = BOOT.communes[0];
     let minD = Infinity;
     BOOT.communes.forEach((c) => {
@@ -265,10 +328,53 @@ function initMapIfNeeded() {
       }
     });
     document.getElementById('ev-commune').value = best.id;
-    showToast(`Punto seleccionado en ${best.name} (${lat.toFixed(4)}, ${lng.toFixed(4)})`);
+    showToast(`Ubicación marcada en ${best.name}.`);
   });
 }
 
+function onCommuneChange() {
+  const id = document.getElementById('ev-commune').value;
+  const c = BOOT.communes.find((x) => x.id === id);
+  currentPinnedCoords = null;
+  if (c && leafletMap) {
+    leafletMap.setView([c.center.lat, c.center.lng], 14);
+    if (mapMarker) mapMarker.setLatLng([c.center.lat, c.center.lng]);
+  }
+}
+
+async function geocodeAddressOnMap() {
+  initMapIfNeeded();
+  const address = document.getElementById('ev-address').value.trim();
+  const communeId = document.getElementById('ev-commune').value;
+  const commune = BOOT.communes.find((x) => x.id === communeId) || BOOT.communes[0];
+  if (address.length < 4) {
+    showToast('Escribe primero la calle y número del local para buscarlo en el mapa.');
+    return;
+  }
+  try {
+    const q = encodeURIComponent(`${address}, ${commune.name}, Santiago, Chile`);
+    const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=cl&q=${q}`);
+    const results = await res.json();
+    if (Array.isArray(results) && results.length > 0) {
+      const lat = Number(results[0].lat);
+      const lon = Number(results[0].lon);
+      currentPinnedCoords = { lat, lng: lon };
+      if (leafletMap) {
+        leafletMap.setView([lat, lon], 16);
+        if (mapMarker) mapMarker.setLatLng([lat, lon]);
+      }
+      showToast(`Dirección ubicada en el mapa de ${commune.name}.`);
+    } else {
+      showToast('No encontramos el punto exacto por texto; puedes tocar el mapa directamente para marcarlo.');
+    }
+  } catch (_) {
+    showToast('Puedes tocar directamente el mapa para ajustar el punto exacto del local.');
+  }
+}
+
+/* =========================================================
+   STEP 1: EVALUATOR
+   ========================================================= */
 function populateEvaluatorControls() {
   const sel = document.getElementById('ev-commune');
   sel.innerHTML = BOOT.communes
@@ -278,69 +384,28 @@ function populateEvaluatorControls() {
   const actContainer = document.getElementById('ev-activities-list');
   const rows = [];
   BOOT.categories.forEach((cat) => {
-    if (!cat.verified) return;
     cat.activities.forEach((act, idx) => {
-      const checked = act.id === 'cafeteria' || act.id === 'consulta_medica' || act.id === 'farmacia' ? 'checked' : '';
+      const defaultChecked = cat.id === 'gastronomia' && idx === 0 ? 'checked' : '';
       rows.push(`
-        <label class="giro-option">
-          <span>
-            <input type="checkbox" name="ev-activity" value="${escapeHtml(act.id)}" ${checked} />
-            <strong>${escapeHtml(act.name)}</strong>
-          </span>
-          <span style="font-size:11px;color:#64748b;font-weight:700">${escapeHtml(cat.name)}</span>
-        </label>
+        <div class="giro-option">
+          <label style="display:flex;align-items:center;cursor:pointer;flex:1;margin:0">
+            <input type="checkbox" name="ev-activity" value="${escapeHtml(act.id)}" ${defaultChecked} />
+            <span>
+              <strong>${escapeHtml(act.name)}</strong>
+              <span style="display:block;font-size:11.5px;color:var(--ink-500)">${escapeHtml(cat.name)}</span>
+            </span>
+          </label>
+          <button
+            type="button"
+            class="help-q"
+            data-help-title="${escapeHtml(act.name)}"
+            data-help="${escapeHtml(act.plainDescription || 'Revisa los permisos municipales y sanitarios requeridos para abrir este rubro.')} Tamaño habitual sugerido: desde ${escapeHtml(act.minRecommendedAreaM2 || 25)} m²."
+          >?</button>
+        </div>
       `);
     });
   });
   actContainer.innerHTML = rows.join('');
-}
-
-function onCommuneChange() {
-  const id = document.getElementById('ev-commune').value;
-  const c = BOOT.communes.find((x) => x.id === id);
-  if (c && leafletMap) {
-    leafletMap.setView([c.center.lat, c.center.lng], 14);
-    if (mapMarker) mapMarker.setLatLng([c.center.lat, c.center.lng]);
-  }
-}
-
-function fillSampleCase(kind) {
-  if (kind === 'favorable') {
-    document.getElementById('ev-commune').value = 'las_condes';
-    document.getElementById('ev-address').value = 'Av. Apoquindo 4480, Local 2';
-    document.getElementById('ev-area').value = '110';
-    document.getElementById('ev-cip').value = 'vigente';
-    document.getElementById('ev-recepcion').value = 'comprobada_comercial';
-    document.getElementById('ev-copropiedad').value = 'permite_comercio';
-    document.getElementById('ev-ducto').value = 'instalado_aprobado';
-    document.getElementById('ev-accesibilidad').value = 'cumple_verificado';
-  } else if (kind === 'patrimonial') {
-    document.getElementById('ev-commune').value = 'santiago';
-    document.getElementById('ev-address').value = 'Merced 362, Barrio Lastarria';
-    document.getElementById('ev-area').value = '85';
-    document.getElementById('ev-cip').value = 'vigente';
-    document.getElementById('ev-recepcion').value = 'comprobada_comercial';
-    document.getElementById('ev-copropiedad').value = 'no_revisado';
-    document.getElementById('ev-ducto').value = 'por_verificar';
-    document.getElementById('ev-accesibilidad').value = 'adecuacion_menor';
-  } else if (kind === 'incompatible') {
-    document.getElementById('ev-commune').value = 'providencia';
-    document.getElementById('ev-address').value = 'Las Lilas 1940, cuadrante residencial';
-    document.getElementById('ev-area').value = '130';
-    document.getElementById('ev-cip').value = 'vigente';
-    document.getElementById('ev-recepcion').value = 'comprobada_otro_destino';
-    document.getElementById('ev-copropiedad').value = 'no_aplica';
-    document.getElementById('ev-ducto').value = 'no_factible';
-  } else if (kind === 'insuficiente') {
-    document.getElementById('ev-commune').value = 'nunoa';
-    document.getElementById('ev-address').value = 'Av. Irarrázaval 2980, Local 5';
-    document.getElementById('ev-area').value = '72';
-    document.getElementById('ev-cip').value = 'no_aportado';
-    document.getElementById('ev-recepcion').value = 'no_comprobada';
-    document.getElementById('ev-copropiedad').value = 'no_revisado';
-  }
-  onCommuneChange();
-  showToast('Caso de prueba cargado. Haz clic en Ejecutar Evaluación.');
 }
 
 async function submitEvaluation(event) {
@@ -349,30 +414,35 @@ async function submitEvaluation(event) {
     (el) => el.value
   );
   if (checked.length === 0) {
-    showToast('Selecciona al menos un giro comercial a evaluar.');
+    showToast('Marca al menos un tipo de negocio que quieras evaluar.');
     return;
   }
 
+  const address = document.getElementById('ev-address').value.trim();
+  const areaVal = Number(document.getElementById('ev-area').value) || 0;
   const copVal = document.getElementById('ev-copropiedad').value;
+
   const payload = {
     communeId: document.getElementById('ev-commune').value,
-    address: document.getElementById('ev-address').value,
-    areaM2: Number(document.getElementById('ev-area').value) || 90,
-    rolSii: document.getElementById('ev-rol').value,
+    address,
+    areaM2: areaVal,
+    rolSii: document.getElementById('ev-rol').value.trim(),
     activityIds: checked,
     cipStatus: document.getElementById('ev-cip').value,
+    cipNumber: document.getElementById('ev-cip-num').value.trim(),
     recepcionStatus: document.getElementById('ev-recepcion').value,
     isCopropiedad: copVal !== 'no_aplica',
     copropiedadStatus: copVal,
     extractionDuctStatus: document.getElementById('ev-ducto').value,
     universalAccessStatus: document.getElementById('ev-accesibilidad').value,
-    author: `${currentUser.name} (${currentUser.company})`,
-    savePassport: true
+    isPatrimonial: document.getElementById('ev-patrimonial').checked,
+    lat: currentPinnedCoords ? currentPinnedCoords.lat : undefined,
+    lng: currentPinnedCoords ? currentPinnedCoords.lng : undefined
   };
 
   const btn = document.getElementById('ev-submit-btn');
   btn.disabled = true;
-  btn.textContent = 'Evaluando instrumentos normativos...';
+  btn.textContent = 'Analizando antecedentes de tu propiedad...';
 
   try {
     const res = await fetch('/api/evaluations', {
@@ -381,66 +451,65 @@ async function submitEvaluation(event) {
       body: JSON.stringify(payload)
     });
     const out = await res.json();
-    if (!out.ok) throw new Error(out.error || 'Error al evaluar');
+    if (!out.ok) throw new Error(out.error || 'No se pudo evaluar el local.');
 
-    // Refresh bootstrap passports
-    const pRes = await fetch('/api/bootstrap');
-    BOOT = await pRes.json();
-    document.getElementById('nav-passport-count').textContent = String(BOOT.passports.length);
-    selectedPassportId = out.passport ? out.passport.id : null;
-
-    renderEvaluationOutput(out.evaluation, out.passport);
-    renderPassportsList();
-    renderAdminPanel();
-
-    if (leafletMap && out.evaluation.property.coordinates) {
-      const { lat, lng } = out.evaluation.property.coordinates;
-      leafletMap.setView([lat, lng], 15);
-      if (mapMarker) mapMarker.setLatLng([lat, lng]);
+    const passport = out.passport;
+    // Upsert by same commune + address in user's private local list
+    const existingIdx = savedPassports.findIndex(
+      (p) =>
+        p.property.communeId === passport.property.communeId &&
+        p.property.address.toLowerCase() === passport.property.address.toLowerCase()
+    );
+    if (existingIdx >= 0) {
+      savedPassports[existingIdx] = passport;
+    } else {
+      savedPassports.unshift(passport);
     }
+    selectedPassportId = passport.id;
+    persistPassports();
 
-    showToast(`Evaluación completada en ${out.evaluation.generationMs} ms y guardada en Pasaporte Comercial.`);
+    renderEvaluationOutput(out.evaluation, passport);
+    showToast('Diagnóstico listo y guardado en tu carpeta "Mis locales".');
   } catch (err) {
     showToast(err.message);
   } finally {
     btn.disabled = false;
-    btn.textContent = 'Ejecutar Evaluación + Guardar en Pasaporte Comercial';
+    btn.textContent = 'Obtener diagnóstico claro y guardar en Mis Locales';
   }
 }
 
 function renderEvaluationOutput(ev, passport) {
   const container = document.getElementById('eval-result-container');
-  const passportSlug = passport ? passport.slug : '';
-  const reportUrl = passport ? `/informe/${encodeURIComponent(passport.slug)}` : '#';
+  const communeObj = BOOT.communes.find((c) => c.id === ev.property.communeId) || BOOT.communes[0];
 
   const activitiesHtml = (ev.activityResults || [])
     .map((act) => {
-      const findingsHtml = act.findings
+      const findingsHtml = (act.findings || [])
         .map(
           (f) => `
           <div class="evidence-item">
             <strong>${escapeHtml(f.dimension)} — ${escapeHtml(f.result)}</strong><br>
             ${escapeHtml(f.evidence)}
-            <span class="evidence-cite">Fuente: ${escapeHtml(f.source)} · Fecha verificación: ${escapeHtml(f.sourceDate)}</span>
+            <span class="evidence-cite">Referencia: ${escapeHtml(f.source)}</span>
           </div>`
         )
         .join('');
 
-      const restrictionsHtml = act.restrictions.length
-        ? `<ul style="margin:6px 0 10px;padding-left:18px;font-size:12.8px">
+      const restrictionsHtml = (act.restrictions || []).length
+        ? `<ul style="margin:6px 0 12px;padding-left:18px;font-size:13px">
             ${act.restrictions
               .map(
                 (r) =>
-                  `<li style="margin-bottom:5px"><strong>[${escapeHtml(r.severity)}] ${escapeHtml(r.title)}:</strong> ${escapeHtml(r.detail)} <em style="color:#64748b">(${escapeHtml(r.source)} · ${escapeHtml(r.sourceDate)})</em></li>`
+                  `<li style="margin-bottom:6px"><strong>${escapeHtml(r.title)}:</strong> ${escapeHtml(r.detail)} <span style="color:var(--ink-500)">(${escapeHtml(r.source)})</span></li>`
               )
               .join('')}
            </ul>`
-        : `<div style="background:#ecfdf5;color:#065f46;padding:8px 11px;border-radius:8px;font-size:12.5px;margin-bottom:10px">Sin restricciones urbanísticas bloqueantes en los antecedentes revisados.</div>`;
+        : `<div style="background:var(--ok-bg);color:var(--ok-fg);padding:10px 12px;border-radius:10px;font-size:13px;margin-bottom:12px">No aparecen bloqueos directos en los antecedentes que indicaste para este rubro.</div>`;
 
       const permitsHtml = [...(act.municipalRequirements || []), ...(act.sectorialPermits || [])]
         .map(
           (p) =>
-            `<li style="margin-bottom:5px"><strong>${escapeHtml(p.authority)}:</strong> ${escapeHtml(p.requirement || p.permit)} <span style="color:#64748b">(${escapeHtml(p.norm)})</span></li>`
+            `<li style="margin-bottom:6px"><strong>${escapeHtml(p.authority)}:</strong> ${escapeHtml(p.requirement || p.permit)}. ${p.detail ? `<span style="color:var(--ink-500)">${escapeHtml(p.detail)}</span>` : ''}</li>`
         )
         .join('');
 
@@ -448,129 +517,126 @@ function renderEvaluationOutput(ev, passport) {
         <div class="result-activity-box">
           <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:8px">
             <div>
-              <span style="font-size:11px;font-weight:800;color:#059669;text-transform:uppercase">${escapeHtml(act.categoryName)} · Plazo ref. ${escapeHtml(act.typicalApprovalDays)}</span>
-              <h3 style="margin:2px 0">${escapeHtml(act.activityName)}</h3>
-              <div style="font-size:12px;color:#64748b">${escapeHtml(act.ogucClass)}</div>
+              <span style="font-size:11.5px;font-weight:800;color:var(--gold-700);text-transform:uppercase">${escapeHtml(act.categoryName)} · Trámites habituales: ${escapeHtml(act.typicalApprovalDays)}</span>
+              <h3 style="margin:3px 0;font-size:18px">${escapeHtml(act.activityName)}</h3>
             </div>
             <span class="status-badge status-${escapeHtml(act.status)}">${escapeHtml(act.statusLabel)}</span>
           </div>
-          <p style="font-size:13.2px;background:#f8fafc;padding:10px 12px;border-radius:9px;margin:8px 0 12px">${escapeHtml(act.summary)}</p>
-          <h4 style="font-size:12px;text-transform:uppercase;color:#334155;margin:10px 0 6px">Evidencia Normativa y Fuentes</h4>
+          <p style="font-size:13.6px;background:var(--surface-50);padding:11px 14px;border-radius:11px;margin:8px 0 14px;font-weight:600">${escapeHtml(act.summary)}</p>
+
+          <h4 style="font-size:12px;text-transform:uppercase;color:var(--ink-700);margin:10px 0 6px">Qué revisamos en tus documentos</h4>
           ${findingsHtml}
-          <h4 style="font-size:12px;text-transform:uppercase;color:#334155;margin:12px 0 6px">Restricciones y Obstáculos Detectados</h4>
+
+          <h4 style="font-size:12px;text-transform:uppercase;color:var(--ink-700);margin:12px 0 6px">Obstáculos o cuidados a resolver antes de firmar</h4>
           ${restrictionsHtml}
-          <h4 style="font-size:12px;text-transform:uppercase;color:#334155;margin:12px 0 6px">Requisitos Municipales y Permisos Sectoriales</h4>
-          <ul style="margin:0;padding-left:18px;font-size:12.6px">${permitsHtml}</ul>
+
+          <h4 style="font-size:12px;text-transform:uppercase;color:var(--ink-700);margin:12px 0 6px">Permisos que necesitarás para abrir legalmente</h4>
+          <ul style="margin:0;padding-left:18px;font-size:13px">${permitsHtml}</ul>
         </div>
       `;
     })
     .join('');
 
   const missingHtml = (ev.consolidatedMissingDocs || []).length
-    ? `<ul style="margin:6px 0 0;padding-left:18px;font-size:13px">
+    ? `<ul style="margin:8px 0 0;padding-left:18px;font-size:13.2px">
         ${ev.consolidatedMissingDocs
           .map(
             (m) =>
-              `<li style="margin-bottom:5px"><strong>[${escapeHtml(m.priority)}]</strong> ${escapeHtml(m.doc)} — <span style="color:#64748b">Responsable: ${escapeHtml(m.owner)}</span></li>`
+              `<li style="margin-bottom:6px"><strong>[${escapeHtml(m.priority)}]</strong> ${escapeHtml(m.doc)} — <span style="color:var(--ink-500)">${escapeHtml(m.owner)}</span></li>`
           )
           .join('')}
        </ul>`
-    : `<p style="margin:0;color:#065f46;font-size:13px">Documentación base crítica acreditada.</p>`;
+    : `<p style="margin:0;color:var(--ok-fg);font-size:13.2px;font-weight:700">Declaraste contar con los documentos municipales principales del inmueble.</p>`;
 
   container.innerHTML = `
-    <div class="card" style="margin-bottom:16px">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;border-bottom:1px solid #e2e8f0;padding-bottom:14px;margin-bottom:14px">
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap;border-bottom:1px solid var(--border-light);padding-bottom:16px;margin-bottom:16px">
         <div>
-          <span style="font-size:11.5px;font-weight:800;color:#059669;text-transform:uppercase">Resultado Consolidado · Zona ${escapeHtml(ev.zoning.zoneCode)} (${escapeHtml(ev.property.communeName)})</span>
-          <h2 style="margin:4px 0">${escapeHtml(ev.property.address)}</h2>
-          <div style="font-size:12.5px;color:#64748b">${escapeHtml(ev.zoning.prcInstrument)} · Verificado: ${escapeHtml(ev.zoning.prcVerifiedAt)}</div>
+          <span style="font-size:11.5px;font-weight:900;color:var(--gold-700);text-transform:uppercase">Diagnóstico del Local · ${escapeHtml(ev.property.communeName)}</span>
+          <h2 style="margin:4px 0;font-size:24px">${escapeHtml(ev.property.address)}</h2>
+          <div style="font-size:13px;color:var(--ink-500)">${ev.property.areaM2 ? `${escapeHtml(ev.property.areaM2)} m² · ` : ''}Rol: ${escapeHtml(ev.property.rolSii)}</div>
         </div>
-        <div style="display:flex;flex-direction:column;align-items:flex-end;gap:8px">
+        <div style="display:flex;flex-direction:column;align-items:flex-end;gap:9px">
           <span class="status-badge status-${escapeHtml(ev.overallStatus)}">${escapeHtml(ev.overallStatusLabel)}</span>
-          <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <a class="btn btn-outline btn-sm" href="${escapeHtml(communeObj.domPortal)}" target="_blank" rel="noopener">
+              Ir a Municipalidad de ${escapeHtml(ev.property.communeName)} ↗
+            </a>
             ${
               passport
-                ? `<button class="btn btn-outline btn-sm" onclick="copyShareLink('${escapeHtml(passportSlug)}')">Copiar Enlace Privado</button>
-                   <a class="btn btn-primary btn-sm" href="${escapeHtml(reportUrl)}" target="_blank">Informe PDF (Marca Blanca)</a>`
+                ? `<button type="button" class="btn btn-primary btn-sm" onclick="openPrintablePdf('${escapeHtml(passport.id)}')">
+                     Descargar / Imprimir PDF
+                   </button>`
                 : ''
             }
           </div>
         </div>
       </div>
 
-      <div style="background:#fffbeb;border:1px solid #fde68a;color:#78350f;padding:10px 12px;border-radius:10px;font-size:12px;margin-bottom:16px">
-        ${escapeHtml(ev.disclaimer)}
-      </div>
-
       ${activitiesHtml}
 
-      <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:14px">
-        <h4 style="margin:0 0 6px;font-size:13px;text-transform:uppercase">Checklist de Documentación Faltante antes de Firmar</h4>
+      <div style="background:var(--gold-50);border:1.5px solid #ead884;border-radius:14px;padding:16px">
+        <h4 style="margin:0 0 4px;font-size:13.5px;text-transform:uppercase;display:flex;align-items:center;justify-content:space-between">
+          <span>Lista de documentos por pedir o confirmar antes de firmar</span>
+          <button type="button" class="help-q" data-help-title="¿Cómo usar esta lista?" data-help="Envíale esta lista al propietario o corredor del local antes de firmar el contrato o entregar dinero de garantía.">?</button>
+        </h4>
         ${missingHtml}
       </div>
     </div>
   `;
 }
 
-function copyShareLink(slug) {
-  const url = `${window.location.origin}/?passport=${encodeURIComponent(slug)}`;
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(url);
-  }
-  showToast(`Enlace privado copiado: ${url}`);
-}
+/* =========================================================
+   STEP 2: MIS LOCALES GUARDADOS (PASAPORTES) & PDF REPORT
+   ========================================================= */
+function renderPassportsWorkspace() {
+  const wrap = document.getElementById('passports-workspace');
+  if (!wrap) return;
 
-/* TOOL B: PASAPORTES COMERCIALES */
-function renderPassportsList() {
-  const listEl = document.getElementById('passports-sidebar-list');
-  const passports = BOOT.passports || [];
-  if (!selectedPassportId && passports[0]) {
-    selectedPassportId = passports[0].id;
+  if (savedPassports.length === 0) {
+    wrap.innerHTML = `
+      <div class="card empty-state-3d">
+        <img src="/assets/localcheck-logo-square.png" alt="LOCALCHECK" style="width:70px;height:70px;border-radius:16px;margin-bottom:14px" />
+        <h3 style="margin:0 0 8px">Todavía no has guardado ningún local</h3>
+        <p style="margin:0 auto 18px;max-width:520px;font-size:14.2px;color:var(--ink-500)">
+          Aquí no mostramos propiedades ficticias ni de relleno. Apenas revises tu primer local real en el Paso 1, quedará guardado aquí para que puedas actualizar sus papeles o imprimir su informe PDF cuando quieras.
+        </p>
+        <button type="button" class="btn btn-primary" onclick="switchTab('evaluador')">
+          Revisar mi primer local ahora →
+        </button>
+      </div>
+    `;
+    return;
   }
 
-  listEl.innerHTML = passports
+  if (!selectedPassportId || !savedPassports.some((p) => p.id === selectedPassportId)) {
+    selectedPassportId = savedPassports[0].id;
+  }
+
+  const sidebarHtml = savedPassports
     .map(
       (p) => `
-      <div class="passport-list-item ${p.id === selectedPassportId ? 'selected' : ''}" onclick="selectPassport('${escapeHtml(p.id)}')">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
-          <span style="font-size:11px;font-weight:800;color:#64748b">${escapeHtml(p.brokerCode)} · ${escapeHtml(p.property.communeName)}</span>
-          <span class="status-badge status-${escapeHtml(p.overallStatus)}" style="font-size:10.5px;padding:2px 8px">${escapeHtml(p.overallStatus)}</span>
+      <div class="passport-list-item ${p.id === selectedPassportId ? 'selected' : ''}" onclick="selectSavedPassport('${escapeHtml(p.id)}')">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:5px">
+          <span style="font-size:11px;font-weight:800;color:var(--ink-500)">${escapeHtml(p.property.communeName)} · ${escapeHtml(p.brokerCode || '')}</span>
+          <span class="status-badge status-${escapeHtml(p.overallStatus)}" style="font-size:10.5px;padding:2px 9px">${escapeHtml(p.overallStatusShort || p.overallStatus)}</span>
         </div>
-        <strong style="font-size:13.8px;display:block">${escapeHtml(p.property.address)}</strong>
-        <div style="font-size:12px;color:#64748b;margin-top:4px">
-          Zona ${escapeHtml(p.zoning.zoneCode)} · ${escapeHtml(p.property.areaM2)} m² · ${p.activityResults.length} giros · ${p.sharedViews || 1} vistas
+        <strong style="font-size:14.2px;display:block">${escapeHtml(p.property.address)}</strong>
+        <div style="font-size:12px;color:var(--ink-500);margin-top:4px">
+          ${p.property.areaM2 ? `${escapeHtml(p.property.areaM2)} m² · ` : ''}${p.activityResults.length} rubro(s) revisado(s)
         </div>
       </div>`
     )
     .join('');
 
-  renderSelectedPassportDetail();
-}
-
-function selectPassport(id) {
-  selectedPassportId = id;
-  renderPassportsList();
-}
-
-function renderSelectedPassportDetail() {
-  const pane = document.getElementById('passport-detail-pane');
-  const p = (BOOT.passports || []).find((x) => x.id === selectedPassportId);
-  if (!p) {
-    pane.innerHTML = '<p>Selecciona un Pasaporte Comercial de tu cartera.</p>';
-    return;
-  }
-
-  const wl = BOOT.whiteLabel || {};
-  const reportUrl = `/informe/${encodeURIComponent(p.slug)}`;
-
+  const p = savedPassports.find((x) => x.id === selectedPassportId) || savedPassports[0];
   const docsRows = (p.technicalDocuments || [])
     .map(
       (d) => `
       <tr>
         <td><strong>${escapeHtml(d.name)}</strong></td>
-        <td><span class="status-badge ${d.status === 'DISPONIBLE' ? 'status-FAVORABLE' : 'status-CONDICIONADO'}" style="font-size:10.5px;padding:2px 8px">${escapeHtml(d.status)}</span></td>
+        <td><span class="status-badge ${d.status === 'DISPONIBLE' || d.status === 'REVISADO' || d.status === 'VERIFICADO' ? 'status-FAVORABLE' : 'status-CONDICIONADO'}" style="font-size:10.5px;padding:2px 8px">${escapeHtml(d.status)}</span></td>
         <td>${escapeHtml(d.reference)}</td>
-        <td>${escapeHtml(d.updatedAt)}</td>
       </tr>`
     )
     .join('');
@@ -578,146 +644,197 @@ function renderSelectedPassportDetail() {
   const historyHtml = (p.revisionHistory || [])
     .map(
       (h) => `
-      <li style="margin-bottom:7px">
-        <strong>${escapeHtml(h.version)}</strong> (${escapeHtml(String(h.date).slice(0, 10))}) — <em>${escapeHtml(h.author)}</em>: ${escapeHtml(h.note)}
+      <li style="margin-bottom:6px">
+        <strong>${escapeHtml(h.version)}</strong> (${escapeHtml(String(h.date).slice(0, 10))}): ${escapeHtml(h.note)}
       </li>`
     )
     .join('');
 
-  pane.innerHTML = `
-    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;border-bottom:2px solid ${escapeHtml(wl.primaryColor || '#0f172a')};padding-bottom:16px;margin-bottom:16px">
-      <div>
-        <span style="font-size:11px;font-weight:800;color:#059669;text-transform:uppercase">Pasaporte Comercial Reutilizable · ${escapeHtml(wl.agencyName || 'LOCALCHECK')}</span>
-        <h2 style="margin:3px 0">${escapeHtml(p.property.address)}, ${escapeHtml(p.property.communeName)}</h2>
-        <div style="font-size:12.5px;color:#64748b">Rol SII: ${escapeHtml(p.property.rolSii)} · Superficie: ${escapeHtml(p.property.areaM2)} m² · Zona PRC: <strong>${escapeHtml(p.zoning.zoneCode)}</strong> (${escapeHtml(p.zoning.zoneName)})</div>
-      </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button class="btn btn-outline btn-sm" onclick="copyShareLink('${escapeHtml(p.slug)}')">Copiar Enlace Interesados</button>
-        <a class="btn btn-primary btn-sm" href="${escapeHtml(reportUrl)}" target="_blank">Abrir / Imprimir PDF Marca Blanca</a>
-      </div>
-    </div>
-
-    <div class="grid-3" style="margin-bottom:18px">
-      <div style="background:#f8fafc;padding:12px;border-radius:12px;border:1px solid #e2e8f0">
-        <div style="font-size:11px;color:#64748b;font-weight:700;text-transform:uppercase">Estado General</div>
-        <div style="margin-top:6px"><span class="status-badge status-${escapeHtml(p.overallStatus)}">${escapeHtml(p.overallStatusLabel)}</span></div>
-      </div>
-      <div style="background:#f8fafc;padding:12px;border-radius:12px;border:1px solid #e2e8f0">
-        <div style="font-size:11px;color:#64748b;font-weight:700;text-transform:uppercase">CIP Municipal</div>
-        <strong style="font-size:14px;display:block;margin-top:5px">${escapeHtml(p.property.cipStatus.toUpperCase())} ${p.property.cipNumber ? `· ${escapeHtml(p.property.cipNumber)}` : ''}</strong>
-      </div>
-      <div style="background:#f8fafc;padding:12px;border-radius:12px;border:1px solid #e2e8f0">
-        <div style="font-size:11px;color:#64748b;font-weight:700;text-transform:uppercase">Recepción Definitiva DOM</div>
-        <strong style="font-size:14px;display:block;margin-top:5px">${escapeHtml(p.property.recepcionStatus.replace(/_/g, ' ').toUpperCase())}</strong>
-      </div>
-    </div>
-
-    <h3 style="font-size:15px;margin-bottom:8px">Giros Comerciales Evaluados en este Expediente</h3>
-    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px;margin-bottom:18px">
-      ${p.activityResults
-        .map(
-          (a) => `
-        <div style="border:1px solid #e2e8f0;border-radius:11px;padding:12px">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px">
-            <strong>${escapeHtml(a.activityName)}</strong>
-            <span class="status-badge status-${escapeHtml(a.status)}" style="font-size:10.5px;padding:2px 8px">${escapeHtml(a.statusShort || a.status)}</span>
+  wrap.innerHTML = `
+    <div class="passport-layout">
+      <div>${sidebarHtml}</div>
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;border-bottom:2px solid var(--ink-900);padding-bottom:16px;margin-bottom:18px">
+          <div>
+            <span style="font-size:11px;font-weight:900;color:var(--gold-700);text-transform:uppercase">Pasaporte Comercial del Local · ${escapeHtml(p.property.communeName)}</span>
+            <h2 style="margin:4px 0;font-size:23px">${escapeHtml(p.property.address)}</h2>
+            <div style="font-size:12.8px;color:var(--ink-500)">Rol: ${escapeHtml(p.property.rolSii)} · Tamaño: ${p.property.areaM2 ? `${escapeHtml(p.property.areaM2)} m²` : 'Por confirmar'}</div>
           </div>
-          <div style="font-size:12px;color:#475569">${escapeHtml(a.summary)}</div>
-        </div>`
-        )
-        .join('')}
-    </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="btn btn-primary btn-sm" onclick="openPrintablePdf('${escapeHtml(p.id)}')">
+              Descargar / Imprimir PDF
+            </button>
+            <button type="button" class="btn btn-danger btn-sm" onclick="deleteSavedPassport('${escapeHtml(p.id)}')">
+              Eliminar local
+            </button>
+          </div>
+        </div>
 
-    <h3 style="font-size:15px;margin-bottom:8px">Carpeta Técnica y Actualización Viva sin Re-investigar de Cero</h3>
-    <div class="table-wrap" style="margin-bottom:12px">
-      <table class="clean-table">
-        <thead>
-          <tr><th>Documento</th><th>Estado</th><th>Referencia</th><th>Actualizado</th></tr>
-        </thead>
-        <tbody>${docsRows}</tbody>
-      </table>
-    </div>
+        <h3 style="font-size:15.5px;margin:0 0 10px">Resultado por negocio consultado</h3>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;margin-bottom:20px">
+          ${p.activityResults
+            .map(
+              (a) => `
+            <div style="border:1px solid var(--border-light);border-radius:13px;padding:13px;background:var(--surface-50)">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px">
+                <strong>${escapeHtml(a.activityName)}</strong>
+                <span class="status-badge status-${escapeHtml(a.status)}" style="font-size:10.5px;padding:2px 8px">${escapeHtml(a.statusShort || a.status)}</span>
+              </div>
+              <div style="font-size:12.5px;color:var(--ink-700)">${escapeHtml(a.summary)}</div>
+            </div>`
+            )
+            .join('')}
+        </div>
 
-    <div style="background:#f0fdf4;border:1px solid #bbf7d0;padding:14px;border-radius:12px;margin-bottom:18px">
-      <strong style="font-size:13px;display:block;margin-bottom:8px">Actualizar Antecedentes del Expediente (Recalcula estados automáticamente)</strong>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-        <select id="upd-cip" class="form-control" style="width:auto">
-          <option value="vigente" ${p.property.cipStatus === 'vigente' ? 'selected' : ''}>CIP Vigente</option>
-          <option value="no_aportado" ${p.property.cipStatus !== 'vigente' ? 'selected' : ''}>CIP Pendiente</option>
-        </select>
-        <input id="upd-cip-num" class="form-control" style="width:185px" placeholder="N° CIP (ej. CIP-2026-991)" value="${escapeHtml(p.property.cipNumber || '')}" />
-        <select id="upd-rec" class="form-control" style="width:auto">
-          <option value="comprobada_comercial" ${p.property.recepcionStatus === 'comprobada_comercial' ? 'selected' : ''}>Recepción Comercial Comprobada</option>
-          <option value="comprobada_otro_destino" ${p.property.recepcionStatus === 'comprobada_otro_destino' ? 'selected' : ''}>Recepción Otro Destino</option>
-          <option value="no_comprobada" ${p.property.recepcionStatus === 'no_comprobada' ? 'selected' : ''}>Recepción No Comprobada</option>
-        </select>
-        <button class="btn btn-primary btn-sm" onclick="savePassportDocUpdate('${escapeHtml(p.id)}')">Guardar Revisión en Historial</button>
+        <h3 style="font-size:15.5px;margin:0 0 10px">Estado de los documentos del inmueble</h3>
+        <div class="table-wrap" style="margin-bottom:16px">
+          <table class="clean-table">
+            <thead>
+              <tr><th>Documento</th><th>Estado actual</th><th>Qué hacer / Referencia</th></tr>
+            </thead>
+            <tbody>${docsRows}</tbody>
+          </table>
+        </div>
+
+        <div style="background:var(--gold-50);border:1.5px solid #ead884;padding:16px;border-radius:14px;margin-bottom:18px">
+          <div class="label-with-help" style="margin-bottom:10px">
+            <span>¿Te entregaron un documento nuevo? Actualízalo aquí sin empezar de cero:</span>
+            <button type="button" class="help-q" data-help-title="Actualización rápida" data-help="Cuando el dueño te mande el CIP o la Recepción Definitiva, cambia su estado aquí y presiona 'Actualizar ficha'. El diagnóstico se recalculará al instante.">?</button>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <select id="upd-cip" class="form-control" style="width:auto;flex:1;min-width:210px">
+              <option value="no_aportado" ${p.property.cipStatus === 'no_aportado' ? 'selected' : ''}>CIP todavía pendiente</option>
+              <option value="permitido_cip" ${p.property.cipStatus === 'permitido_cip' ? 'selected' : ''}>CIP confirma uso permitido</option>
+              <option value="condicionado_cip" ${p.property.cipStatus === 'condicionado_cip' ? 'selected' : ''}>CIP permite con condiciones</option>
+              <option value="prohibido_cip" ${p.property.cipStatus === 'prohibido_cip' ? 'selected' : ''}>CIP prohíbe este uso</option>
+            </select>
+            <input id="upd-cip-num" class="form-control" style="width:170px" placeholder="N° CIP (opcional)" value="${escapeHtml(p.property.cipNumber || '')}" />
+            <select id="upd-rec" class="form-control" style="width:auto;flex:1;min-width:210px">
+              <option value="no_comprobada" ${p.property.recepcionStatus === 'no_comprobada' ? 'selected' : ''}>Recepción pendiente</option>
+              <option value="comprobada_comercial" ${p.property.recepcionStatus === 'comprobada_comercial' ? 'selected' : ''}>Recibido como Local Comercial</option>
+              <option value="comprobada_otro_destino" ${p.property.recepcionStatus === 'comprobada_otro_destino' ? 'selected' : ''}>Recibido como Casa / Oficina</option>
+            </select>
+            <button type="button" class="btn btn-primary btn-sm" onclick="updateSavedPassportDocs('${escapeHtml(p.id)}')">
+              Actualizar ficha
+            </button>
+          </div>
+        </div>
+
+        <h3 style="font-size:15px;margin:0 0 6px">Historial de cambios de esta propiedad</h3>
+        <ul style="margin:0;padding-left:18px;font-size:12.8px;color:var(--ink-700)">${historyHtml}</ul>
       </div>
     </div>
-
-    <h3 style="font-size:15px;margin-bottom:6px">Historial de Revisiones del Pasaporte</h3>
-    <ul style="margin:0;padding-left:18px;font-size:12.5px;color:#334155">${historyHtml}</ul>
   `;
 }
 
-async function savePassportDocUpdate(passportId) {
-  const payload = {
-    cipStatus: document.getElementById('upd-cip').value,
-    cipNumber: document.getElementById('upd-cip-num').value,
-    recepcionStatus: document.getElementById('upd-rec').value,
-    author: `${currentUser.name} (${currentUser.company})`,
-    note: 'Actualización documental de CIP / Recepción Definitiva DOM en Pasaporte Comercial.'
-  };
-  const res = await fetch(`/api/passports/${encodeURIComponent(passportId)}/documents`, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload)
-  });
-  const out = await res.json();
-  if (!out.ok) {
-    showToast(out.error || 'No se pudo actualizar');
-    return;
-  }
-  const idx = BOOT.passports.findIndex((x) => x.id === passportId);
-  if (idx >= 0) BOOT.passports[idx] = out.passport;
-  renderPassportsList();
-  showToast('Pasaporte Comercial actualizado y versión registrada en historial.');
+function selectSavedPassport(id) {
+  selectedPassportId = id;
+  renderPassportsWorkspace();
 }
 
-/* TOOL C: COMPARADOR DE 10 UBICACIONES */
+function deleteSavedPassport(id) {
+  if (!window.confirm('¿Quieres quitar este local de tus propiedades guardadas?')) return;
+  savedPassports = savedPassports.filter((p) => p.id !== id);
+  selectedPassportId = savedPassports[0]?.id || null;
+  persistPassports();
+  renderPassportsWorkspace();
+  showToast('Local eliminado de tu dispositivo.');
+}
+
+async function updateSavedPassportDocs(id) {
+  const target = savedPassports.find((p) => p.id === id);
+  if (!target) return;
+
+  const patch = {
+    cipStatus: document.getElementById('upd-cip').value,
+    cipNumber: document.getElementById('upd-cip-num').value.trim(),
+    recepcionStatus: document.getElementById('upd-rec').value,
+    note: 'Documentos municipales actualizados en la ficha del local.'
+  };
+
+  try {
+    const res = await fetch('/api/passports/recalculate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ passport: target, patch })
+    });
+    const out = await res.json();
+    if (!out.ok) throw new Error(out.error || 'No se pudo actualizar.');
+
+    const idx = savedPassports.findIndex((p) => p.id === id);
+    if (idx >= 0) savedPassports[idx] = out.passport;
+    persistPassports();
+    renderPassportsWorkspace();
+    showToast('Ficha del local actualizada correctamente.');
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+async function openPrintablePdf(passportId) {
+  const target = savedPassports.find((p) => p.id === passportId);
+  if (!target) return;
+
+  const win = window.open('', '_blank');
+  if (!win) {
+    showToast('Permite abrir ventanas emergentes para ver e imprimir tu informe PDF.');
+    return;
+  }
+  win.document.write('<p style="font-family:sans-serif;padding:24px">Preparando tu informe PDF...</p>');
+
+  try {
+    const res = await fetch('/api/report-html', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ passport: target, whiteLabel: whiteLabelConfig })
+    });
+    const out = await res.json();
+    if (!out.ok) throw new Error(out.error);
+    win.document.open();
+    win.document.write(out.html);
+    win.document.close();
+  } catch (err) {
+    win.close();
+    showToast('No pudimos abrir el informe en este momento.');
+  }
+}
+
+/* =========================================================
+   STEP 3: COMPARATOR (2 TO 10 REAL LOCATIONS)
+   ========================================================= */
 function populateComparatorControls() {
   const sel = document.getElementById('cmp-activity');
   const opts = [];
   BOOT.categories.forEach((c) => {
-    if (!c.verified) return;
     c.activities.forEach((a) => {
       opts.push(`<option value="${escapeHtml(a.id)}">${escapeHtml(a.name)} (${escapeHtml(c.name)})</option>`);
     });
   });
   sel.innerHTML = opts.join('');
-
-  currentComparisonLocations = JSON.parse(JSON.stringify(BOOT.presetTenLocations || []));
-  renderComparisonEditableRows();
-  if (BOOT.latestComparison) {
-    renderComparisonResult(BOOT.latestComparison);
-  }
+  renderComparatorRows();
 }
 
-function loadTenPreset() {
-  currentComparisonLocations = JSON.parse(JSON.stringify(BOOT.presetTenLocations || []));
-  renderComparisonEditableRows();
-  runComparisonNow();
-}
-
-function renderComparisonEditableRows() {
+function renderComparatorRows() {
   const box = document.getElementById('cmp-editable-rows');
+  if (!box || !BOOT) return;
+
+  try {
+    localStorage.setItem(STORAGE_KEYS.COMPARATOR, JSON.stringify(comparatorRows));
+  } catch (_) {}
+
   box.innerHTML =
-    currentComparisonLocations
+    comparatorRows
       .map(
         (loc, i) => `
-        <div style="display:grid;grid-template-columns:1.8fr 1fr 90px 95px 110px;gap:8px;margin-bottom:8px;align-items:center">
-          <input class="form-control" value="${escapeHtml(loc.address)}" onchange="currentComparisonLocations[${i}].address=this.value" />
-          <select class="form-control" onchange="currentComparisonLocations[${i}].communeId=this.value">
+        <div class="cmp-row-card">
+          <strong style="font-size:12.5px;color:var(--ink-700)">#${i + 1}</strong>
+          <input
+            class="form-control"
+            placeholder="Dirección del local #${i + 1}"
+            value="${escapeHtml(loc.address)}"
+            oninput="comparatorRows[${i}].address=this.value"
+          />
+          <select class="form-control" onchange="comparatorRows[${i}].communeId=this.value">
             ${BOOT.communes
               .map(
                 (c) =>
@@ -725,24 +842,101 @@ function renderComparisonEditableRows() {
               )
               .join('')}
           </select>
-          <input type="number" class="form-control" value="${Number(loc.areaM2) || 85}" title="Superficie m²" onchange="currentComparisonLocations[${i}].areaM2=Number(this.value)" />
-          <input type="number" class="form-control" value="${Number(loc.monthlyRentUf) || 80}" title="Canon UF/mes" onchange="currentComparisonLocations[${i}].monthlyRentUf=Number(this.value)" />
-          <input type="number" class="form-control" value="${Number(loc.estimatedCapexUf) || 420}" title="Capex UF" onchange="currentComparisonLocations[${i}].estimatedCapexUf=Number(this.value)" />
+          <select class="form-control" onchange="comparatorRows[${i}].cipStatus=this.value">
+            <option value="no_aportado" ${loc.cipStatus === 'no_aportado' ? 'selected' : ''}>Sin CIP aún</option>
+            <option value="permitido_cip" ${loc.cipStatus === 'permitido_cip' ? 'selected' : ''}>CIP permite uso</option>
+            <option value="condicionado_cip" ${loc.cipStatus === 'condicionado_cip' ? 'selected' : ''}>CIP con condiciones</option>
+            <option value="prohibido_cip" ${loc.cipStatus === 'prohibido_cip' ? 'selected' : ''}>CIP prohíbe uso</option>
+          </select>
+          <input
+            type="number"
+            class="form-control"
+            placeholder="m²"
+            value="${escapeHtml(loc.areaM2)}"
+            oninput="comparatorRows[${i}].areaM2=this.value"
+          />
+          <input
+            type="number"
+            class="form-control"
+            placeholder="Arriendo UF"
+            value="${escapeHtml(loc.monthlyRentUf)}"
+            oninput="comparatorRows[${i}].monthlyRentUf=this.value"
+          />
+          <input
+            type="number"
+            class="form-control"
+            placeholder="Arreglos UF"
+            value="${escapeHtml(loc.estimatedCapexUf)}"
+            oninput="comparatorRows[${i}].estimatedCapexUf=this.value"
+          />
+          <button
+            type="button"
+            class="btn btn-outline btn-sm"
+            title="Quitar fila"
+            onclick="removeComparatorRow(${i})"
+            ${comparatorRows.length <= 2 ? 'disabled' : ''}
+          >×</button>
         </div>`
       )
       .join('') +
-    `<div style="font-size:11.5px;color:#64748b">Columnas: Dirección · Comuna · Superficie m² · Arriendo UF/mes · Capex Habilitación UF.</div>`;
+    `<div style="font-size:12px;color:var(--ink-500);margin-top:6px">Columnas: Dirección · Comuna · Estado del CIP · Tamaño m² · Arriendo mensual en UF · Inversión inicial estimada en UF.</div>`;
+}
+
+function addComparatorRow() {
+  if (comparatorRows.length >= 10) {
+    showToast('Puedes comparar hasta un máximo de 10 locales a la vez.');
+    return;
+  }
+  comparatorRows.push(createEmptyComparatorRow(comparatorRows.length + 1));
+  renderComparatorRows();
+}
+
+function removeComparatorRow(idx) {
+  if (comparatorRows.length <= 2) return;
+  comparatorRows.splice(idx, 1);
+  renderComparatorRows();
+}
+
+function importSavedToComparator() {
+  if (savedPassports.length === 0) {
+    showToast('Primero revisa y guarda locales en el Paso 1 para traerlos aquí.');
+    return;
+  }
+  comparatorRows = savedPassports.slice(0, 10).map((p, idx) => ({
+    label: `Opción ${idx + 1}`,
+    address: p.property.address,
+    communeId: p.property.communeId,
+    cipStatus: p.property.cipStatus,
+    recepcionStatus: p.property.recepcionStatus,
+    areaM2: p.property.areaM2 || '',
+    monthlyRentUf: p.property.monthlyRentUf || '',
+    estimatedCapexUf: p.property.estimatedCapexUf || ''
+  }));
+  while (comparatorRows.length < 2) {
+    comparatorRows.push(createEmptyComparatorRow(comparatorRows.length + 1));
+  }
+  renderComparatorRows();
+  showToast('Tus locales guardados se cargaron en la tabla comparativa.');
 }
 
 async function runComparisonNow() {
+  try {
+    localStorage.setItem(STORAGE_KEYS.COMPARATOR, JSON.stringify(comparatorRows));
+  } catch (_) {}
+
+  const filled = comparatorRows.filter((r) => String(r.address || '').trim().length >= 3);
+  if (filled.length < 2) {
+    showToast('Escribe la dirección de al menos 2 locales reales para compararlos.');
+    return;
+  }
+
   const activityId = document.getElementById('cmp-activity').value || 'cafeteria';
   const targetOpenings = Number(document.getElementById('cmp-openings').value) || 3;
-  const wNormTotal = Number(document.getElementById('cmp-w-norm').value) || 60;
-  const wCostTotal = Number(document.getElementById('cmp-w-cost').value) || 40;
+  const wNormTotal = Number(document.getElementById('cmp-w-norm').value) || 65;
+  const wCostTotal = Number(document.getElementById('cmp-w-cost').value) || 35;
 
   const payload = {
-    projectTitle: `Matriz de Expansión Comercial (${currentComparisonLocations.length} locales evaluados)`,
-    clientName: currentUser.company,
+    projectTitle: `Comparación de ${filled.length} locales candidatos`,
     targetOpenings,
     activityIds: [activityId],
     weights: {
@@ -751,7 +945,7 @@ async function runComparisonNow() {
       riesgoTecnico: Math.round(wCostTotal * 0.5),
       costoComercial: Math.round(wCostTotal * 0.5)
     },
-    locations: currentComparisonLocations
+    locations: filled
   };
 
   const res = await fetch('/api/comparisons', {
@@ -761,11 +955,11 @@ async function runComparisonNow() {
   });
   const out = await res.json();
   if (!out.ok) {
-    showToast(out.error || 'Error en comparador');
+    showToast(out.error || 'No se pudo realizar la comparación.');
     return;
   }
   renderComparisonResult(out.comparison);
-  showToast(`Ranking de ${out.comparison.totalEvaluated} propiedades actualizado.`);
+  showToast(`Comparación lista: ${out.comparison.totalEvaluated} locales ordenados por conveniencia.`);
 }
 
 function renderComparisonResult(cmp) {
@@ -773,11 +967,11 @@ function renderComparisonResult(cmp) {
   const shortlistHtml = (cmp.recommendedShortlist || [])
     .map(
       (s) => `
-      <div class="card" style="border:1.5px solid #10b981;background:#f0fdf4">
-        <span class="price-badge">Prioridad #${s.rank} Recomendada</span>
+      <div class="card tilt-3d" data-tilt style="border:2px solid var(--gold-600);background:var(--gold-50)">
+        <span class="price-badge">Recomendado #${s.rank}</span>
         <h3 style="margin:4px 0">${escapeHtml(s.address)}</h3>
-        <div style="font-size:13px;color:#334155">${escapeHtml(s.communeName)} · Score Ponderado: <strong>${s.weightedScore}/100</strong></div>
-        <div style="font-size:12px;color:#065f46;margin-top:4px">${escapeHtml(s.overallStatusLabel)}</div>
+        <div style="font-size:13.5px;color:var(--ink-700)">${escapeHtml(s.communeName)} · Puntaje total: <strong>${s.weightedScore}/100</strong></div>
+        <div style="font-size:12.5px;color:var(--ink-500);margin-top:4px">${escapeHtml(s.overallStatusLabel)}</div>
       </div>`
     )
     .join('');
@@ -785,40 +979,40 @@ function renderComparisonResult(cmp) {
   const rowsHtml = (cmp.ranking || [])
     .map(
       (r) => `
-      <tr style="${r.recommendedForOpening ? 'background:#f0fdf4' : ''}">
-        <td><strong>#${r.rank}</strong> ${r.recommendedForOpening ? '<span class="price-badge" style="margin:0">Elegido</span>' : ''}</td>
+      <tr style="${r.recommendedForOpening ? 'background:var(--gold-50)' : ''}">
+        <td><strong>#${r.rank}</strong> ${r.recommendedForOpening ? '<span class="price-badge" style="margin:0">Prioridad</span>' : ''}</td>
         <td>
           <strong>${escapeHtml(r.address)}</strong><br>
-          <span style="font-size:12px;color:#64748b">${escapeHtml(r.communeName)} · Zona ${escapeHtml(r.zoneCode)} · ${r.areaM2} m²</span>
+          <span style="font-size:12px;color:var(--ink-500)">${escapeHtml(r.communeName)}${r.areaM2 ? ` · ${r.areaM2} m²` : ''}</span>
         </td>
         <td><span class="status-badge status-${escapeHtml(r.overallStatus)}" style="font-size:11px">${escapeHtml(r.overallStatusLabel)}</span></td>
-        <td><strong style="font-size:16px">${r.weightedScore}</strong><span style="color:#64748b;font-size:11.5px">/100</span></td>
+        <td><strong style="font-size:17px">${r.weightedScore}</strong><span style="color:var(--ink-500);font-size:11.5px">/100</span></td>
         <td>
-          <strong>${r.monthlyRentUf} UF/mes</strong><br>
-          <span style="font-size:11.5px;color:#64748b">Capex: ${r.estimatedCapexUf} UF · Año 1: ${r.firstYearInvestmentUf} UF</span>
+          <strong>${r.monthlyRentUf ? `${r.monthlyRentUf} UF/mes` : 'Sin dato UF'}</strong><br>
+          <span style="font-size:11.5px;color:var(--ink-500)">Arreglos: ${r.estimatedCapexUf || 0} UF · Año 1: ${r.firstYearInvestmentUf || 0} UF</span>
         </td>
-        <td style="font-size:12px">
-          <strong>${r.missingDocsCount} doc(s) pendientes</strong><br>
-          <span style="color:#64748b">${r.keyRisks[0] ? escapeHtml(r.keyRisks[0].title) : 'Sin riesgo crítico territorial'}</span>
+        <td style="font-size:12.3px">
+          <strong>${r.missingDocsCount} documento(s) por pedir</strong><br>
+          <span style="color:var(--ink-500)">${r.keyRisks[0] ? escapeHtml(r.keyRisks[0].title) : 'Sin bloqueo crítico informado'}</span>
         </td>
       </tr>`
     )
     .join('');
 
   box.innerHTML = `
-    <div class="grid-3" style="margin-bottom:18px">${shortlistHtml}</div>
+    ${shortlistHtml ? `<div class="grid-3" style="margin-bottom:20px">${shortlistHtml}</div>` : ''}
     <div class="card">
       <h3 style="margin-top:0">${escapeHtml(cmp.projectTitle)}</h3>
       <div class="table-wrap">
         <table class="clean-table">
           <thead>
             <tr>
-              <th>Ranking</th>
-              <th>Ubicación / Zona PRC</th>
-              <th>Estado Normativo</th>
-              <th>Score</th>
-              <th>Canon &amp; Capex (UF)</th>
-              <th>Brecha Documental y Riesgo Principal</th>
+              <th>Posición</th>
+              <th>Dirección y Comuna</th>
+              <th>Estado actual</th>
+              <th>Puntaje</th>
+              <th>Costo estimado (UF)</th>
+              <th>Documentos faltantes y principal cuidado</th>
             </tr>
           </thead>
           <tbody>${rowsHtml}</tbody>
@@ -826,248 +1020,102 @@ function renderComparisonResult(cmp) {
       </div>
     </div>
   `;
+  bind3DTiltEffects();
 }
 
-/* ADMIN, MARCA BLANCA & PILOTO */
-function renderAdminPanel() {
-  const wl = BOOT.whiteLabel || {};
-  document.getElementById('wl-name').value = wl.agencyName || '';
-  document.getElementById('wl-initials').value = wl.agencyInitials || 'LC';
-  document.getElementById('wl-rut').value = wl.agencyRut || '';
-  document.getElementById('wl-broker').value = wl.brokerName || '';
-  document.getElementById('wl-phone').value = wl.brokerPhone || '';
-  document.getElementById('wl-email').value = wl.brokerEmail || '';
-  document.getElementById('wl-primary').value = wl.primaryColor || '#0F172A';
-  document.getElementById('wl-accent').value = wl.accentColor || '#059669';
-  document.getElementById('wl-footer').value = wl.footerNote || '';
-
-  const pm = BOOT.pilotMetrics || {};
-  const kpiGrid = document.getElementById('pilot-kpis-grid');
-  kpiGrid.innerHTML = `
-    <div class="kpi-card">
-      <div class="kpi-label">Corredores Contactados</div>
-      <div class="kpi-val">${pm.brokersContacted} <span style="font-size:14px;color:#64748b">/ meta ${pm.brokersContactedTarget}</span></div>
-      <div class="kpi-progress"><div style="width:${Math.min(100, Math.round((pm.brokersContacted / pm.brokersContactedTarget) * 100))}%"></div></div>
-    </div>
-    <div class="kpi-card">
-      <div class="kpi-label">Prueban el Producto / Pagan</div>
-      <div class="kpi-val">${pm.brokersTrial} prueban · <span style="color:#059669">${pm.payingClients} pagan</span></div>
-      <div style="font-size:12px;color:#64748b">Meta piloto: ${pm.brokersTrialTarget} pruebas / ${pm.payingClientsTarget} clientes pago</div>
-    </div>
-    <div class="kpi-card">
-      <div class="kpi-label">Propiedades Evaluadas</div>
-      <div class="kpi-val">${pm.propertiesEvaluated} <span style="font-size:14px;color:#64748b">/ meta ${pm.propertiesEvaluatedTarget}</span></div>
-      <div class="kpi-progress"><div style="width:${Math.min(100, Math.round((pm.propertiesEvaluated / pm.propertiesEvaluatedTarget) * 100))}%"></div></div>
-    </div>
-    <div class="kpi-card">
-      <div class="kpi-label">Calidad &amp; Velocidad Motor</div>
-      <div class="kpi-val">${pm.avgGenerationMs} ms</div>
-      <div style="font-size:12px;color:#64748b">Informes corregidos por error: <strong>${pm.reportsCorrected}</strong></div>
-    </div>
-  `;
-
-  const catList = document.getElementById('admin-categories-list');
-  catList.innerHTML = (BOOT.categories || [])
-    .map(
-      (c) => `
-      <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid #e2e8f0">
-        <div>
-          <strong>${escapeHtml(c.name)}</strong>
-          <div style="font-size:12px;color:#64748b">${escapeHtml(c.subtitle)}</div>
-        </div>
-        <button class="btn ${c.verified ? 'btn-primary' : 'btn-outline'} btn-sm" onclick="toggleCategoryAdmin('${escapeHtml(c.id)}', ${!c.verified})">
-          ${c.verified ? 'Verificada y Activa' : 'En Validación (Activar)'}
-        </button>
-      </div>`
-    )
-    .join('');
-
-  const srcList = document.getElementById('admin-sources-list');
-  srcList.innerHTML = (BOOT.sources || [])
-    .map(
-      (s) => `
-      <div style="padding:9px 0;border-bottom:1px solid #e2e8f0;font-size:12.5px">
-        <strong>${escapeHtml(s.authority)}</strong> · <span style="color:#059669;font-weight:700">${escapeHtml(s.status)} (${escapeHtml(s.verifiedAt)})</span><br>
-        ${escapeHtml(s.title)}
-      </div>`
-    )
-    .join('');
-
-  generateOutreachText();
+/* =========================================================
+   STEP 4: WHITE LABEL / CUSTOM REPORT HEADER
+   ========================================================= */
+function populateWhiteLabelForm() {
+  document.getElementById('wl-name').value = whiteLabelConfig.agencyName || '';
+  document.getElementById('wl-broker').value = whiteLabelConfig.brokerName || '';
+  document.getElementById('wl-phone').value = whiteLabelConfig.brokerPhone || '';
+  document.getElementById('wl-email').value = whiteLabelConfig.brokerEmail || '';
+  document.getElementById('wl-footer').value = whiteLabelConfig.footerNote || '';
+  updateWhiteLabelPreview();
 }
 
-async function saveWhiteLabel(event) {
+function updateWhiteLabelPreview() {
+  const agEl = document.getElementById('preview-wl-agency');
+  const ctEl = document.getElementById('preview-wl-contact');
+  if (!agEl || !ctEl) return;
+  agEl.textContent = whiteLabelConfig.agencyName.trim() || 'LOCALCHECK';
+  const parts = [
+    whiteLabelConfig.brokerName.trim(),
+    whiteLabelConfig.brokerPhone.trim(),
+    whiteLabelConfig.brokerEmail.trim()
+  ].filter(Boolean);
+  ctEl.textContent = parts.length
+    ? `Contacto comercial: ${parts.join(' · ')}`
+    : 'Completa tus datos a la izquierda para mostrarlos en cada PDF.';
+}
+
+function saveWhiteLabelLocal(event) {
   event.preventDefault();
-  const patch = {
-    enabled: true,
-    agencyName: document.getElementById('wl-name').value,
-    agencyInitials: document.getElementById('wl-initials').value.toUpperCase(),
-    agencyRut: document.getElementById('wl-rut').value,
-    brokerName: document.getElementById('wl-broker').value,
-    brokerPhone: document.getElementById('wl-phone').value,
-    brokerEmail: document.getElementById('wl-email').value,
-    primaryColor: document.getElementById('wl-primary').value,
-    accentColor: document.getElementById('wl-accent').value,
-    footerNote: document.getElementById('wl-footer').value
+  whiteLabelConfig = {
+    agencyName: document.getElementById('wl-name').value.trim(),
+    brokerName: document.getElementById('wl-broker').value.trim(),
+    brokerPhone: document.getElementById('wl-phone').value.trim(),
+    brokerEmail: document.getElementById('wl-email').value.trim(),
+    footerNote: document.getElementById('wl-footer').value.trim()
   };
-  const res = await fetch('/api/whitelabel', {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(patch)
-  });
-  const out = await res.json();
-  if (out.ok) {
-    BOOT.whiteLabel = out.whiteLabel;
-    renderSelectedPassportDetail();
-    showToast('Marca Blanca actualizada en todos los Pasaportes e Informes PDF.');
+  try {
+    localStorage.setItem(STORAGE_KEYS.WHITELABEL, JSON.stringify(whiteLabelConfig));
+  } catch (_) {}
+  updateWhiteLabelPreview();
+  showToast('Tus datos comerciales quedaron listos para los próximos informes PDF.');
+}
+
+function clearAllLocalData() {
+  if (!window.confirm('¿Confirmas borrar todos los locales guardados y tus datos de contacto de este navegador?')) {
+    return;
   }
+  savedPassports = [];
+  selectedPassportId = null;
+  whiteLabelConfig = { agencyName: '', brokerName: '', brokerPhone: '', brokerEmail: '', footerNote: '' };
+  comparatorRows = [createEmptyComparatorRow(1), createEmptyComparatorRow(2)];
+  try {
+    localStorage.removeItem(STORAGE_KEYS.PASSPORTS);
+    localStorage.removeItem(STORAGE_KEYS.WHITELABEL);
+    localStorage.removeItem(STORAGE_KEYS.COMPARATOR);
+  } catch (_) {}
+  updatePassportCounters();
+  populateWhiteLabelForm();
+  renderPassportsWorkspace();
+  renderComparatorRows();
+  showToast('Todos tus datos locales fueron eliminados.');
 }
 
-async function generateOutreachText() {
-  const res = await fetch('/api/admin/outreach-message', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      agencyName: document.getElementById('out-agency').value,
-      contactName: document.getElementById('out-contact').value,
-      propertyAddress: document.getElementById('out-prop').value
-    })
-  });
-  const out = await res.json();
-  if (out.ok) {
-    document.getElementById('out-message').value = out.message;
+/* =========================================================
+   GLOBAL EVENT LISTENERS
+   ========================================================= */
+document.addEventListener('click', (e) => {
+  const helpBtn = e.target.closest('.help-q');
+  if (helpBtn) {
+    e.preventDefault();
+    e.stopPropagation();
+    openFloatingHelp(helpBtn);
+    return;
   }
-}
-
-function copyOutreachText() {
-  const txt = document.getElementById('out-message').value;
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(txt);
+  if (!e.target.closest('#help-floating-bubble')) {
+    closeFloatingHelp();
   }
-  showToast('Mensaje de prospección piloto copiado al portapapeles.');
-}
+});
 
-async function registerBrokerContact() {
-  const res = await fetch('/api/admin/pilot', {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      newLead: {
-        brokerAgency: document.getElementById('out-agency').value,
-        contactName: document.getElementById('out-contact').value,
-        sampleProperty: document.getElementById('out-prop').value
-      }
-    })
-  });
-  const out = await res.json();
-  if (out.ok) {
-    BOOT.pilotMetrics = out.pilotMetrics;
-    renderAdminPanel();
-    showToast('Corredora registrada en embudo del programa piloto.');
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    closeFloatingHelp();
+    toggleDrawer(false);
   }
-}
+});
 
-async function toggleCategoryAdmin(categoryId, nextState) {
-  const res = await fetch(`/api/admin/categories/${encodeURIComponent(categoryId)}/toggle`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ verified: nextState })
-  });
-  const out = await res.json();
-  if (out.ok) {
-    const bRes = await fetch('/api/bootstrap');
-    BOOT = await bRes.json();
-    populateEvaluatorControls();
-    populateComparatorControls();
-    renderAdminPanel();
-    showToast(`Estado de categoría actualizado (${nextState ? 'Activa' : 'En validación'}).`);
-  }
-}
-
-/* ACCOUNT & COMPLIANCE */
-function openAccountModal() {
-  renderAccountState();
-  document.getElementById('account-modal').classList.add('open');
-}
-
-function closeAccountModal() {
-  document.getElementById('account-modal').classList.remove('open');
-}
-
-function renderAccountState() {
-  const btn = document.getElementById('account-btn');
-  const box = document.getElementById('account-active-box');
-  if (currentUser) {
-    btn.textContent = `${currentUser.name} · ${currentUser.plan.split('—')[0].trim()}`;
-    box.innerHTML = `<strong>Sesión activa:</strong> ${escapeHtml(currentUser.name)} (${escapeHtml(currentUser.email)})<br><strong>Empresa:</strong> ${escapeHtml(currentUser.company)} · <strong>Plan:</strong> ${escapeHtml(currentUser.plan)}`;
-  } else {
-    btn.textContent = 'Iniciar Sesión B2B';
-    box.innerHTML = 'Sin sesión activa.';
-  }
-}
-
-async function loginDemoUser(event) {
-  event.preventDefault();
-  const res = await fetch('/api/auth/login', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      name: document.getElementById('acc-name').value,
-      email: document.getElementById('acc-email').value,
-      company: document.getElementById('acc-company').value
-    })
-  });
-  const out = await res.json();
-  if (out.ok) {
-    currentUser = out.user;
-    renderAccountState();
-    closeAccountModal();
-    showToast(`Sesión iniciada como ${currentUser.name}`);
-  }
-}
-
-async function loginWithGoogleQuick() {
-  const res = await fetch('/api/auth/google', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      email: document.getElementById('acc-email').value || 'corredor@localcheck.cl',
-      displayName: document.getElementById('acc-name').value || 'Corredor Google OAuth',
-      company: document.getElementById('acc-company').value || 'Corredora Comercial'
-    })
-  });
-  const out = await res.json();
-  if (out.ok) {
-    currentUser = out.user;
-    renderAccountState();
-    closeAccountModal();
-    showToast(`Autenticado vía Google OAuth (${currentUser.email})`);
-  }
-}
-
-async function deleteCurrentAccount() {
-  if (!currentUser) return;
-  const confirmed = window.confirm(
-    `¿Confirmas eliminar permanentemente la cuenta ${currentUser.email} y sus datos personales asociados en LOCALCHECK?`
-  );
-  if (!confirmed) return;
-  const res = await fetch('/api/auth/delete-account', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email: currentUser.email })
-  });
-  const out = await res.json();
-  if (out.ok) {
-    currentUser = null;
-    renderAccountState();
-    closeAccountModal();
-    showToast(out.message);
-  }
-}
+window.addEventListener('scroll', () => {
+  if (activeHelpBtn) closeFloatingHelp();
+}, { passive: true });
 
 window.addEventListener('DOMContentLoaded', () => {
   loadBootstrap().catch((err) => {
     console.error(err);
-    showToast('Error conectando con API LOCALCHECK.');
+    showToast('No pudimos cargar la guía inicial. Recarga la página.');
   });
 });

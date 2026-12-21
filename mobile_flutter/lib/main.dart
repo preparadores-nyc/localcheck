@@ -1,20 +1,22 @@
 import 'dart:convert';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
-import 'package:google_sign_in/google_sign_in.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-const String kDefaultApiBase = String.fromEnvironment(
+const String kDefaultWebOrigin = String.fromEnvironment(
   'LOCALCHECK_API_URL',
-  defaultValue: 'http://127.0.0.1:3610',
+  defaultValue: 'https://localcheck-production.up.railway.app',
 );
 
-const String kLegalDisclaimer =
-    'ADVERTENCIA PRELIMINAR: Evaluación basada en antecedentes normativos y documentales disponibles a la fecha. No constituye Certificado de Informaciones Previas (CIP), Recepción Definitiva DOM ni autorización oficial.';
+const Color kObsidian = Color(0xFF0B0B0A);
+const Color kObsidianSoft = Color(0xFF171714);
+const Color kGold = Color(0xFFFFD000);
+const Color kGoldDeep = Color(0xFFD9AE00);
+const Color kIvoryBg = Color(0xFFF7F6F1);
+
+const String kClientDisclaimer =
+    'Guía orientativa previa: ordena los documentos y permisos habituales en Chile según los datos que ingresas. Confirma siempre los certificados finales directamente en la municipalidad.';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -34,21 +36,21 @@ class LocalCheckApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'LOCALCHECK — Factibilidad Comercial',
+      title: 'LOCALCHECK',
       debugShowCheckedModeBanner: false,
       locale: previewLocale,
       builder: previewBuilder,
       theme: ThemeData(
         useMaterial3: true,
         colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFFFFD21A),
-          primary: const Color(0xFFD4A900),
-          secondary: const Color(0xFF11110F),
-          surface: const Color(0xFFFAF9F5),
+          seedColor: kGold,
+          primary: kObsidian,
+          secondary: kGoldDeep,
+          surface: Colors.white,
         ),
-        scaffoldBackgroundColor: const Color(0xFFF6F5F0),
+        scaffoldBackgroundColor: kIvoryBg,
         appBarTheme: const AppBarTheme(
-          backgroundColor: Color(0xFF11110F),
+          backgroundColor: kObsidian,
           foregroundColor: Colors.white,
           elevation: 0,
         ),
@@ -58,15 +60,15 @@ class LocalCheckApp extends StatelessWidget {
           contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(12),
-            borderSide: const BorderSide(color: Color(0xFFE1DFD7)),
+            borderSide: const BorderSide(color: Color(0xFFD5D2C8)),
           ),
           enabledBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(12),
-            borderSide: const BorderSide(color: Color(0xFFE1DFD7)),
+            borderSide: const BorderSide(color: Color(0xFFD5D2C8)),
           ),
           focusedBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(12),
-            borderSide: const BorderSide(color: Color(0xFFD4A900), width: 1.5),
+            borderSide: const BorderSide(color: kObsidian, width: 1.6),
           ),
         ),
       ),
@@ -83,514 +85,494 @@ class LocalCheckHomeShell extends StatefulWidget {
 }
 
 class _LocalCheckHomeShellState extends State<LocalCheckHomeShell> {
-  int _tabIndex = 0;
-  bool _loading = true;
-  bool _onlineConnected = false;
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+  int _sectionIndex = 0;
 
-  // Bootstrap & domain state
-  List<Map<String, dynamic>> _communes = _fallbackCommunes;
-  List<Map<String, dynamic>> _categories = _fallbackCategories;
-  List<Map<String, dynamic>> _passports = _fallbackPassports;
-  List<Map<String, dynamic>> _pricingPlans = _fallbackPlans;
-  Map<String, dynamic> _whiteLabel = Map<String, dynamic>.from(_fallbackWhiteLabel);
-  Map<String, dynamic> _pilotMetrics = Map<String, dynamic>.from(_fallbackPilotMetrics);
-  Map<String, dynamic>? _latestComparison;
-  List<Map<String, dynamic>> _presetLocations = _fallbackTenLocations;
-
-  // User session
-  Map<String, dynamic>? _user = {
-    'name': 'Camila Valdés R.',
-    'email': 'cvaldes@andinacomercial.cl',
-    'company': 'Andina Propiedades Comerciales',
-    'plan': 'Corredor Pro — 15 informes',
-    'provider': 'piloto',
+  // Clean real user data stored only on device — ZERO fictitious seed properties
+  List<Map<String, dynamic>> _savedProperties = [];
+  Map<String, String> _profileBrand = {
+    'agencyName': '',
+    'brokerName': '',
+    'phone': '',
+    'email': '',
   };
 
-  // Evaluator Form State
+  // Step 1: Evaluator Form State (clean inputs, no fake addresses)
   String _selectedCommuneId = 'providencia';
-  final TextEditingController _addressCtrl =
-      TextEditingController(text: 'Av. Nueva Providencia 2210, Local 4');
-  final TextEditingController _areaCtrl = TextEditingController(text: '95');
-  final Set<String> _selectedActivities = {'cafeteria', 'consulta_medica', 'farmacia'};
-  String _cipStatus = 'vigente';
-  String _recepcionStatus = 'comprobada_comercial';
-  String _copropiedadStatus = 'permite_comercio';
-  String _ductoStatus = 'factible_adecuacion';
-  Map<String, dynamic>? _lastEvaluation;
+  final TextEditingController _addressCtrl = TextEditingController();
+  final TextEditingController _areaCtrl = TextEditingController();
+  final TextEditingController _rolCtrl = TextEditingController();
+  final Set<String> _selectedActivities = {'cafeteria'};
+  String _cipStatus = 'no_aportado';
+  String _recepcionStatus = 'no_comprobada';
+  String _copropiedadStatus = 'no_revisado';
+  String _ductoStatus = 'por_verificar';
+  String _accesibilidadStatus = 'por_verificar';
+  bool _isPatrimonial = false;
+  Map<String, dynamic>? _currentResult;
 
-  // Comparator State
+  // Step 3: Comparator State (2 clean empty rows initially)
   String _cmpActivityId = 'cafeteria';
-  int _cmpTargetOpenings = 3;
+  List<Map<String, String>> _cmpRows = [
+    {'address': '', 'communeId': 'providencia', 'cipStatus': 'no_aportado', 'rentUf': '', 'capexUf': ''},
+    {'address': '', 'communeId': 'las_condes', 'cipStatus': 'no_aportado', 'rentUf': '', 'capexUf': ''},
+  ];
+  List<Map<String, dynamic>> _cmpRanked = [];
 
-  // Outreach / White-label controllers
-  final TextEditingController _wlAgencyCtrl =
-      TextEditingController(text: 'Andina Propiedades Comerciales');
-  final TextEditingController _wlBrokerCtrl =
-      TextEditingController(text: 'Camila Valdés R.');
-  final TextEditingController _wlEmailCtrl =
-      TextEditingController(text: 'cvaldes@andinacomercial.cl');
-  final TextEditingController _wlPhoneCtrl =
-      TextEditingController(text: '+56 9 8412 3900');
+  // Step 4: Custom report profile controllers
+  final TextEditingController _agencyCtrl = TextEditingController();
+  final TextEditingController _brokerCtrl = TextEditingController();
+  final TextEditingController _phoneCtrl = TextEditingController();
+  final TextEditingController _emailCtrl = TextEditingController();
 
   @override
   void initState() {
     super.initState();
-    _initApp();
+    _loadSavedDeviceData();
   }
 
   @override
   void dispose() {
     _addressCtrl.dispose();
     _areaCtrl.dispose();
-    _wlAgencyCtrl.dispose();
-    _wlBrokerCtrl.dispose();
-    _wlEmailCtrl.dispose();
-    _wlPhoneCtrl.dispose();
+    _rolCtrl.dispose();
+    _agencyCtrl.dispose();
+    _brokerCtrl.dispose();
+    _phoneCtrl.dispose();
+    _emailCtrl.dispose();
     super.dispose();
   }
 
-  Future<void> _initApp() async {
+  Future<void> _loadSavedDeviceData() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final savedUser = prefs.getString('lc_user');
-      if (savedUser != null && savedUser.isNotEmpty) {
-        _user = jsonDecode(savedUser) as Map<String, dynamic>;
+      final rawProps = prefs.getString('lc_saved_props_v2');
+      if (rawProps != null && rawProps.isNotEmpty) {
+        final decoded = jsonDecode(rawProps) as List;
+        setState(() {
+          _savedProperties = decoded.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+        });
+      }
+      final rawBrand = prefs.getString('lc_profile_brand_v2');
+      if (rawBrand != null && rawBrand.isNotEmpty) {
+        final b = Map<String, String>.from(jsonDecode(rawBrand) as Map);
+        setState(() {
+          _profileBrand = b;
+          _agencyCtrl.text = b['agencyName'] ?? '';
+          _brokerCtrl.text = b['brokerName'] ?? '';
+          _phoneCtrl.text = b['phone'] ?? '';
+          _emailCtrl.text = b['email'] ?? '';
+        });
       }
     } catch (_) {}
-
-    await _fetchBootstrap();
   }
 
-  Future<void> _fetchBootstrap() async {
-    setState(() => _loading = true);
+  Future<void> _persistProperties() async {
     try {
-      final res = await http
-          .get(Uri.parse('$kDefaultApiBase/api/bootstrap'))
-          .timeout(const Duration(seconds: 4));
-      if (res.statusCode == 200) {
-        final data = jsonDecode(res.body) as Map<String, dynamic>;
-        if (data['ok'] == true) {
-          setState(() {
-            _onlineConnected = true;
-            _communes = List<Map<String, dynamic>>.from(data['communes'] ?? _fallbackCommunes);
-            _categories = List<Map<String, dynamic>>.from(data['categories'] ?? _fallbackCategories);
-            _passports = List<Map<String, dynamic>>.from(data['passports'] ?? _fallbackPassports);
-            _pricingPlans = List<Map<String, dynamic>>.from(data['pricingPlans'] ?? _fallbackPlans);
-            _whiteLabel = Map<String, dynamic>.from(data['whiteLabel'] ?? _fallbackWhiteLabel);
-            _pilotMetrics = Map<String, dynamic>.from(data['pilotMetrics'] ?? _fallbackPilotMetrics);
-            _latestComparison = data['latestComparison'] as Map<String, dynamic>?;
-            _presetLocations =
-                List<Map<String, dynamic>>.from(data['presetTenLocations'] ?? _fallbackTenLocations);
-            _wlAgencyCtrl.text = (_whiteLabel['agencyName'] ?? '').toString();
-            _wlBrokerCtrl.text = (_whiteLabel['brokerName'] ?? '').toString();
-            _wlEmailCtrl.text = (_whiteLabel['brokerEmail'] ?? '').toString();
-            _wlPhoneCtrl.text = (_whiteLabel['brokerPhone'] ?? '').toString();
-            if (_passports.isNotEmpty && _lastEvaluation == null) {
-              _lastEvaluation = _passports.first;
-            }
-          });
-        }
-      }
-    } catch (_) {
-      setState(() {
-        _onlineConnected = false;
-        _lastEvaluation ??= _passports.first;
-        _latestComparison ??= _buildOfflineComparison();
-      });
-    } finally {
-      if (mounted) {
-        setState(() => _loading = false);
-      }
-    }
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('lc_saved_props_v2', jsonEncode(_savedProperties));
+    } catch (_) {}
   }
 
-  void _notify(String msg) {
+  void _toast(String msg) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(msg),
+        backgroundColor: kObsidian,
+        content: Text(msg, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
         behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 3),
       ),
     );
   }
 
-  Color _statusBg(String code) {
-    switch (code) {
-      case 'FAVORABLE':
-        return const Color(0xFFECFDF5);
-      case 'CONDICIONADO':
-        return const Color(0xFFFFFBEB);
-      case 'INCOMPATIBLE':
-        return const Color(0xFFFEF2F2);
-      default:
-        return const Color(0xFFEEF2FF);
-    }
-  }
-
-  Color _statusFg(String code) {
-    switch (code) {
-      case 'FAVORABLE':
-        return const Color(0xFF065F46);
-      case 'CONDICIONADO':
-        return const Color(0xFF92400E);
-      case 'INCOMPATIBLE':
-        return const Color(0xFF991B1B);
-      default:
-        return const Color(0xFF3730A3);
-    }
-  }
-
-  Widget _buildStatusPill(String code, String label) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: _statusBg(code),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: _statusFg(code).withValues(alpha: 0.35)),
+  void _showSimpleHelp(String title, String explanation) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: kObsidianSoft,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+          side: const BorderSide(color: kGold, width: 1.5),
+        ),
+        title: Row(
+          children: [
+            Container(
+              width: 26,
+              height: 26,
+              decoration: const BoxDecoration(color: kGold, shape: BoxShape.circle),
+              alignment: Alignment.center,
+              child: const Text('?', style: TextStyle(color: kObsidian, fontWeight: FontWeight.w900, fontSize: 15)),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                title,
+                style: const TextStyle(color: kGold, fontSize: 16, fontWeight: FontWeight.w800),
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          explanation,
+          style: const TextStyle(color: Color(0xFFF5F4EF), fontSize: 14, height: 1.48),
+        ),
+        actions: [
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: kGold, foregroundColor: kObsidian),
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Entendido', style: TextStyle(fontWeight: FontWeight.w800)),
+          ),
+        ],
       ),
-      child: Text(
-        label,
-        style: TextStyle(
-          color: _statusFg(code),
-          fontSize: 11.5,
-          fontWeight: FontWeight.w800,
+    );
+  }
+
+  Widget _helpIconButton(String title, String explanation, {bool darkSurface = false}) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(99),
+      onTap: () => _showSimpleHelp(title, explanation),
+      child: Container(
+        width: 23,
+        height: 23,
+        margin: const EdgeInsets.only(left: 6),
+        decoration: BoxDecoration(
+          color: darkSurface ? kGold.withValues(alpha: 0.2) : const Color(0xFFFFF3B0),
+          shape: BoxShape.circle,
+          border: Border.all(color: kGoldDeep, width: 1.3),
+        ),
+        alignment: Alignment.center,
+        child: Text(
+          '?',
+          style: TextStyle(
+            color: darkSurface ? kGold : kObsidian,
+            fontSize: 12,
+            fontWeight: FontWeight.w900,
+          ),
         ),
       ),
     );
   }
 
-  Future<void> _runEvaluation() async {
-    if (_selectedActivities.isEmpty) {
-      _notify('Selecciona al menos un giro comercial.');
+  Widget _labelWithHelp(String text, String helpTitle, String helpBody) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              text,
+              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.8, color: kObsidian),
+            ),
+          ),
+          _helpIconButton(helpTitle, helpBody),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _evaluatePropertyNow() async {
+    final addr = _addressCtrl.text.trim();
+    if (addr.length < 4) {
+      _toast('Escribe la calle y el número del local que quieres revisar.');
       return;
     }
+    if (_selectedActivities.isEmpty) {
+      _toast('Marca al menos un tipo de negocio.');
+      return;
+    }
+
     final payload = {
       'communeId': _selectedCommuneId,
-      'address': _addressCtrl.text.trim(),
-      'areaM2': int.tryParse(_areaCtrl.text.trim()) ?? 90,
+      'address': addr,
+      'areaM2': int.tryParse(_areaCtrl.text.trim()) ?? 0,
+      'rolSii': _rolCtrl.text.trim(),
       'activityIds': _selectedActivities.toList(),
       'cipStatus': _cipStatus,
       'recepcionStatus': _recepcionStatus,
       'isCopropiedad': _copropiedadStatus != 'no_aplica',
       'copropiedadStatus': _copropiedadStatus,
       'extractionDuctStatus': _ductoStatus,
-      'universalAccessStatus': 'cumple_verificado',
-      'author': _user?['name'] ?? 'Corredor Móvil LOCALCHECK',
-      'savePassport': true,
+      'universalAccessStatus': _accesibilidadStatus,
+      'isPatrimonial': _isPatrimonial,
     };
 
+    Map<String, dynamic>? resultPassport;
     try {
       final res = await http
           .post(
-            Uri.parse('$kDefaultApiBase/api/evaluations'),
+            Uri.parse('$kDefaultWebOrigin/api/evaluations'),
             headers: {'Content-Type': 'application/json'},
             body: jsonEncode(payload),
           )
-          .timeout(const Duration(seconds: 5));
+          .timeout(const Duration(seconds: 4));
       if (res.statusCode == 201) {
-        final out = jsonDecode(res.body) as Map<String, dynamic>;
-        await _fetchBootstrap();
-        setState(() {
-          _lastEvaluation = out['passport'] ?? out['evaluation'];
-        });
-        _notify('Evaluación completada y guardada en Pasaporte Comercial.');
-        return;
-      }
-    } catch (_) {}
-
-    // Offline resilient fallback evaluation
-    final localEval = _evaluateLocally(payload);
-    setState(() {
-      _lastEvaluation = localEval;
-      _passports = [localEval, ..._passports];
-    });
-    _notify('Evaluación generada en motor normativo local.');
-  }
-
-  Map<String, dynamic> _evaluateLocally(Map<String, dynamic> payload) {
-    final addr = (payload['address'] ?? '').toString().toLowerCase();
-    final isIncompatible = addr.contains('las lilas') ||
-        addr.contains('residencial') ||
-        payload['copropiedadStatus'] == 'prohibe_giro';
-    final hasCip = payload['cipStatus'] == 'vigente';
-    final hasRec = payload['recepcionStatus'] == 'comprobada_comercial';
-
-    String status = 'FAVORABLE';
-    String label = 'Favorable según antecedentes encontrados';
-    if (isIncompatible) {
-      status = 'INCOMPATIBLE';
-      label = 'Incompatibilidad detectada';
-    } else if (!hasCip && !hasRec) {
-      status = 'INSUFICIENTE';
-      label = 'Información insuficiente';
-    } else if (!hasCip || !hasRec || addr.contains('merced') || addr.contains('lastarria')) {
-      status = 'CONDICIONADO';
-      label = 'Condicionado';
-    }
-
-    final communeName = _communes.firstWhere(
-      (c) => c['id'] == payload['communeId'],
-      orElse: () => _communes.first,
-    )['name'];
-
-    final activities = (payload['activityIds'] as List).map((id) {
-      return {
-        'activityId': id,
-        'activityName': id.toString().replaceAll('_', ' ').toUpperCase(),
-        'categoryName': 'Giro Verificado RM',
-        'status': status,
-        'statusLabel': label,
-        'typicalApprovalDays': '25 a 50 días hábiles',
-        'summary':
-            'Cruce preliminar PRC $communeName + OGUC Art. 4.1.7 / D.L. 3.063 y normativa sanitaria aplicable.',
-        'findings': [
-          {
-            'dimension': 'Zonificación PRC $communeName',
-            'result': label,
-            'source': 'Ordenanza Local PRC $communeName + OGUC',
-            'sourceDate': '2026-11-24',
-            'evidence':
-                'Verificación territorial preliminar y contraste con estado de CIP (${payload['cipStatus']}) y Recepción DOM (${payload['recepcionStatus']}).'
-          }
-        ],
-        'restrictions': status == 'FAVORABLE'
-            ? []
-            : [
-                {
-                  'severity': status == 'INCOMPATIBLE' ? 'CRÍTICA' : 'ALTA',
-                  'title': 'Revisión documental o condición urbanística previa a firma',
-                  'detail':
-                      'Confirmar CIP vigente, destino comercial en Recepción Definitiva DOM y factibilidad sectorial SEREMI/ISP.',
-                  'source': 'OGUC Art. 5.1.4 / D.L. 3.063 Art. 26',
-                  'sourceDate': '2026-11-24'
-                }
-              ],
-      };
-    }).toList();
-
-    return {
-      'id': 'pas_local_${DateTime.now().millisecondsSinceEpoch}',
-      'slug': '${payload['communeId']}-expediente-movil',
-      'brokerCode': 'LC-MOV-${DateTime.now().second + 100}',
-      'overallStatus': status,
-      'overallStatusLabel': label,
-      'property': {
-        'address': payload['address'],
-        'communeName': communeName,
-        'areaM2': payload['areaM2'],
-        'cipStatus': payload['cipStatus'],
-        'recepcionStatus': payload['recepcionStatus'],
-        'rolSii': 'Por confirmar',
-      },
-      'zoning': {
-        'zoneCode': isIncompatible ? 'UR-Res' : 'UpEC / Comercial',
-        'prcInstrument': 'Plan Regulador Comunal $communeName',
-        'prcVerifiedAt': '2026-11-24',
-      },
-      'activityResults': activities,
-      'consolidatedMissingDocs': hasCip && hasRec
-          ? []
-          : [
-              {
-                'priority': 'CRÍTICA',
-                'doc': 'Certificado de Informaciones Previas (CIP) y Recepción Definitiva DOM',
-                'owner': 'Propietario / DOM'
-              }
-            ],
-      'revisionHistory': [
-        {
-          'version': 'v1.0',
-          'date': DateTime.now().toIso8601String(),
-          'author': payload['author'],
-          'note': 'Evaluación generada desde App Móvil LOCALCHECK.'
-        }
-      ]
-    };
-  }
-
-  Future<void> _runComparison() async {
-    try {
-      final res = await http
-          .post(
-            Uri.parse('$kDefaultApiBase/api/comparisons'),
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({
-              'projectTitle': 'Expansión Comercial 10 Ubicaciones RM',
-              'clientName': _user?['company'] ?? 'Franquicia B2B',
-              'targetOpenings': _cmpTargetOpenings,
-              'activityIds': [_cmpActivityId],
-              'locations': _presetLocations,
-            }),
-          )
-          .timeout(const Duration(seconds: 5));
-      if (res.statusCode == 201) {
-        final out = jsonDecode(res.body) as Map<String, dynamic>;
-        setState(() {
-          _latestComparison = out['comparison'] as Map<String, dynamic>;
-        });
-        _notify('Ranking de 10 locales recalculado.');
-        return;
-      }
-    } catch (_) {}
-
-    setState(() {
-      _latestComparison = _buildOfflineComparison();
-    });
-    _notify('Ranking calculado localmente.');
-  }
-
-  Map<String, dynamic> _buildOfflineComparison() {
-    final items = _presetLocations.asMap().entries.map((entry) {
-      final i = entry.key;
-      final loc = entry.value;
-      final hasDocs = loc['cipStatus'] == 'vigente' && loc['recepcionStatus'] == 'comprobada_comercial';
-      final isRes = loc['address'].toString().toLowerCase().contains('las lilas');
-      final score = isRes ? 18 : (hasDocs ? 91 - i * 2 : 67 - i);
-      final status = isRes
-          ? 'INCOMPATIBLE'
-          : (hasDocs ? 'FAVORABLE' : 'CONDICIONADO');
-      return {
-        'rank': i + 1,
-        'address': loc['address'],
-        'communeName': loc['communeName'] ?? loc['communeId'].toString().toUpperCase(),
-        'areaM2': loc['areaM2'],
-        'monthlyRentUf': loc['monthlyRentUf'],
-        'estimatedCapexUf': loc['estimatedCapexUf'],
-        'weightedScore': score,
-        'overallStatus': status,
-        'overallStatusLabel': status == 'FAVORABLE'
-            ? 'Favorable según antecedentes encontrados'
-            : status == 'INCOMPATIBLE'
-                ? 'Incompatibilidad detectada'
-                : 'Condicionado',
-        'recommendedForOpening': i < _cmpTargetOpenings && !isRes,
-      };
-    }).toList();
-    return {
-      'projectTitle': 'Expansión Franquicia — Comparación 10 Locales RM',
-      'ranking': items,
-    };
-  }
-
-  Future<void> _handleGoogleSignIn() async {
-    String email = 'corredor.google@localcheck.cl';
-    String displayName = 'Corredor Google LOCALCHECK';
-    try {
-      final googleSignIn = GoogleSignIn(scopes: const ['email', 'profile']);
-      final account = await googleSignIn.signIn();
-      if (account != null) {
-        email = account.email;
-        displayName = account.displayName ?? email.split('@').first;
-      }
-    } catch (_) {
-      // Fallback in local simulator if popup closed or client unconfigured
-    }
-
-    try {
-      final res = await http.post(
-        Uri.parse('$kDefaultApiBase/api/auth/google'),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({'email': email, 'displayName': displayName}),
-      );
-      if (res.statusCode == 200) {
         final data = jsonDecode(res.body) as Map<String, dynamic>;
-        await _persistUser(Map<String, dynamic>.from(data['user']));
-        _notify('Sesión Google iniciada: $email');
-        return;
+        resultPassport = Map<String, dynamic>.from(data['passport'] as Map);
       }
     } catch (_) {}
 
-    await _persistUser({
-      'name': displayName,
-      'email': email,
-      'company': 'Cuenta Comercial Verificada',
-      'plan': 'Corredor Pro — 15 informes',
-      'provider': 'google',
+    resultPassport ??= _evaluateOnDevice(payload);
+
+    setState(() {
+      _currentResult = resultPassport;
+      final idx = _savedProperties.indexWhere(
+        (p) =>
+            p['property']?['communeId'] == resultPassport!['property']?['communeId'] &&
+            p['property']?['address'].toString().toLowerCase() == addr.toLowerCase(),
+      );
+      if (idx >= 0) {
+        _savedProperties[idx] = resultPassport!;
+      } else {
+        _savedProperties.insert(0, resultPassport!);
+      }
     });
-    _notify('Sesión Google activa: $email');
+    await _persistProperties();
+    _toast('Diagnóstico listo y guardado en Mis Locales.');
   }
 
-  Future<void> _handleAppleSignIn() async {
-    String email = 'corredor.ios@privaterelay.appleid.com';
-    String name = 'Corredor iPhone LOCALCHECK';
-    try {
-      if (!kIsWeb) {
-        final credential = await SignInWithApple.getAppleIDCredential(
-          scopes: [
-            AppleIDAuthorizationScopes.email,
-            AppleIDAuthorizationScopes.fullName,
-          ],
-        );
-        email = credential.email ?? email;
-        if (credential.givenName != null) {
-          name = '${credential.givenName} ${credential.familyName ?? ''}'.trim();
+  Map<String, dynamic> _evaluateOnDevice(Map<String, dynamic> p) {
+    final commune = _communesCatalog.firstWhere(
+      (c) => c['id'] == p['communeId'],
+      orElse: () => _communesCatalog.first,
+    );
+    final cip = p['cipStatus'].toString();
+    final rec = p['recepcionStatus'].toString();
+    final cop = p['copropiedadStatus'].toString();
+    final duct = p['extractionDuctStatus'].toString();
+
+    final acts = (p['activityIds'] as List).map((id) {
+      final actMeta = _activitiesCatalog.firstWhere(
+        (a) => a['id'] == id,
+        orElse: () => _activitiesCatalog.first,
+      );
+      String status = 'FAVORABLE';
+      final restrictions = <String>[];
+      final missing = <String>[];
+
+      if (cip == 'prohibido_cip' || cop == 'prohibe_giro') {
+        status = 'INCOMPATIBLE';
+        restrictions.add('El certificado municipal o el reglamento del edificio prohíbe este rubro.');
+      } else if (actMeta['needsDuct'] == true && duct == 'no_factible') {
+        status = 'INCOMPATIBLE';
+        restrictions.add('Un restaurante con cocina caliente necesita salida de humos y olores.');
+      } else {
+        if (cip == 'condicionado_cip') {
+          status = 'CONDICIONADO';
+          restrictions.add('Cumplir condiciones indicadas en el CIP (como estacionamientos o vía principal).');
+        }
+        if (rec == 'comprobada_otro_destino') {
+          status = 'CONDICIONADO';
+          restrictions.add('El inmueble figura como vivienda u oficina: requiere trámite de Cambio de Destino.');
+        }
+        if (cop == 'no_revisado') {
+          status = 'CONDICIONADO';
+          missing.add('Pedir y leer el Reglamento de Copropiedad del edificio.');
+        }
+        if (actMeta['needsDuct'] == true && duct != 'instalado_aprobado') {
+          status = 'CONDICIONADO';
+          restrictions.add('Confirmar por dónde subirá el ducto de extracción de cocina.');
+        }
+        if (_isPatrimonial) {
+          status = 'CONDICIONADO';
+          restrictions.add('Zona o edificio histórico: remodelaciones y letreros requieren permiso adicional.');
+        }
+        if (cip == 'no_aportado' || cip == 'en_tramite') {
+          status = 'INSUFICIENTE';
+          missing.add('Solicitar el Certificado de Informaciones Previas (CIP) en la Municipalidad de ${commune['name']}.');
+        }
+        if (rec == 'no_comprobada') {
+          if (status == 'FAVORABLE') status = 'CONDICIONADO';
+          missing.add('Pedir el Certificado de Recepción Definitiva Municipal al propietario.');
         }
       }
-    } catch (_) {}
 
-    await _persistUser({
-      'name': name,
-      'email': email,
-      'company': 'Cuenta Corporativa iOS',
-      'plan': 'Corredor Pro B2B',
-      'provider': 'apple',
-    });
-    _notify('Sesión Sign in with Apple activa.');
+      return {
+        'activityId': actMeta['id'],
+        'activityName': actMeta['name'],
+        'categoryName': actMeta['category'],
+        'status': status,
+        'statusLabel': _statusLabel(status),
+        'summary': _statusSummary(status, actMeta['name'].toString(), commune['name'].toString()),
+        'restrictions': restrictions,
+        'missing': missing,
+      };
+    }).toList();
+
+    const order = ['FAVORABLE', 'CONDICIONADO', 'INSUFICIENTE', 'INCOMPATIBLE'];
+    acts.sort((a, b) => order.indexOf(a['status'].toString()).compareTo(order.indexOf(b['status'].toString())));
+    final bestStatus = acts.first['status'].toString();
+
+    return {
+      'id': 'loc_${DateTime.now().millisecondsSinceEpoch}',
+      'overallStatus': bestStatus,
+      'overallStatusLabel': _statusLabel(bestStatus),
+      'updatedAt': DateTime.now().toIso8601String().substring(0, 10),
+      'property': {
+        'address': p['address'],
+        'communeId': commune['id'],
+        'communeName': commune['name'],
+        'areaM2': p['areaM2'],
+        'rolSii': p['rolSii'].toString().isEmpty ? 'No informado' : p['rolSii'],
+        'cipStatus': cip,
+        'recepcionStatus': rec,
+      },
+      'domPortal': commune['domPortal'],
+      'activityResults': acts,
+    };
   }
 
-  Future<void> _persistUser(Map<String, dynamic>? nextUser) async {
-    setState(() => _user = nextUser);
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      if (nextUser == null) {
-        await prefs.remove('lc_user');
-      } else {
-        await prefs.setString('lc_user', jsonEncode(nextUser));
+  String _statusLabel(String code) {
+    switch (code) {
+      case 'FAVORABLE':
+        return 'Viable según los documentos indicados';
+      case 'CONDICIONADO':
+        return 'Posible, resolviendo puntos pendientes';
+      case 'INCOMPATIBLE':
+        return 'Restricción importante detectada';
+      default:
+        return 'Faltan documentos básicos para confirmar';
+    }
+  }
+
+  String _statusSummary(String code, String actName, String communeName) {
+    switch (code) {
+      case 'FAVORABLE':
+        return 'Tus documentos declarados en $communeName son compatibles con "$actName". Gestiona tu patente y permisos del rubro antes de abrir.';
+      case 'CONDICIONADO':
+        return 'Podría servir para "$actName", pero conviene aclarar o presupuestar los puntos pendientes antes de firmar.';
+      case 'INCOMPATIBLE':
+        return 'Atención: existe una restricción para "$actName". No firmes ni entregues garantía sin aclarar este bloqueo.';
+      default:
+        return 'Aún faltan certificados municipales clave en $communeName (especialmente el CIP) para confirmar con seguridad.';
+    }
+  }
+
+  Color _statusBg(String code) {
+    switch (code) {
+      case 'FAVORABLE':
+        return const Color(0xFFF0FDF4);
+      case 'CONDICIONADO':
+        return const Color(0xFFFFFBEB);
+      case 'INCOMPATIBLE':
+        return const Color(0xFFFEF2F2);
+      default:
+        return const Color(0xFFF3F2EC);
+    }
+  }
+
+  Color _statusFg(String code) {
+    switch (code) {
+      case 'FAVORABLE':
+        return const Color(0xFF166534);
+      case 'CONDICIONADO':
+        return const Color(0xFF92400E);
+      case 'INCOMPATIBLE':
+        return const Color(0xFF991B1B);
+      default:
+        return const Color(0xFF3B3A34);
+    }
+  }
+
+  Widget _statusPill(String code, String label) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+      decoration: BoxDecoration(
+        color: _statusBg(code),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: _statusFg(code).withValues(alpha: 0.45)),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(color: _statusFg(code), fontSize: 11.5, fontWeight: FontWeight.w800),
+      ),
+    );
+  }
+
+  void _runMobileComparison() {
+    final valid = _cmpRows.where((r) => (r['address'] ?? '').trim().length >= 3).toList();
+    if (valid.length < 2) {
+      _toast('Escribe la dirección de al menos 2 locales para compararlos.');
+      return;
+    }
+
+    final scored = valid.map((row) {
+      final cip = row['cipStatus'] ?? 'no_aportado';
+      final rent = double.tryParse(row['rentUf'] ?? '') ?? 0;
+      final capex = double.tryParse(row['capexUf'] ?? '') ?? 0;
+      final firstYearUf = rent * 12 + capex;
+
+      int score = 50;
+      String status = 'INSUFICIENTE';
+      if (cip == 'prohibido_cip') {
+        score = 16;
+        status = 'INCOMPATIBLE';
+      } else if (cip == 'permitido_cip') {
+        score = 90;
+        status = 'FAVORABLE';
+      } else if (cip == 'condicionado_cip') {
+        score = 72;
+        status = 'CONDICIONADO';
       }
-    } catch (_) {}
+      if (firstYearUf > 0 && status != 'INCOMPATIBLE') {
+        score = (score - (firstYearUf / 180).clamp(0, 14)).round();
+      }
+      final communeName = _communesCatalog
+          .firstWhere((c) => c['id'] == row['communeId'], orElse: () => _communesCatalog.first)['name'];
+
+      return {
+        'address': row['address']!.trim(),
+        'communeName': communeName,
+        'status': status,
+        'statusLabel': _statusLabel(status),
+        'score': score,
+        'rentUf': rent,
+        'firstYearUf': firstYearUf.round(),
+      };
+    }).toList();
+
+    scored.sort((a, b) => (b['score'] as int).compareTo(a['score'] as int));
+    setState(() => _cmpRanked = scored);
+    _toast('Comparación ordenada de mejor a menor opción.');
   }
 
-  Future<void> _confirmDeleteAccount() async {
-    if (_user == null) return;
-    final email = _user!['email'].toString();
-    final confirmed = await showDialog<bool>(
+  Future<void> _deleteAllUserData() async {
+    final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Eliminar mi cuenta'),
-        content: Text(
-          '¿Confirmas eliminar permanentemente la cuenta $email y todos tus datos personales asociados en LOCALCHECK? Esta acción es irreversible.',
+        title: const Text('Eliminar mis datos guardados'),
+        content: const Text(
+          '¿Confirmas borrar permanentemente todos tus locales guardados y tus datos de perfil de este dispositivo?',
         ),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancelar'),
-          ),
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancelar')),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: const Color(0xFFDC2626)),
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Eliminar permanentemente'),
+            child: const Text('Eliminar todo'),
           ),
         ],
       ),
     );
-    if (confirmed != true) return;
+    if (confirm != true) return;
 
-    try {
-      await http.post(
-        Uri.parse('$kDefaultApiBase/api/auth/delete-account'),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({'email': email}),
-      );
-    } catch (_) {}
-
-    await _persistUser(null);
-    _notify('Cuenta eliminada permanentemente (Cumplimiento Google Play / App Store).');
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('lc_saved_props_v2');
+    await prefs.remove('lc_profile_brand_v2');
+    setState(() {
+      _savedProperties = [];
+      _currentResult = null;
+      _profileBrand = {'agencyName': '', 'brokerName': '', 'phone': '', 'email': ''};
+      _agencyCtrl.clear();
+      _brokerCtrl.clear();
+      _phoneCtrl.clear();
+      _emailCtrl.clear();
+    });
+    _toast('Tus datos fueron eliminados por completo.');
   }
 
-  Future<void> _openExternalUrl(String path) async {
-    final uri = Uri.parse('$kDefaultApiBase$path');
-    await launchUrl(uri, mode: LaunchMode.externalApplication);
+  void _goToSection(int index) {
+    setState(() => _sectionIndex = index);
+    Navigator.of(context).maybePop();
   }
 
   @override
@@ -598,708 +580,824 @@ class _LocalCheckHomeShellState extends State<LocalCheckHomeShell> {
     final isIOS = Theme.of(context).platform == TargetPlatform.iOS;
 
     return Scaffold(
+      key: _scaffoldKey,
       appBar: AppBar(
+        leading: IconButton(
+          tooltip: 'Abrir menú de 3 líneas',
+          icon: const Icon(Icons.menu_rounded, color: kGold, size: 27),
+          onPressed: () => _scaffoldKey.currentState?.openDrawer(),
+        ),
+        titleSpacing: 0,
         title: Row(
           children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(10),
-              child: Image.asset(
-                'assets/logo_localcheck.png',
-                width: 38,
-                height: 38,
-                fit: BoxFit.cover,
+            Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(color: kGold, width: 1.4),
+                image: const DecorationImage(
+                  image: AssetImage('assets/localcheck_logo_round.png'),
+                  fit: BoxFit.cover,
+                ),
               ),
             ),
             const SizedBox(width: 10),
-            Expanded(
+            const Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
+                  Text(
                     'LOCALCHECK',
-                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5),
+                    style: TextStyle(fontWeight: FontWeight.w900, fontSize: 15.5, letterSpacing: 1.1),
                   ),
                   Text(
-                    'Pasaporte Factibilidad Comercial · ${isIOS ? "iPhone iOS" : "Android"}',
-                    style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+                    'Pasaporte de Factibilidad Comercial',
+                    style: TextStyle(fontSize: 10.8, color: Color(0xFFC7C4B8)),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          IconButton(
+            tooltip: 'Diccionario fácil (?)',
+            onPressed: () => setState(() => _sectionIndex = 4),
+            icon: Container(
+              width: 28,
+              height: 28,
+              decoration: BoxDecoration(
+                color: kGold.withValues(alpha: 0.18),
+                shape: BoxShape.circle,
+                border: Border.all(color: kGold),
+              ),
+              alignment: Alignment.center,
+              child: const Text('?', style: TextStyle(color: kGold, fontWeight: FontWeight.w900)),
+            ),
+          ),
+          const SizedBox(width: 6),
+        ],
+      ),
+      drawer: _buildLateralDrawer(),
+      body: SafeArea(
+        child: IndexedStack(
+          index: _sectionIndex,
+          children: [
+            _buildInicioView(),
+            _buildEvaluadorView(),
+            _buildMisLocalesView(),
+            _buildComparadorView(),
+            _buildGuiaPerfilView(isIOS),
+          ],
+        ),
+      ),
+      bottomNavigationBar: NavigationBar(
+        backgroundColor: Colors.white,
+        indicatorColor: kGold,
+        selectedIndex: _sectionIndex,
+        onDestinationSelected: (idx) => setState(() => _sectionIndex = idx),
+        destinations: [
+          const NavigationDestination(icon: Icon(Icons.home_outlined), label: 'Inicio'),
+          const NavigationDestination(icon: Icon(Icons.search_rounded), label: 'Revisar'),
+          NavigationDestination(
+            icon: Badge(
+              isLabelVisible: _savedProperties.isNotEmpty,
+              label: Text('${_savedProperties.length}'),
+              child: const Icon(Icons.folder_copy_outlined),
+            ),
+            label: 'Mis locales',
+          ),
+          const NavigationDestination(icon: Icon(Icons.compare_arrows_rounded), label: 'Comparar'),
+          const NavigationDestination(icon: Icon(Icons.help_outline_rounded), label: 'Guía y Perfil'),
+        ],
+      ),
+    );
+  }
+
+  /* MENÚ LATERAL DE 3 LÍNEAS CON (?) EN CADA SECCIÓN */
+  Widget _buildLateralDrawer() {
+    final items = [
+      (0, '0. Inicio y resumen', 'Conoce cómo funciona LOCALCHECK y qué significan los 4 resultados posibles.'),
+      (1, '1. Revisar un local', 'Ingresa la dirección y los papeles de un local para saber si sirve para tu negocio.'),
+      (2, '2. Mis locales (${_savedProperties.length})', 'Consulta las propiedades que tú mismo has evaluado sin datos de relleno.'),
+      (3, '3. Comparar ubicaciones', 'Compara entre 2 y 10 direcciones reales según documentos y costos en UF.'),
+      (4, '4. Guía fácil y Mi Perfil', 'Aprende qué significa cada documento municipal y personaliza tus informes.'),
+    ];
+
+    return Drawer(
+      backgroundColor: kObsidian,
+      child: SafeArea(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 16, 14, 14),
+              child: Row(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: Image.asset('assets/logo_localcheck.png', width: 42, height: 42, fit: BoxFit.cover),
+                  ),
+                  const SizedBox(width: 12),
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('LOCALCHECK', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, letterSpacing: 1)),
+                        Text('Menú paso a paso', style: TextStyle(color: Color(0xFFC7C4B8), fontSize: 12)),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.close, color: Colors.white),
                   ),
                 ],
               ),
             ),
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              decoration: BoxDecoration(
-                color: _onlineConnected
-                    ? const Color(0xFF059669).withValues(alpha: 0.22)
-                    : Colors.white12,
-                borderRadius: BorderRadius.circular(999),
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+              color: kGold.withValues(alpha: 0.08),
+              child: const Text(
+                'Toca cualquier sección para ir a ella, o toca (?) para leer una explicación sencilla.',
+                style: TextStyle(color: Color(0xFFD8D5C8), fontSize: 12),
               ),
-              child: Text(
-                _onlineConnected ? 'API Live' : 'Modo Local',
-                style: TextStyle(
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w700,
-                  color: _onlineConnected ? const Color(0xFF6EE7B7) : Colors.white70,
-                ),
+            ),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.all(14),
+                children: items.map((item) {
+                  final active = _sectionIndex == item.$1;
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Material(
+                            color: active ? kGold : Colors.white.withValues(alpha: 0.06),
+                            borderRadius: BorderRadius.circular(12),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(12),
+                              onTap: () => _goToSection(item.$1),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+                                child: Text(
+                                  item.$2,
+                                  style: TextStyle(
+                                    color: active ? kObsidian : Colors.white,
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 13.5,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        _helpIconButton(item.$2, item.$3, darkSurface: true),
+                      ],
+                    ),
+                  );
+                }).toList(),
               ),
             ),
           ],
         ),
       ),
-      body: SafeArea(
-        child: _loading
-            ? const Center(child: CircularProgressIndicator(color: Color(0xFFD4A900)))
-            : Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 1500),
-                  child: IndexedStack(
-                    index: _tabIndex,
-                    children: [
-                      _buildEvaluadorTab(),
-                      _buildPasaportesTab(),
-                      _buildComparadorTab(),
-                      _buildPilotoMarcaTab(),
-                      _buildPerfilTab(isIOS),
-                    ],
+    );
+  }
+
+  /* VISTA 0: INICIO 3D CORPORATIVO */
+  Widget _buildInicioView() {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+      children: [
+        Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(24),
+            gradient: const LinearGradient(
+              colors: [Color(0xFF090908), Color(0xFF1A1915)],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+            border: Border.all(color: kGold.withValues(alpha: 0.45)),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.22),
+                blurRadius: 28,
+                offset: const Offset(0, 14),
+              ),
+            ],
+          ),
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(14),
+                child: Image.asset(
+                  'assets/localcheck_banner_text.png',
+                  width: double.infinity,
+                  fit: BoxFit.cover,
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Antes de arrendar un local, revisa si sirve para tu negocio.',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 22,
+                        fontWeight: FontWeight.w900,
+                        height: 1.15,
+                      ),
+                    ),
+                  ),
+                  _helpIconButton(
+                    '¿Qué hace LOCALCHECK?',
+                    'Te ayuda a revisar en palabras simples si un local tiene los documentos necesarios para abrir tu negocio, qué obstáculos resolver y qué pedirle al propietario antes de firmar.',
+                    darkSurface: true,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              const Text(
+                'Cobertura en Providencia, Las Condes, Santiago, Ñuñoa y Vitacura para Comida, Salud, Farmacias y Comercio.',
+                style: TextStyle(color: Color(0xFFD5D2C6), fontSize: 13.5),
+              ),
+              const SizedBox(height: 16),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: kGold,
+                    foregroundColor: kObsidian,
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  onPressed: () => setState(() => _sectionIndex = 1),
+                  icon: const Icon(Icons.bolt_rounded),
+                  label: const Text(
+                    'Empezar a revisar un local',
+                    style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14.5),
                   ),
                 ),
               ),
-      ),
-      bottomNavigationBar: NavigationBar(
-        backgroundColor: Colors.white,
-        indicatorColor: const Color(0xFFFFD21A).withValues(alpha: 0.24),
-        selectedIndex: _tabIndex,
-        onDestinationSelected: (idx) => setState(() => _tabIndex = idx),
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.travel_explore), label: 'Evaluar'),
-          NavigationDestination(icon: Icon(Icons.assignment_turned_in), label: 'Pasaportes'),
-          NavigationDestination(icon: Icon(Icons.leaderboard), label: 'Comparar 10'),
-          NavigationDestination(icon: Icon(Icons.workspace_premium), label: 'Piloto'),
-          NavigationDestination(icon: Icon(Icons.person_outline), label: 'Mi Perfil'),
+            ],
+          ),
+        ),
+        const SizedBox(height: 18),
+        _build3DInfoCard(
+          step: 'PASO 1',
+          title: 'Revisar un local por dirección',
+          body: 'Responde preguntas sencillas sobre los papeles del local. Cada campo incluye un botón (?) que te explica qué significa.',
+          help: 'No necesitas saber de leyes municipales: si aún no tienes un documento, te diremos dónde conseguirlo.',
+          onTap: () => setState(() => _sectionIndex = 1),
+        ),
+        const SizedBox(height: 12),
+        _build3DInfoCard(
+          step: 'PASO 2',
+          title: 'Pasaporte Comercial reutilizable',
+          body: 'Guarda en tu teléfono cada propiedad que revises para actualizar sus documentos cuando el dueño te los envíe.',
+          help: 'Tus propiedades se guardan solo en tu teléfono, sin mezclarse con otros usuarios ni mostrar datos ficticios.',
+          onTap: () => setState(() => _sectionIndex = 2),
+        ),
+        const SizedBox(height: 12),
+        _build3DInfoCard(
+          step: 'PASO 3',
+          title: 'Comparar varias opciones',
+          body: 'Si estás visitando varios locales, ponlos frente a frente para ver cuál tiene menos trabas y mejor costo en UF.',
+          help: 'Ideal para franquicias, cadenas o emprendedores que están decidiendo entre 2 y 10 direcciones candidatas.',
+          onTap: () => setState(() => _sectionIndex = 3),
+        ),
+      ],
+    );
+  }
+
+  Widget _build3DInfoCard({
+    required String step,
+    required String title,
+    required String body,
+    required String help,
+    required VoidCallback onTap,
+  }) {
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFE3E0D6)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.05),
+            blurRadius: 18,
+            offset: const Offset(0, 8),
+          ),
         ],
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                    decoration: BoxDecoration(color: kObsidian, borderRadius: BorderRadius.circular(99)),
+                    child: Text(step, style: const TextStyle(color: kGold, fontSize: 10.5, fontWeight: FontWeight.w900)),
+                  ),
+                  const Spacer(),
+                  _helpIconButton(title, help),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(title, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16.5)),
+              const SizedBox(height: 4),
+              Text(body, style: const TextStyle(fontSize: 13.2, color: Color(0xFF5A5850))),
+            ],
+          ),
+        ),
       ),
     );
   }
 
-  /* TAB 1: EVALUADOR POR DIRECCIÓN */
-  Widget _buildEvaluadorTab() {
-    final allActs = <Map<String, dynamic>>[];
-    for (final cat in _categories) {
-      if (cat['verified'] != true) continue;
-      for (final a in (cat['activities'] as List? ?? [])) {
-        allActs.add({
-          ...Map<String, dynamic>.from(a as Map),
-          'categoryName': cat['name'],
-        });
-      }
-    }
-
+  /* VISTA 1: EVALUADOR GUIADO CON (?) EN CADA CAMPO */
+  Widget _buildEvaluadorView() {
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 18, 16, 40),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
       children: [
-        _buildBrandBanner(),
-        const SizedBox(height: 18),
-        Text(
-          'Decide con más certeza.\nAbre el local correcto.',
-          style: TextStyle(
-            fontSize: MediaQuery.sizeOf(context).width < 520 ? 30 : 40,
-            height: 1.05,
-            letterSpacing: -1.5,
-            fontWeight: FontWeight.w900,
-            color: const Color(0xFF11110F),
-          ),
-        ),
-        const SizedBox(height: 8),
-        const Text(
-          'Factibilidad comercial, documentos y ubicaciones en una sola vista.',
-          style: TextStyle(fontSize: 14, color: Color(0xFF66645D)),
-        ),
-        const SizedBox(height: 20),
         Container(
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
-            color: const Color(0xFFFFF8D9),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: const Color(0xFFE9D37A)),
+            color: const Color(0xFFFFF8D6),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: const Color(0xFFE6D27A)),
           ),
           child: const Text(
-            kLegalDisclaimer,
-            style: TextStyle(fontSize: 11.5, color: Color(0xFF78350F), fontWeight: FontWeight.w600),
+            kClientDisclaimer,
+            style: TextStyle(fontSize: 12, color: Color(0xFF4F4000), fontWeight: FontWeight.w600),
           ),
         ),
-        const SizedBox(height: 12),
-        Card(
-          elevation: 0,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-            side: const BorderSide(color: Color(0xFFE2E8F0)),
+        const SizedBox(height: 14),
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: const Color(0xFFE3E0D6)),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.05),
+                blurRadius: 18,
+                offset: const Offset(0, 8),
+              ),
+            ],
           ),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'A · Evaluador de Factibilidad por Dirección',
-                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
-                ),
-                const SizedBox(height: 4),
-                const Text(
-                  'Cobertura inicial verificada: Providencia, Las Condes, Santiago, Ñuñoa y Vitacura.',
-                  style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
-                ),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    ActionChip(
-                      label: const Text('Ej. Favorable', style: TextStyle(fontSize: 11.5)),
-                      onPressed: () => setState(() {
-                        _selectedCommuneId = 'las_condes';
-                        _addressCtrl.text = 'Av. Apoquindo 4480, Local 2';
-                        _cipStatus = 'vigente';
-                        _recepcionStatus = 'comprobada_comercial';
-                        _copropiedadStatus = 'permite_comercio';
-                      }),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Revisar un local comercial',
+                      style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18),
                     ),
-                    ActionChip(
-                      label: const Text('Ej. Patrimonial', style: TextStyle(fontSize: 11.5)),
-                      onPressed: () => setState(() {
-                        _selectedCommuneId = 'santiago';
-                        _addressCtrl.text = 'Merced 348, Barrio Lastarria';
-                        _cipStatus = 'vigente';
-                        _recepcionStatus = 'comprobada_comercial';
-                        _copropiedadStatus = 'no_revisado';
-                      }),
-                    ),
-                    ActionChip(
-                      label: const Text('Ej. Incompatible', style: TextStyle(fontSize: 11.5)),
-                      onPressed: () => setState(() {
-                        _selectedCommuneId = 'providencia';
-                        _addressCtrl.text = 'Las Lilas 1940, residencial interior';
-                        _cipStatus = 'vigente';
-                        _recepcionStatus = 'comprobada_otro_destino';
-                      }),
-                    ),
-                    ActionChip(
-                      label: const Text('Ej. Sin Docs', style: TextStyle(fontSize: 11.5)),
-                      onPressed: () => setState(() {
-                        _selectedCommuneId = 'nunoa';
-                        _addressCtrl.text = 'Av. Irarrázaval 2980, Local 5';
-                        _cipStatus = 'no_aportado';
-                        _recepcionStatus = 'no_comprobada';
-                      }),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  initialValue: _selectedCommuneId,
-                  decoration: const InputDecoration(
-                    labelText: 'Comuna (5 comunas verificadas RM)',
-                    border: OutlineInputBorder(),
-                    isDense: true,
                   ),
-                  items: _communes
-                      .map(
-                        (c) => DropdownMenuItem<String>(
-                          value: c['id'].toString(),
-                          child: Text(c['name'].toString()),
+                  _helpIconButton(
+                    'Cómo revisar un local',
+                    'Escribe la dirección real del inmueble y responde qué documentos tienes hoy. Si te falta alguno, te armaremos la lista exacta para pedírsela al propietario.',
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              _labelWithHelp(
+                'Comuna del local',
+                'Comuna del local',
+                'Elige la municipalidad a la que pertenece la propiedad (Providencia, Las Condes, Santiago, Ñuñoa o Vitacura).',
+              ),
+              DropdownButtonFormField<String>(
+                initialValue: _selectedCommuneId,
+                items: _communesCatalog
+                    .map((c) => DropdownMenuItem(value: c['id'], child: Text(c['name']!)))
+                    .toList(),
+                onChanged: (v) => setState(() => _selectedCommuneId = v ?? 'providencia'),
+              ),
+              const SizedBox(height: 12),
+              _labelWithHelp(
+                'Dirección y número del local',
+                'Dirección del local',
+                'Escribe la calle, el número y el local o piso si corresponde.',
+              ),
+              TextField(
+                controller: _addressCtrl,
+                decoration: const InputDecoration(hintText: 'Ejemplo: Av. Providencia 1550, Local 3'),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _labelWithHelp(
+                          'Tamaño (m²)',
+                          'Tamaño en metros cuadrados',
+                          'Superficie útil aproximada del local para verificar que quepan baños y áreas de atención.',
                         ),
-                      )
-                      .toList(),
-                  onChanged: (v) {
-                    if (v != null) setState(() => _selectedCommuneId = v);
-                  },
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      flex: 3,
-                      child: TextField(
-                        controller: _addressCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Dirección del inmueble',
-                          border: OutlineInputBorder(),
-                          isDense: true,
+                        TextField(
+                          controller: _areaCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(hintText: 'Ej: 80'),
                         ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _labelWithHelp(
+                          'Rol (opcional)',
+                          'Número de Rol',
+                          'Código con que la municipalidad identifica la propiedad. Si no lo tienes a mano, déjalo vacío.',
+                        ),
+                        TextField(
+                          controller: _rolCtrl,
+                          decoration: const InputDecoration(hintText: 'Opcional'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              _labelWithHelp(
+                '¿Qué negocio(s) quieres abrir?',
+                'Tipo de negocio o rubro',
+                'Puedes marcar uno o varios negocios para saber al mismo tiempo cuáles son viables en este local.',
+              ),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: _activitiesCatalog.map((act) {
+                  final id = act['id'].toString();
+                  final selected = _selectedActivities.contains(id);
+                  return FilterChip(
+                    selected: selected,
+                    selectedColor: kGold,
+                    label: Text(
+                      act['name'].toString(),
+                      style: TextStyle(
+                        fontSize: 12.2,
+                        fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      flex: 1,
-                      child: TextField(
-                        controller: _areaCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                          labelText: 'm²',
-                          border: OutlineInputBorder(),
-                          isDense: true,
+                    onSelected: (val) {
+                      setState(() {
+                        if (val) {
+                          _selectedActivities.add(id);
+                        } else {
+                          _selectedActivities.remove(id);
+                        }
+                      });
+                    },
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 14),
+              _labelWithHelp(
+                'Certificado Municipal de Uso de Suelo (CIP)',
+                '¿Qué es el CIP?',
+                'Es el documento oficial de la municipalidad que indica qué negocios se permiten en esa dirección. Si aún no lo tienes, elige "Todavía no tengo el CIP".',
+              ),
+              DropdownButtonFormField<String>(
+                initialValue: _cipStatus,
+                isExpanded: true,
+                items: const [
+                  DropdownMenuItem(value: 'no_aportado', child: Text('Todavía no tengo el CIP')),
+                  DropdownMenuItem(value: 'permitido_cip', child: Text('Tengo CIP y permite el negocio')),
+                  DropdownMenuItem(value: 'condicionado_cip', child: Text('Tengo CIP y pide condiciones')),
+                  DropdownMenuItem(value: 'prohibido_cip', child: Text('Tengo CIP y NO permite este uso')),
+                  DropdownMenuItem(value: 'en_tramite', child: Text('Ya lo pedí en la municipalidad')),
+                ],
+                onChanged: (v) => setState(() => _cipStatus = v ?? 'no_aportado'),
+              ),
+              const SizedBox(height: 12),
+              _labelWithHelp(
+                'Recepción Definitiva Municipal',
+                '¿Qué es la Recepción Definitiva?',
+                'Confirma para qué uso fue aprobada la construcción. Si fue recibida como casa u oficina, necesitarás tramitar un Cambio de Destino antes de abrir.',
+              ),
+              DropdownButtonFormField<String>(
+                initialValue: _recepcionStatus,
+                isExpanded: true,
+                items: const [
+                  DropdownMenuItem(value: 'no_comprobada', child: Text('Aún no la he revisado')),
+                  DropdownMenuItem(value: 'comprobada_comercial', child: Text('Aprobado como Local Comercial')),
+                  DropdownMenuItem(value: 'comprobada_otro_destino', child: Text('Aprobado como Casa u Oficina')),
+                ],
+                onChanged: (v) => setState(() => _recepcionStatus = v ?? 'no_comprobada'),
+              ),
+              const SizedBox(height: 12),
+              _labelWithHelp(
+                'Reglas del edificio o galería',
+                'Reglamento de Copropiedad',
+                'Si el local está en un edificio o galería, el reglamento interno de la comunidad puede prohibir restaurantes, olores o ciertos rubros.',
+              ),
+              DropdownButtonFormField<String>(
+                initialValue: _copropiedadStatus,
+                isExpanded: true,
+                items: const [
+                  DropdownMenuItem(value: 'no_revisado', child: Text('En edificio, falta leer reglamento')),
+                  DropdownMenuItem(value: 'permite_comercio', child: Text('Reglamento permite este negocio')),
+                  DropdownMenuItem(value: 'prohibe_giro', child: Text('Reglamento prohíbe este rubro')),
+                  DropdownMenuItem(value: 'no_aplica', child: Text('Propiedad independiente (sin edificio)')),
+                ],
+                onChanged: (v) => setState(() => _copropiedadStatus = v ?? 'no_revisado'),
+              ),
+              const SizedBox(height: 12),
+              _labelWithHelp(
+                'Salida de humos y olores',
+                'Ducto de extracción',
+                'Obligatorio si vas a instalar restaurante con cocina caliente. Indica si ya existe ducto al techo o si se puede instalar.',
+              ),
+              DropdownButtonFormField<String>(
+                initialValue: _ductoStatus,
+                isExpanded: true,
+                items: const [
+                  DropdownMenuItem(value: 'por_verificar', child: Text('Por revisar en visita al local')),
+                  DropdownMenuItem(value: 'instalado_aprobado', child: Text('Ya tiene ducto hasta el techo')),
+                  DropdownMenuItem(value: 'factible_adecuacion', child: Text('Posible instalar ducto')),
+                  DropdownMenuItem(value: 'no_factible', child: Text('Imposible instalar ducto')),
+                ],
+                onChanged: (v) => setState(() => _ductoStatus = v ?? 'por_verificar'),
+              ),
+              const SizedBox(height: 12),
+              _labelWithHelp(
+                'Entrada accesible (sin escalones)',
+                'Acceso para movilidad reducida',
+                'Todo local abierto al público debe permitir el ingreso en silla de ruedas a nivel de vereda o con rampa reglamentaria.',
+              ),
+              DropdownButtonFormField<String>(
+                initialValue: _accesibilidadStatus,
+                isExpanded: true,
+                items: const [
+                  DropdownMenuItem(value: 'por_verificar', child: Text('Por revisar en terreno')),
+                  DropdownMenuItem(value: 'cumple_verificado', child: Text('Entrada a nivel y baño accesible')),
+                  DropdownMenuItem(value: 'adecuacion_menor', child: Text('Requiere hacer rampa o ajuste')),
+                  DropdownMenuItem(value: 'desnivel_sin_solucion', child: Text('Escalones difíciles de salvar')),
+                ],
+                onChanged: (v) => setState(() => _accesibilidadStatus = v ?? 'por_verificar'),
+              ),
+              const SizedBox(height: 8),
+              Material(
+                color: Colors.transparent,
+                child: SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  activeThumbColor: kObsidian,
+                  activeTrackColor: kGold,
+                  title: Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          '¿Está en barrio o edificio histórico?',
+                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
                         ),
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                const Text(
-                  'Giros comerciales a evaluar:',
-                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
-                ),
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: allActs.map((act) {
-                    final id = act['id'].toString();
-                    final selected = _selectedActivities.contains(id);
-                    return FilterChip(
-                      selected: selected,
-                      label: Text(act['name'].toString(), style: const TextStyle(fontSize: 12)),
-                      onSelected: (val) {
-                        setState(() {
-                          if (val) {
-                            _selectedActivities.add(id);
-                          } else {
-                            _selectedActivities.remove(id);
-                          }
-                        });
-                      },
-                    );
-                  }).toList(),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        initialValue: _cipStatus,
-                        isExpanded: true,
-                        decoration: const InputDecoration(
-                          labelText: 'Estado CIP',
-                          border: OutlineInputBorder(),
-                          isDense: true,
-                        ),
-                        items: const [
-                          DropdownMenuItem(value: 'vigente', child: Text('CIP Vigente')),
-                          DropdownMenuItem(value: 'en_tramite', child: Text('En trámite')),
-                          DropdownMenuItem(value: 'no_aportado', child: Text('No disponible')),
-                        ],
-                        onChanged: (v) => setState(() => _cipStatus = v ?? 'vigente'),
+                      _helpIconButton(
+                        'Zona o inmueble patrimonial',
+                        'En sectores históricos protegidos, remodelar o instalar letreros pide autorización adicional.',
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        initialValue: _recepcionStatus,
-                        isExpanded: true,
-                        decoration: const InputDecoration(
-                          labelText: 'Recepción DOM',
-                          border: OutlineInputBorder(),
-                          isDense: true,
-                        ),
-                        items: const [
-                          DropdownMenuItem(
-                              value: 'comprobada_comercial', child: Text('Comercial OK')),
-                          DropdownMenuItem(
-                              value: 'comprobada_otro_destino', child: Text('Otro Destino')),
-                          DropdownMenuItem(value: 'no_comprobada', child: Text('Sin respaldo')),
-                        ],
-                        onChanged: (v) =>
-                            setState(() => _recepcionStatus = v ?? 'comprobada_comercial'),
-                      ),
-                    ),
-                  ],
+                    ],
+                  ),
+                  value: _isPatrimonial,
+                  onChanged: (v) => setState(() => _isPatrimonial = v),
                 ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        initialValue: _copropiedadStatus,
-                        isExpanded: true,
-                        decoration: const InputDecoration(
-                          labelText: 'Copropiedad 21.442',
-                          border: OutlineInputBorder(),
-                          isDense: true,
-                        ),
-                        items: const [
-                          DropdownMenuItem(
-                              value: 'permite_comercio', child: Text('Permite comercio')),
-                          DropdownMenuItem(
-                              value: 'no_revisado', child: Text('Reglamento pendiente')),
-                          DropdownMenuItem(
-                              value: 'prohibe_giro', child: Text('Prohíbe giro')),
-                          DropdownMenuItem(value: 'no_aplica', child: Text('No aplica')),
-                        ],
-                        onChanged: (v) =>
-                            setState(() => _copropiedadStatus = v ?? 'permite_comercio'),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        initialValue: _ductoStatus,
-                        isExpanded: true,
-                        decoration: const InputDecoration(
-                          labelText: 'Ducto Extracción',
-                          border: OutlineInputBorder(),
-                          isDense: true,
-                        ),
-                        items: const [
-                          DropdownMenuItem(
-                              value: 'instalado_aprobado', child: Text('Instalado 4 vientos')),
-                          DropdownMenuItem(
-                              value: 'factible_adecuacion', child: Text('Factible adecuar')),
-                          DropdownMenuItem(value: 'por_verificar', child: Text('Por verificar')),
-                          DropdownMenuItem(value: 'no_factible', child: Text('No factible')),
-                        ],
-                        onChanged: (v) =>
-                            setState(() => _ductoStatus = v ?? 'factible_adecuacion'),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton.icon(
-                    onPressed: _runEvaluation,
-                    icon: const Icon(Icons.verified_outlined),
-                    label: const Text('Evaluar Factibilidad y Crear Pasaporte'),
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: kGold,
+                    foregroundColor: kObsidian,
+                    padding: const EdgeInsets.symmetric(vertical: 15),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  onPressed: _evaluatePropertyNow,
+                  child: const Text(
+                    'Obtener diagnóstico y guardar local',
+                    style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14.5),
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
-        if (_lastEvaluation != null) ...[
-          const SizedBox(height: 14),
-          _buildEvaluationResultCard(_lastEvaluation!),
+        if (_currentResult != null) ...[
+          const SizedBox(height: 16),
+          _buildResultCard(_currentResult!),
         ],
       ],
     );
   }
 
-  Widget _buildBrandBanner() {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(20),
-      child: AspectRatio(
-        aspectRatio: MediaQuery.sizeOf(context).width < 520 ? 2.05 : 4.6,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            Image.asset('assets/localcheck_banner.png', fit: BoxFit.cover),
-            DecoratedBox(
+  Widget _buildResultCard(Map<String, dynamic> res) {
+    final prop = Map<String, dynamic>.from(res['property'] as Map? ?? {});
+    final acts = List<Map<String, dynamic>>.from(res['activityResults'] as List? ?? []);
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: kGoldDeep, width: 1.5),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.07),
+            blurRadius: 20,
+            offset: const Offset(0, 10),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _statusPill(
+            res['overallStatus']?.toString() ?? 'INSUFICIENTE',
+            res['overallStatusLabel']?.toString() ?? '',
+          ),
+          const SizedBox(height: 10),
+          Text(
+            '${prop['address']} · ${prop['communeName']}',
+            style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 17.5),
+          ),
+          const Divider(height: 22),
+          ...acts.map((a) {
+            final restrictions = List<dynamic>.from(a['restrictions'] as List? ?? []);
+            return Container(
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.all(13),
               decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.centerLeft,
-                  end: Alignment.centerRight,
-                  colors: [Colors.black.withValues(alpha: .56), Colors.transparent],
-                ),
+                color: kIvoryBg,
+                borderRadius: BorderRadius.circular(13),
+                border: Border.all(color: const Color(0xFFE3E0D6)),
               ),
-            ),
-            Positioned(
-              left: 18,
-              bottom: 16,
-              child: Row(
-                children: [
-                  ClipOval(
-                    child: Image.asset('assets/logo_localcheck.png', width: 38, height: 38, fit: BoxFit.cover),
-                  ),
-                  const SizedBox(width: 10),
-                  const Text(
-                    'LOCALCHECK',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 2.2,
-                      fontSize: 18,
-                      shadows: [Shadow(color: Colors.black54, blurRadius: 12)],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildEvaluationResultCard(Map<String, dynamic> ev) {
-    final prop = Map<String, dynamic>.from(ev['property'] as Map? ?? {});
-    final zoning = Map<String, dynamic>.from(ev['zoning'] as Map? ?? {});
-    final activities = List<Map<String, dynamic>>.from(ev['activityResults'] as List? ?? []);
-    final missing = List<Map<String, dynamic>>.from(ev['consolidatedMissingDocs'] as List? ?? []);
-    final slug = (ev['slug'] ?? '').toString();
-
-    return Card(
-      elevation: 0,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: const BorderSide(color: Color(0xFFCBD5E1)),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'ZONA ${zoning['zoneCode'] ?? 'PRC'} · ${prop['communeName'] ?? ''}',
-                        style: const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800,
-                          color: Color(0xFF059669),
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        prop['address']?.toString() ?? '',
-                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
-                      ),
-                      Text(
-                        'Fuente: ${zoning['prcInstrument'] ?? ''} (Verificado: ${zoning['prcVerifiedAt'] ?? '2026-11'})',
-                        style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
-                      ),
-                    ],
-                  ),
-                ),
-                _buildStatusPill(
-                  ev['overallStatus']?.toString() ?? 'CONDICIONADO',
-                  ev['overallStatusLabel']?.toString() ?? 'Condicionado',
-                ),
-              ],
-            ),
-            const Divider(height: 22),
-            ...activities.map((act) {
-              final findings = List<Map<String, dynamic>>.from(act['findings'] as List? ?? []);
-              final restrictions =
-                  List<Map<String, dynamic>>.from(act['restrictions'] as List? ?? []);
-              return Container(
-                margin: const EdgeInsets.only(bottom: 12),
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF8FAFC),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFFE2E8F0)),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Expanded(
-                          child: Text(
-                            act['activityName']?.toString() ?? '',
-                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
-                          ),
-                        ),
-                        _buildStatusPill(
-                          act['status']?.toString() ?? 'CONDICIONADO',
-                          act['statusLabel']?.toString() ?? '',
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      act['summary']?.toString() ?? '',
-                      style: const TextStyle(fontSize: 12.5, color: Color(0xFF334155)),
-                    ),
-                    if (findings.isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      ...findings.map(
-                        (f) => Padding(
-                          padding: const EdgeInsets.only(bottom: 4),
-                          child: Text(
-                            '• ${f['dimension']}: ${f['evidence']} (${f['source']} · ${f['sourceDate']})',
-                            style: const TextStyle(fontSize: 11.5, color: Color(0xFF475569)),
-                          ),
-                        ),
-                      ),
-                    ],
-                    if (restrictions.isNotEmpty) ...[
-                      const SizedBox(height: 6),
-                      ...restrictions.map(
-                        (r) => Padding(
-                          padding: const EdgeInsets.only(bottom: 3),
-                          child: Text(
-                            '⚠ [${r['severity']}] ${r['title']}: ${r['detail']}',
-                            style: const TextStyle(
-                              fontSize: 11.5,
-                              color: Color(0xFF92400E),
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              );
-            }),
-            if (missing.isNotEmpty) ...[
-              const Text(
-                'Documentación pendiente antes de firmar contrato:',
-                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
-              ),
-              const SizedBox(height: 4),
-              ...missing.map(
-                (m) => Padding(
-                  padding: const EdgeInsets.only(bottom: 3),
-                  child: Text(
-                    '• [${m['priority']}] ${m['doc']} (${m['owner']})',
-                    style: const TextStyle(fontSize: 12, color: Color(0xFF334155)),
-                  ),
-                ),
-              ),
-            ],
-            if (slug.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  OutlinedButton.icon(
-                    onPressed: () {
-                      Clipboard.setData(
-                        ClipboardData(text: '$kDefaultApiBase/?passport=$slug'),
-                      );
-                      _notify('Enlace privado del Pasaporte Comercial copiado.');
-                    },
-                    icon: const Icon(Icons.link, size: 16),
-                    label: const Text('Copiar Enlace Privado'),
-                  ),
-                  FilledButton.tonalIcon(
-                    onPressed: () => _openExternalUrl('/informe/$slug'),
-                    icon: const Icon(Icons.picture_as_pdf_outlined, size: 16),
-                    label: const Text('Informe PDF Marca Blanca'),
-                  ),
-                ],
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  /* TAB 2: PASAPORTES COMERCIALES REUTILIZABLES */
-  Widget _buildPasaportesTab() {
-    return ListView(
-      padding: const EdgeInsets.all(14),
-      children: [
-        const Text(
-          'B · Pasaportes Comerciales de tu Cartera',
-          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17),
-        ),
-        const SizedBox(height: 4),
-        const Text(
-          'Expedientes digitales reutilizables para que ningún local tenga que investigarse desde cero ante cada interesado.',
-          style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
-        ),
-        const SizedBox(height: 12),
-        ..._passports.map((p) {
-          final prop = Map<String, dynamic>.from(p['property'] as Map? ?? {});
-          final zoning = Map<String, dynamic>.from(p['zoning'] as Map? ?? {});
-          final acts = List<Map<String, dynamic>>.from(p['activityResults'] as List? ?? []);
-          final history = List<Map<String, dynamic>>.from(p['revisionHistory'] as List? ?? []);
-          final slug = (p['slug'] ?? '').toString();
-
-          return Card(
-            elevation: 0,
-            margin: const EdgeInsets.only(bottom: 12),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(15),
-              side: const BorderSide(color: Color(0xFFE2E8F0)),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(14),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(
-                        '${p['brokerCode'] ?? 'LC'} · ${prop['communeName'] ?? ''}',
-                        style: const TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w800,
-                          color: Color(0xFF64748B),
+                      Expanded(
+                        child: Text(
+                          a['activityName']?.toString() ?? '',
+                          style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14.5),
                         ),
                       ),
-                      _buildStatusPill(
-                        p['overallStatus']?.toString() ?? 'CONDICIONADO',
-                        p['overallStatusLabel']?.toString() ?? '',
+                      _statusPill(
+                        a['status']?.toString() ?? 'INSUFICIENTE',
+                        a['status']?.toString() == 'FAVORABLE'
+                            ? 'Viable'
+                            : a['status']?.toString() == 'CONDICIONADO'
+                                ? 'Con condiciones'
+                                : a['status']?.toString() == 'INCOMPATIBLE'
+                                    ? 'Restricción'
+                                    : 'Faltan papeles',
                       ),
                     ],
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    prop['address']?.toString() ?? '',
-                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5),
+                    a['summary']?.toString() ?? '',
+                    style: const TextStyle(fontSize: 13, color: Color(0xFF33322C)),
                   ),
-                  const SizedBox(height: 3),
-                  Text(
-                    'Zona ${zoning['zoneCode'] ?? ''} · ${prop['areaM2'] ?? 90} m² · CIP: ${prop['cipStatus'] ?? ''} · Recepción: ${prop['recepcionStatus'] ?? ''}',
-                    style: const TextStyle(fontSize: 12, color: Color(0xFF475569)),
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: acts
-                        .map(
-                          (a) => Chip(
-                            visualDensity: VisualDensity.compact,
-                            label: Text(
-                              '${a['activityName']}: ${a['status']}',
-                              style: const TextStyle(fontSize: 11),
-                            ),
-                          ),
-                        )
-                        .toList(),
-                  ),
-                  if (history.isNotEmpty) ...[
-                    const SizedBox(height: 6),
-                    Text(
-                      'Última revisión ${history.first['version']}: ${history.first['note']}',
-                      style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
-                    ),
+                  if (restrictions.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    ...restrictions.map((r) {
+                      final text = r is Map ? '${r['title']}: ${r['detail']}' : r.toString();
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Text(
+                          '• $text',
+                          style: const TextStyle(fontSize: 12, color: Color(0xFF92400E), fontWeight: FontWeight.w600),
+                        ),
+                      );
+                    }),
                   ],
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      OutlinedButton.icon(
-                        onPressed: () {
-                          Clipboard.setData(
-                            ClipboardData(text: '$kDefaultApiBase/?passport=$slug'),
-                          );
-                          _notify('Enlace privado copiado para enviar al arrendatario.');
-                        },
-                        icon: const Icon(Icons.share_outlined, size: 15),
-                        label: const Text('Compartir', style: TextStyle(fontSize: 12)),
-                      ),
-                      const SizedBox(width: 8),
-                      FilledButton.tonalIcon(
-                        onPressed: () => _openExternalUrl('/informe/$slug'),
-                        icon: const Icon(Icons.description_outlined, size: 15),
-                        label: const Text('Abrir PDF', style: TextStyle(fontSize: 12)),
-                      ),
-                    ],
-                  ),
                 ],
               ),
+            );
+          }),
+        ],
+      ),
+    );
+  }
+
+  /* VISTA 2: MIS LOCALES GUARDADOS (SIN DATOS FICTICIOS) */
+  Widget _buildMisLocalesView() {
+    if (_savedProperties.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(18),
+                child: Image.asset('assets/logo_localcheck.png', width: 76, height: 76),
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                'Aún no tienes locales guardados',
+                style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'Aquí solo aparecen las propiedades reales que tú evalúas, sin datos de ejemplo ni relleno.',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 13.8, color: Color(0xFF5F5D55)),
+              ),
+              const SizedBox(height: 18),
+              FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: kGold, foregroundColor: kObsidian),
+                onPressed: () => setState(() => _sectionIndex = 1),
+                child: const Text('Revisar mi primer local', style: TextStyle(fontWeight: FontWeight.w900)),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+      children: [
+        Row(
+          children: [
+            const Expanded(
+              child: Text(
+                'Mis locales guardados',
+                style: TextStyle(fontWeight: FontWeight.w900, fontSize: 19),
+              ),
+            ),
+            _helpIconButton(
+              'Mis locales guardados',
+              'Toca cualquier propiedad para ver su diagnóstico o quítala cuando ya no la necesites.',
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        ..._savedProperties.map((p) {
+          final prop = Map<String, dynamic>.from(p['property'] as Map? ?? {});
+          return Container(
+            margin: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.all(15),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: const Color(0xFFE3E0D6)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      prop['communeName']?.toString() ?? '',
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF77756B)),
+                    ),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.delete_outline, size: 20, color: Color(0xFFB91C1C)),
+                      onPressed: () async {
+                        setState(() => _savedProperties.removeWhere((x) => x['id'] == p['id']));
+                        await _persistProperties();
+                        _toast('Local quitado de tu lista.');
+                      },
+                    ),
+                  ],
+                ),
+                Text(
+                  prop['address']?.toString() ?? '',
+                  style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
+                ),
+                const SizedBox(height: 8),
+                _statusPill(
+                  p['overallStatus']?.toString() ?? 'INSUFICIENTE',
+                  p['overallStatusLabel']?.toString() ?? '',
+                ),
+              ],
             ),
           );
         }),
@@ -1307,723 +1405,403 @@ class _LocalCheckHomeShellState extends State<LocalCheckHomeShell> {
     );
   }
 
-  /* TAB 3: COMPARADOR DE 10 UBICACIONES COMERCIALES */
-  Widget _buildComparadorTab() {
-    final cmp = _latestComparison ?? _buildOfflineComparison();
-    final ranking = List<Map<String, dynamic>>.from(cmp['ranking'] as List? ?? []);
-
+  /* VISTA 3: COMPARADOR LIMPIO DE UBICACIONES REALES */
+  Widget _buildComparadorView() {
     return ListView(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
       children: [
-        const Text(
-          'C · Comparador de 10 Ubicaciones Comerciales',
-          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17),
-        ),
-        const SizedBox(height: 4),
-        const Text(
-          'Diseñado para franquicias y cadenas que evalúan hasta 10 locales candidatos para priorizar aperturas.',
-          style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
+        Row(
+          children: [
+            const Expanded(
+              child: Text(
+                'Comparar mis opciones de local',
+                style: TextStyle(fontWeight: FontWeight.w900, fontSize: 19),
+              ),
+            ),
+            _helpIconButton(
+              'Comparador de locales',
+              'Ingresa entre 2 y 10 direcciones candidatas con su estado de CIP y arriendo en UF. Te mostraremos cuál está mejor preparada.',
+            ),
+          ],
         ),
         const SizedBox(height: 12),
-        Card(
-          elevation: 0,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-            side: const BorderSide(color: Color(0xFFE2E8F0)),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(14),
+        DropdownButtonFormField<String>(
+          initialValue: _cmpActivityId,
+          decoration: const InputDecoration(labelText: 'Negocio que deseas abrir'),
+          items: _activitiesCatalog
+              .map((a) => DropdownMenuItem(value: a['id'].toString(), child: Text(a['name'].toString())))
+              .toList(),
+          onChanged: (v) => setState(() => _cmpActivityId = v ?? 'cafeteria'),
+        ),
+        const SizedBox(height: 12),
+        ..._cmpRows.asMap().entries.map((entry) {
+          final i = entry.key;
+          final row = entry.value;
+          return Container(
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.all(13),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(15),
+              border: Border.all(color: const Color(0xFFE3E0D6)),
+            ),
             child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                Text('Opción #${i + 1}', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13)),
+                const SizedBox(height: 8),
+                TextFormField(
+                  initialValue: row['address'],
+                  decoration: InputDecoration(hintText: 'Dirección opción #${i + 1}'),
+                  onChanged: (v) => row['address'] = v,
+                ),
+                const SizedBox(height: 8),
                 Row(
                   children: [
                     Expanded(
                       child: DropdownButtonFormField<String>(
-                        initialValue: _cmpActivityId,
-                        decoration: const InputDecoration(
-                          labelText: 'Giro Franquicia',
-                          border: OutlineInputBorder(),
-                          isDense: true,
-                        ),
-                        items: const [
-                          DropdownMenuItem(value: 'cafeteria', child: Text('Cafetería')),
-                          DropdownMenuItem(value: 'restaurante', child: Text('Restaurante')),
-                          DropdownMenuItem(value: 'farmacia', child: Text('Farmacia ISP')),
-                          DropdownMenuItem(value: 'minimarket', child: Text('Minimarket')),
-                          DropdownMenuItem(
-                              value: 'consulta_medica', child: Text('Consulta Médica')),
-                        ],
-                        onChanged: (v) => setState(() => _cmpActivityId = v ?? 'cafeteria'),
+                        initialValue: row['communeId'],
+                        isExpanded: true,
+                        items: _communesCatalog
+                            .map((c) => DropdownMenuItem(value: c['id'], child: Text(c['name']!)))
+                            .toList(),
+                        onChanged: (v) => setState(() => row['communeId'] = v ?? 'providencia'),
                       ),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: DropdownButtonFormField<int>(
-                        initialValue: _cmpTargetOpenings,
-                        decoration: const InputDecoration(
-                          labelText: 'Meta Aperturas',
-                          border: OutlineInputBorder(),
-                          isDense: true,
-                        ),
+                      child: DropdownButtonFormField<String>(
+                        initialValue: row['cipStatus'],
+                        isExpanded: true,
                         items: const [
-                          DropdownMenuItem(value: 2, child: Text('Top 2 Locales')),
-                          DropdownMenuItem(value: 3, child: Text('Top 3 Locales')),
-                          DropdownMenuItem(value: 5, child: Text('Top 5 Locales')),
+                          DropdownMenuItem(value: 'no_aportado', child: Text('Sin CIP')),
+                          DropdownMenuItem(value: 'permitido_cip', child: Text('CIP permite')),
+                          DropdownMenuItem(value: 'condicionado_cip', child: Text('Condicionado')),
+                          DropdownMenuItem(value: 'prohibido_cip', child: Text('CIP prohíbe')),
                         ],
-                        onChanged: (v) => setState(() => _cmpTargetOpenings = v ?? 3),
+                        onChanged: (v) => setState(() => row['cipStatus'] = v ?? 'no_aportado'),
                       ),
                     ),
                   ],
-                ),
-                const SizedBox(height: 10),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton.icon(
-                    onPressed: _runComparison,
-                    icon: const Icon(Icons.auto_graph),
-                    label: const Text('Recalcular Ranking de 10 Propiedades'),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        ...ranking.map((r) {
-          final recommended = r['recommendedForOpening'] == true;
-          return Card(
-            elevation: 0,
-            margin: const EdgeInsets.only(bottom: 9),
-            color: recommended ? const Color(0xFFF0FDF4) : Colors.white,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(13),
-              side: BorderSide(
-                color: recommended ? const Color(0xFF10B981) : const Color(0xFFE2E8F0),
-                width: recommended ? 1.5 : 1,
-              ),
-            ),
-            child: ListTile(
-              leading: CircleAvatar(
-                backgroundColor:
-                    recommended ? const Color(0xFF059669) : const Color(0xFF0F172A),
-                foregroundColor: Colors.white,
-                child: Text(
-                  '#${r['rank']}',
-                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
-                ),
-              ),
-              title: Text(
-                r['address']?.toString() ?? '',
-                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.8),
-              ),
-              subtitle: Text(
-                '${r['communeName']} · ${r['areaM2']} m² · ${r['monthlyRentUf']} UF/mes · Capex ${r['estimatedCapexUf']} UF\n${r['overallStatusLabel']}',
-                style: const TextStyle(fontSize: 11.8),
-              ),
-              isThreeLine: true,
-              trailing: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Text(
-                    '${r['weightedScore']}',
-                    style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 18),
-                  ),
-                  const Text('/100', style: TextStyle(fontSize: 10, color: Color(0xFF64748B))),
-                ],
-              ),
-            ),
-          );
-        }),
-      ],
-    );
-  }
-
-  /* TAB 4: PILOTO COMERCIAL & MARCA BLANCA */
-  Widget _buildPilotoMarcaTab() {
-    const outreachScript =
-        'Hola, estoy desarrollando LOCALCHECK, una plataforma para evaluar la factibilidad comercial de propiedades antes de arrendarlas.\n\n'
-        'Permite revisar antecedentes normativos, posibles restricciones y requisitos según el negocio que se quiera instalar.\n\n'
-        'Estoy incorporando corredoras al programa piloto y puedo preparar gratuitamente una evaluación de una propiedad de tu cartera para que conozcas el sistema.\n\n'
-        'La idea es que puedas entregar información adicional a tus clientes y filtrar mejor los interesados.';
-
-    return ListView(
-      padding: const EdgeInsets.all(14),
-      children: [
-        const Text(
-          'Objetivos Medibles Programa Piloto (Sección 9)',
-          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16.5),
-        ),
-        const SizedBox(height: 10),
-        GridView.count(
-          crossAxisCount: 2,
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          mainAxisSpacing: 8,
-          crossAxisSpacing: 8,
-          childAspectRatio: 1.75,
-          children: [
-            _kpiTile('Corredores contactados',
-                '${_pilotMetrics['brokersContacted']} / ${_pilotMetrics['brokersContactedTarget']}'),
-            _kpiTile('Prueban el producto',
-                '${_pilotMetrics['brokersTrial']} / ${_pilotMetrics['brokersTrialTarget']}'),
-            _kpiTile('Clientes que pagan',
-                '${_pilotMetrics['payingClients']} (Meta ${_pilotMetrics['payingClientsTarget']})'),
-            _kpiTile('Propiedades evaluadas',
-                '${_pilotMetrics['propertiesEvaluated']} / ${_pilotMetrics['propertiesEvaluatedTarget']}'),
-          ],
-        ),
-        const SizedBox(height: 14),
-        Card(
-          elevation: 0,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(15),
-            side: const BorderSide(color: Color(0xFFE2E8F0)),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(15),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Marca Blanca de la Corredora (Informes PDF)',
-                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _wlAgencyCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Corredora / Inmobiliaria',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _wlBrokerCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Corredor Responsable',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
                 ),
                 const SizedBox(height: 8),
                 Row(
                   children: [
                     Expanded(
-                      child: TextField(
-                        controller: _wlEmailCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Email',
-                          border: OutlineInputBorder(),
-                          isDense: true,
-                        ),
+                      child: TextFormField(
+                        initialValue: row['rentUf'],
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(hintText: 'Arriendo UF/mes'),
+                        onChanged: (v) => row['rentUf'] = v,
                       ),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: TextField(
-                        controller: _wlPhoneCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'WhatsApp',
-                          border: OutlineInputBorder(),
-                          isDense: true,
-                        ),
+                      child: TextFormField(
+                        initialValue: row['capexUf'],
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(hintText: 'Arreglos UF'),
+                        onChanged: (v) => row['capexUf'] = v,
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 10),
-                FilledButton(
-                  onPressed: () async {
-                    final patch = {
-                      'agencyName': _wlAgencyCtrl.text.trim(),
-                      'brokerName': _wlBrokerCtrl.text.trim(),
-                      'brokerEmail': _wlEmailCtrl.text.trim(),
-                      'brokerPhone': _wlPhoneCtrl.text.trim(),
-                    };
-                    try {
-                      await http.put(
-                        Uri.parse('$kDefaultApiBase/api/whitelabel'),
-                        headers: {'Content-Type': 'application/json'},
-                        body: jsonEncode(patch),
-                      );
-                    } catch (_) {}
-                    setState(() => _whiteLabel.addAll(patch));
-                    _notify('Identidad Marca Blanca guardada.');
-                  },
-                  child: const Text('Guardar Marca Blanca'),
-                ),
               ],
             ),
-          ),
-        ),
-        const SizedBox(height: 14),
-        Card(
-          elevation: 0,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(15),
-            side: const BorderSide(color: Color(0xFFE2E8F0)),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(15),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Mensaje Comercial Primeros Clientes (Sección 7)',
-                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
-                ),
-                const SizedBox(height: 8),
-                const Text(
-                  outreachScript,
-                  style: TextStyle(fontSize: 12.2, color: Color(0xFF334155)),
-                ),
-                const SizedBox(height: 10),
-                OutlinedButton.icon(
-                  onPressed: () {
-                    Clipboard.setData(const ClipboardData(text: outreachScript));
-                    _notify('Mensaje piloto copiado para enviar por WhatsApp o correo.');
-                  },
-                  icon: const Icon(Icons.copy, size: 16),
-                  label: const Text('Copiar Mensaje de Prospección'),
-                ),
-              ],
+          );
+        }),
+        Row(
+          children: [
+            if (_cmpRows.length < 10)
+              OutlinedButton.icon(
+                onPressed: () => setState(() {
+                  _cmpRows.add({
+                    'address': '',
+                    'communeId': 'providencia',
+                    'cipStatus': 'no_aportado',
+                    'rentUf': '',
+                    'capexUf': '',
+                  });
+                }),
+                icon: const Icon(Icons.add),
+                label: const Text('Agregar local'),
+              ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: kGold, foregroundColor: kObsidian),
+                onPressed: _runMobileComparison,
+                child: const Text('Ordenar opciones', style: TextStyle(fontWeight: FontWeight.w900)),
+              ),
             ),
-          ),
+          ],
         ),
+        if (_cmpRanked.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          ..._cmpRanked.asMap().entries.map((e) {
+            final rank = e.key + 1;
+            final item = e.value;
+            return Container(
+              margin: const EdgeInsets.only(bottom: 9),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: rank == 1 ? const Color(0xFFFFFDF0) : Colors.white,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: rank == 1 ? kGoldDeep : const Color(0xFFE3E0D6), width: rank == 1 ? 1.6 : 1),
+              ),
+              child: Row(
+                children: [
+                  CircleAvatar(
+                    backgroundColor: rank == 1 ? kGold : kObsidian,
+                    foregroundColor: rank == 1 ? kObsidian : Colors.white,
+                    child: Text('#$rank', style: const TextStyle(fontWeight: FontWeight.w900)),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(item['address'].toString(), style: const TextStyle(fontWeight: FontWeight.w900)),
+                        Text(
+                          '${item['communeName']} · ${item['statusLabel']}',
+                          style: const TextStyle(fontSize: 12, color: Color(0xFF5F5D55)),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Text('${item['score']}/100', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
+                ],
+              ),
+            );
+          }),
+        ],
       ],
     );
   }
 
-  Widget _kpiTile(String title, String val) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(13),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Text(
-            title.toUpperCase(),
-            style: const TextStyle(
-              fontSize: 10,
-              fontWeight: FontWeight.w800,
-              color: Color(0xFF64748B),
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            val,
-            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /* TAB 5: MI PERFIL, OAUTH & CUMPLIMIENTO TIENDAS (ANDROID / iOS) */
-  Widget _buildPerfilTab(bool isIOS) {
+  /* VISTA 4: DICCIONARIO FÁCIL Y MI PERFIL (CUMPLIMIENTO TIENDAS) */
+  Widget _buildGuiaPerfilView(bool isIOS) {
     return ListView(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
       children: [
-        Card(
-          elevation: 0,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-            side: const BorderSide(color: Color(0xFFE2E8F0)),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Mi Perfil B2B — LOCALCHECK',
-                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16.5),
-                ),
-                const SizedBox(height: 8),
-                if (_user != null) ...[
-                  Text(
-                    'Nombre: ${_user!['name']}',
-                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
-                  ),
-                  Text('Email: ${_user!['email']}', style: const TextStyle(fontSize: 13)),
-                  Text('Empresa: ${_user!['company']}', style: const TextStyle(fontSize: 13)),
-                  Text(
-                    'Plan Activo: ${_user!['plan']}',
-                    style: const TextStyle(
-                      fontSize: 13,
-                      color: Color(0xFF059669),
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ] else
-                  const Text(
-                    'Sin sesión activa. Inicia sesión con Google o Apple para sincronizar tus Pasaportes Comerciales.',
-                    style: TextStyle(fontSize: 13, color: Color(0xFF64748B)),
-                  ),
-                const SizedBox(height: 14),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    FilledButton.icon(
-                      onPressed: _handleGoogleSignIn,
-                      icon: const Icon(Icons.login, size: 17),
-                      label: const Text('Continuar con Google'),
-                    ),
-                    FilledButton.tonalIcon(
-                      onPressed: _handleAppleSignIn,
-                      icon: const Icon(Icons.apple, size: 18),
-                      label: const Text('Sign in with Apple'),
-                    ),
-                  ],
-                ),
-              ],
+        Row(
+          children: [
+            const Expanded(
+              child: Text(
+                'Diccionario fácil en palabras simples',
+                style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18.5),
+              ),
             ),
-          ),
+            _helpIconButton(
+              'Aprende mientras usas la app',
+              'Aquí tienes explicados los documentos básicos que te pedirán al arrendar un local en Chile.',
+            ),
+          ],
         ),
-        const SizedBox(height: 14),
-        if (isIOS)
-          Card(
-            elevation: 0,
-            color: const Color(0xFFF8FAFC),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(15),
-              side: const BorderSide(color: Color(0xFFCBD5E1)),
-            ),
-            child: const Padding(
-              padding: EdgeInsets.all(15),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+        const SizedBox(height: 10),
+        _glossaryTile(
+          'CIP (Certificado de Informaciones Previas)',
+          'Documento de la municipalidad que dice qué negocios están permitidos o prohibidos en esa dirección exacta.',
+        ),
+        _glossaryTile(
+          'Recepción Definitiva Municipal',
+          'Certificado de Obras Municipales que confirma si la construcción está aprobada como Local Comercial o como Vivienda/Oficina.',
+        ),
+        _glossaryTile(
+          'Reglamento de Copropiedad',
+          'Reglas internas del edificio o galería. Puede prohibir cocinas, humos o ciertos horarios aunque la municipalidad los permita.',
+        ),
+        _glossaryTile(
+          'Permiso de Salud (SEREMI / ISP)',
+          'Autorización sanitaria obligatoria antes de sacar patente para cafeterías, restaurantes, minimarkets con frío, centros médicos y farmacias.',
+        ),
+        const SizedBox(height: 16),
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: const Color(0xFFE3E0D6)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
                 children: [
-                  Text(
-                    'Cuenta Corporativa B2B (Modo iPhone / iOS)',
-                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
+                  const Expanded(
+                    child: Text(
+                      'Mis datos para personalizar informes',
+                      style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16.5),
+                    ),
                   ),
-                  SizedBox(height: 6),
-                  Text(
-                    'Esta aplicación permite consultar, evaluar y compartir Pasaportes Comerciales asociados a tu organización en LOCALCHECK sin enlaces a pasarelas de pago externas (Cumplimiento App Store Review Guidelines).',
-                    style: TextStyle(fontSize: 12.5, color: Color(0xFF475569)),
+                  _helpIconButton(
+                    'Datos de tu perfil comercial',
+                    'Si eres corredor o asesor, guarda aquí tu nombre y contacto para identificar tus expedientes.',
                   ),
                 ],
               ),
-            ),
-          )
-        else ...[
-          const Text(
-            'Planes B2B SaaS (Android & Web CLP)',
-            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _agencyCtrl,
+                decoration: const InputDecoration(labelText: 'Corredora o Empresa (opcional)'),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _brokerCtrl,
+                decoration: const InputDecoration(labelText: 'Tu nombre y apellido'),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _phoneCtrl,
+                decoration: const InputDecoration(labelText: 'Teléfono o WhatsApp'),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _emailCtrl,
+                decoration: const InputDecoration(labelText: 'Correo de contacto'),
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  style: FilledButton.styleFrom(backgroundColor: kObsidian, foregroundColor: kGold),
+                  onPressed: () async {
+                    final next = {
+                      'agencyName': _agencyCtrl.text.trim(),
+                      'brokerName': _brokerCtrl.text.trim(),
+                      'phone': _phoneCtrl.text.trim(),
+                      'email': _emailCtrl.text.trim(),
+                    };
+                    final prefs = await SharedPreferences.getInstance();
+                    await prefs.setString('lc_profile_brand_v2', jsonEncode(next));
+                    setState(() => _profileBrand = next);
+                    _toast('Tus datos de contacto quedaron guardados.');
+                  },
+                  child: const Text('Guardar mis datos', style: TextStyle(fontWeight: FontWeight.w800)),
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 8),
-          ..._pricingPlans.map(
-            (p) => Card(
-              elevation: 0,
-              margin: const EdgeInsets.only(bottom: 8),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(13),
-                side: const BorderSide(color: Color(0xFFE2E8F0)),
-              ),
-              child: ListTile(
-                title: Text(
-                  p['name'].toString(),
-                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
-                ),
-                subtitle: Text(
-                  p['target'].toString(),
-                  style: const TextStyle(fontSize: 12),
-                ),
-                trailing: Text(
-                  p['priceFormatted'].toString(),
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w900,
-                    fontSize: 14,
-                    color: Color(0xFF059669),
-                  ),
-                ),
-              ),
+        ),
+        if (!isIOS) ...[
+          const SizedBox(height: 16),
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: const Color(0xFFE3E0D6)),
+            ),
+            child: const Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Planes disponibles en Chile', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
+                SizedBox(height: 8),
+                Text('• Primera revisión promocional: \$9.990'),
+                Text('• Expediente individual por propiedad: \$19.990'),
+                Text('• Plan Corredor Pro (15 locales/mes): \$49.990/mes'),
+                Text('• Plan Inmobiliaria (50 locales/mes): \$119.990/mes'),
+                Text('• Comparación de hasta 10 locales: \$149.990'),
+              ],
             ),
           ),
         ],
-        const SizedBox(height: 14),
-        Card(
-          elevation: 0,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(15),
-            side: const BorderSide(color: Color(0xFFE2E8F0)),
+        const SizedBox(height: 16),
+        Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: const Color(0xFFE3E0D6)),
           ),
-          child: Column(
-            children: [
-              ListTile(
-                leading: const Icon(Icons.privacy_tip_outlined),
-                title: const Text('Política de Privacidad'),
-                trailing: const Icon(Icons.open_in_new, size: 17),
-                onTap: () => _openExternalUrl('/privacidad.html'),
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.gavel_outlined),
-                title: const Text('Términos y Alcance Normativo'),
-                trailing: const Icon(Icons.open_in_new, size: 17),
-                onTap: () => _openExternalUrl('/terminos.html'),
-              ),
-              if (_user != null) ...[
+          child: Material(
+            color: Colors.transparent,
+            child: Column(
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.privacy_tip_outlined),
+                  title: const Text('Política de Privacidad'),
+                  trailing: const Icon(Icons.open_in_new, size: 17),
+                  onTap: () => launchUrl(Uri.parse('$kDefaultWebOrigin/privacidad.html')),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.description_outlined),
+                  title: const Text('Términos de Uso'),
+                  trailing: const Icon(Icons.open_in_new, size: 17),
+                  onTap: () => launchUrl(Uri.parse('$kDefaultWebOrigin/terminos.html')),
+                ),
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.delete_forever_outlined, color: Color(0xFFDC2626)),
                   title: const Text(
-                    'Eliminar mi cuenta',
-                    style: TextStyle(color: Color(0xFFDC2626), fontWeight: FontWeight.w700),
+                    'Eliminar mi cuenta y datos guardados',
+                    style: TextStyle(color: Color(0xFFDC2626), fontWeight: FontWeight.w800),
                   ),
-                  subtitle: const Text(
-                    'Eliminación permanente de cuenta y datos asociados',
-                    style: TextStyle(fontSize: 11.5),
-                  ),
-                  onTap: _confirmDeleteAccount,
+                  onTap: _deleteAllUserData,
                 ),
               ],
-            ],
+            ),
           ),
         ),
       ],
     );
   }
+
+  Widget _glossaryTile(String title, String body) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 9),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFE3E0D6)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14)),
+          const SizedBox(height: 4),
+          Text(body, style: const TextStyle(fontSize: 12.8, color: Color(0xFF5A5850))),
+        ],
+      ),
+    );
+  }
 }
 
-/* EMBEDDED RESILIENT DATA FOR STANDALONE MOBILE EXECUTION */
-const List<Map<String, dynamic>> _fallbackCommunes = [
-  {'id': 'providencia', 'name': 'Providencia'},
-  {'id': 'las_condes', 'name': 'Las Condes'},
-  {'id': 'santiago', 'name': 'Santiago'},
-  {'id': 'nunoa', 'name': 'Ñuñoa'},
-  {'id': 'vitacura', 'name': 'Vitacura'},
-];
-
-const List<Map<String, dynamic>> _fallbackCategories = [
+const List<Map<String, String>> _communesCatalog = [
   {
-    'id': 'gastronomia',
-    'name': 'Gastronomía',
-    'verified': true,
-    'activities': [
-      {'id': 'cafeteria', 'name': 'Cafetería / Salón de Té'},
-      {'id': 'restaurante', 'name': 'Restaurante Comercial'},
-    ],
+    'id': 'providencia',
+    'name': 'Providencia',
+    'domPortal': 'https://www.providencia.cl/provi/site/edic/base/port/direccion_de_obras.html',
   },
   {
-    'id': 'salud',
-    'name': 'Salud',
-    'verified': true,
-    'activities': [
-      {'id': 'consulta_medica', 'name': 'Consulta Médica'},
-      {'id': 'centro_medico', 'name': 'Centro Médico'},
-      {'id': 'farmacia', 'name': 'Farmacia ISP'},
-    ],
+    'id': 'las_condes',
+    'name': 'Las Condes',
+    'domPortal': 'https://www.lascondes.cl/tramites/obras-municipales/',
   },
   {
-    'id': 'comercio',
-    'name': 'Comercio',
-    'verified': true,
-    'activities': [
-      {'id': 'tienda_comercial', 'name': 'Tienda Minorista'},
-      {'id': 'minimarket', 'name': 'Minimarket'},
-    ],
+    'id': 'santiago',
+    'name': 'Santiago',
+    'domPortal': 'https://www.munistgo.cl/direccion-de-obras-municipales/',
+  },
+  {
+    'id': 'nunoa',
+    'name': 'Ñuñoa',
+    'domPortal': 'https://www.nunoa.cl/direccion-de-obras-municipales/',
+  },
+  {
+    'id': 'vitacura',
+    'name': 'Vitacura',
+    'domPortal': 'https://vitacura.cl/tramites-y-servicios/direccion-de-obras-municipales/',
   },
 ];
 
-const List<Map<String, dynamic>> _fallbackPlans = [
-  {
-    'name': 'Primer informe promocional',
-    'priceFormatted': '\$9.990',
-    'target': 'Validación inicial de 1 propiedad',
-  },
-  {
-    'name': 'Evaluación individual',
-    'priceFormatted': '\$19.990',
-    'target': 'Inversionistas y emprendedores',
-  },
-  {
-    'name': 'Corredor Pro — 15 informes',
-    'priceFormatted': '\$49.990/mes',
-    'target': 'Corredores comerciales (Prioridad)',
-  },
-  {
-    'name': 'Inmobiliaria — 50 informes',
-    'priceFormatted': '\$119.990/mes',
-    'target': 'Inmobiliarias con Marca Blanca',
-  },
-  {
-    'name': 'Comparación de 10 propiedades',
-    'priceFormatted': '\$149.990',
-    'target': 'Franquicias y cadenas comerciales',
-  },
-  {
-    'name': 'Validación documental asistida',
-    'priceFormatted': '\$99.990–\$149.990',
-    'target': 'Revisión especialista humana',
-  },
-];
-
-const Map<String, dynamic> _fallbackWhiteLabel = {
-  'agencyName': 'Andina Propiedades Comerciales',
-  'brokerName': 'Camila Valdés R.',
-  'brokerEmail': 'cvaldes@andinacomercial.cl',
-  'brokerPhone': '+56 9 8412 3900',
-};
-
-const Map<String, dynamic> _fallbackPilotMetrics = {
-  'brokersContacted': 18,
-  'brokersContactedTarget': 50,
-  'brokersTrial': 6,
-  'brokersTrialTarget': 10,
-  'payingClients': 2,
-  'payingClientsTarget': '2–3',
-  'propertiesEvaluated': 5,
-  'propertiesEvaluatedTarget': 30,
-};
-
-const List<Map<String, dynamic>> _fallbackPassports = [
-  {
-    'id': 'pas_providencia_2155',
-    'slug': 'providencia-nueva-providencia-2155',
-    'brokerCode': 'LC-PRO-215',
-    'overallStatus': 'FAVORABLE',
-    'overallStatusLabel': 'Favorable según antecedentes encontrados',
-    'property': {
-      'address': 'Av. Nueva Providencia 2155, Local 102',
-      'communeName': 'Providencia',
-      'areaM2': 92,
-      'cipStatus': 'vigente',
-      'recepcionStatus': 'comprobada_comercial',
-    },
-    'zoning': {
-      'zoneCode': 'UpEC',
-      'prcInstrument': 'Plan Regulador Comunal de Providencia',
-      'prcVerifiedAt': '2026-11-15',
-    },
-    'activityResults': [
-      {
-        'activityId': 'cafeteria',
-        'activityName': 'Cafetería / Salón de Té',
-        'status': 'FAVORABLE',
-        'statusLabel': 'Favorable según antecedentes encontrados',
-        'summary': 'Uso permitido en Zona UpEC con CIP y Recepción Comercial comprobada.',
-        'findings': [],
-        'restrictions': [],
-      },
-    ],
-    'consolidatedMissingDocs': [],
-    'revisionHistory': [
-      {
-        'version': 'v1.1',
-        'note': 'CIP y Recepción Definitiva DOM verificados en expediente.',
-      }
-    ],
-  },
-];
-
-const List<Map<String, dynamic>> _fallbackTenLocations = [
-  {
-    'address': 'Av. Nueva Providencia 2155, Local 102',
-    'communeId': 'providencia',
-    'communeName': 'Providencia',
-    'areaM2': 88,
-    'monthlyRentUf': 92,
-    'estimatedCapexUf': 410,
-    'cipStatus': 'vigente',
-    'recepcionStatus': 'comprobada_comercial',
-  },
-  {
-    'address': 'Av. Isidora Goyenechea 3160',
-    'communeId': 'las_condes',
-    'communeName': 'Las Condes',
-    'areaM2': 112,
-    'monthlyRentUf': 145,
-    'estimatedCapexUf': 520,
-    'cipStatus': 'vigente',
-    'recepcionStatus': 'comprobada_comercial',
-  },
-  {
-    'address': 'Av. Irarrázaval 3420, Local B',
-    'communeId': 'nunoa',
-    'communeName': 'Ñuñoa',
-    'areaM2': 74,
-    'monthlyRentUf': 68,
-    'estimatedCapexUf': 340,
-    'cipStatus': 'vigente',
-    'recepcionStatus': 'comprobada_comercial',
-  },
-  {
-    'address': 'Av. Luis Pasteur 5620, Local 3',
-    'communeId': 'vitacura',
-    'communeName': 'Vitacura',
-    'areaM2': 84,
-    'monthlyRentUf': 108,
-    'estimatedCapexUf': 405,
-    'cipStatus': 'vigente',
-    'recepcionStatus': 'comprobada_comercial',
-  },
-  {
-    'address': 'Av. Alonso de Córdova 4080',
-    'communeId': 'vitacura',
-    'communeName': 'Vitacura',
-    'areaM2': 96,
-    'monthlyRentUf': 132,
-    'estimatedCapexUf': 490,
-    'cipStatus': 'vigente',
-    'recepcionStatus': 'comprobada_otro_destino',
-  },
-  {
-    'address': 'Merced 348, Barrio Lastarria',
-    'communeId': 'santiago',
-    'communeName': 'Santiago',
-    'areaM2': 82,
-    'monthlyRentUf': 64,
-    'estimatedCapexUf': 470,
-    'cipStatus': 'vigente',
-    'recepcionStatus': 'comprobada_comercial',
-  },
-  {
-    'address': 'Huérfanos 1160, Galería',
-    'communeId': 'santiago',
-    'communeName': 'Santiago',
-    'areaM2': 62,
-    'monthlyRentUf': 58,
-    'estimatedCapexUf': 310,
-    'cipStatus': 'vigente',
-    'recepcionStatus': 'comprobada_comercial',
-  },
-  {
-    'address': 'Av. Cristóbal Colón 4890',
-    'communeId': 'las_condes',
-    'communeName': 'Las Condes',
-    'areaM2': 79,
-    'monthlyRentUf': 72,
-    'estimatedCapexUf': 390,
-    'cipStatus': 'en_tramite',
-    'recepcionStatus': 'comprobada_comercial',
-  },
-  {
-    'address': 'Av. Italia 1445, Barrio Italia',
-    'communeId': 'providencia',
-    'communeName': 'Providencia',
-    'areaM2': 105,
-    'monthlyRentUf': 78,
-    'estimatedCapexUf': 460,
-    'cipStatus': 'no_aportado',
-    'recepcionStatus': 'no_comprobada',
-  },
-  {
-    'address': 'Las Lilas 1920, sector residencial',
-    'communeId': 'providencia',
-    'communeName': 'Providencia',
-    'areaM2': 120,
-    'monthlyRentUf': 70,
-    'estimatedCapexUf': 580,
-    'cipStatus': 'vigente',
-    'recepcionStatus': 'comprobada_otro_destino',
-  },
+const List<Map<String, dynamic>> _activitiesCatalog = [
+  {'id': 'cafeteria', 'name': 'Cafetería o Salón de Té', 'category': 'Comida', 'needsDuct': false},
+  {'id': 'restaurante', 'name': 'Restaurante con Cocina', 'category': 'Comida', 'needsDuct': true},
+  {'id': 'consulta_medica', 'name': 'Consulta Médica o Dental', 'category': 'Salud', 'needsDuct': false},
+  {'id': 'centro_medico', 'name': 'Centro Médico', 'category': 'Salud', 'needsDuct': false},
+  {'id': 'farmacia', 'name': 'Farmacia', 'category': 'Salud', 'needsDuct': false},
+  {'id': 'tienda_comercial', 'name': 'Tienda Comercial', 'category': 'Comercio', 'needsDuct': false},
+  {'id': 'minimarket', 'name': 'Minimarket', 'category': 'Comercio', 'needsDuct': false},
 ];
