@@ -1,16 +1,16 @@
 {
-  "name": "LOCALCHECK — Pasaporte de Factibilidad Comercial",
+  "name": "LOCALCHECK — Revisa tu local antes de arrendar",
   "short_name": "LOCALCHECK",
-  "description": "Seguridad documental para decisiones inmobiliarias comerciales en Chile. Evaluador de factibilidad, Pasaporte Comercial reutilizable y Comparador de ubicaciones.",
+  "description": "Revisa documentos, requisitos y permisos de un local comercial en palabras simples antes de firmar.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#11110F",
-  "theme_color": "#FFD21A",
+  "background_color": "#0B0B0A",
+  "theme_color": "#0B0B0A",
   "lang": "es-CL",
   "icons": [
     {
       "src": "/assets/localcheck-logo-square.png",
-      "sizes": "any",
+      "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"
     }

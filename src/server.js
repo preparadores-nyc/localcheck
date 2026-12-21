@@ -22,13 +22,12 @@ function createApp() {
   app.disable('x-powered-by');
   app.use(express.json({ limit: '2mb' }));
 
-  // Mandatory OAuth & Simulator CORS / COOP compliance (visor-movil-oauth.md)
   app.use((req, res, next) => {
     const origin = req.headers.origin || '*';
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-LocalCheck-Client, X-LocalCheck-Admin-Key');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-LocalCheck-Client');
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
     if (req.method === 'OPTIONS') {
       return res.status(204).end();
@@ -36,72 +35,38 @@ function createApp() {
     return next();
   });
 
-  app.use('/api/admin', (req, res, next) => {
-    const adminKey = process.env.ADMIN_DEMO_KEY;
-    if (!adminKey || req.get('x-localcheck-admin-key') !== adminKey) {
-      return res.status(404).json({ ok: false, error: 'Recurso no disponible.' });
-    }
-    return next();
-  });
-
-  app.use('/api/auth', (_req, res, next) => {
-    if (process.env.NODE_ENV === 'production') {
-      return res.status(404).json({ ok: false, error: 'Acceso no disponible.' });
-    }
-    return next();
-  });
-
   app.get('/health', (_req, res) => {
-    res.json({ ok: true });
+    res.json({
+      ok: true,
+      communesActive: COMMUNES.length,
+      timestamp: new Date().toISOString()
+    });
   });
 
   app.get('/api/bootstrap', (_req, res) => {
-    const production = process.env.NODE_ENV === 'production';
-    const categoriesWithState = CATEGORIES.map((cat) => ({
-      id: cat.id,
-      name: cat.name,
-      subtitle: cat.subtitle,
-      verified: Boolean(
-        cat.verified && (!store.db.categoryStates || store.db.categoryStates[cat.id] !== false)
-      ),
-      activities: production
-        ? cat.activities.map(({ id, name, categoryId }) => ({ id, name, categoryId }))
-        : cat.activities
-    }));
-
     res.json({
       ok: true,
       disclaimer: LEGAL_DISCLAIMER,
       states: EVALUATION_STATES,
-      communes: production
-        ? COMMUNES.map(({ id, name, region, center, domPortal }) => ({ id, name, region, center, domPortal }))
-        : COMMUNES,
-      categories: categoriesWithState,
-      pricingPlans: production ? [] : PRICING_PLANS,
-      competitiveMatrix: production ? [] : COMPETITIVE_MATRIX,
-      whiteLabel: store.db.whiteLabel,
-      passports: store.db.passports,
-      latestComparison: store.db.comparisons[0] || null,
-      presetTenLocations: store.getPresetTenLocations(),
-      pilotMetrics: store.db.pilotMetrics,
-      sources: store.db.sources,
-      publicSafetyMode: process.env.NODE_ENV === 'production'
+      communes: COMMUNES,
+      categories: CATEGORIES,
+      pricingPlans: PRICING_PLANS,
+      competitiveMatrix: COMPETITIVE_MATRIX,
+      sources: store.sources
     });
   });
 
-  // Tool A: Evaluador de Factibilidad por Dirección (+ generación/actualización de Pasaporte)
+  // Revisar un local comercial (sin datos ficticios; devuelve ficha lista para guardar en el dispositivo del cliente)
   app.post('/api/evaluations', (req, res) => {
     try {
       const payload = req.body || {};
       if (!payload.address || String(payload.address).trim().length < 4) {
         return res.status(400).json({
           ok: false,
-          error: 'Ingresa una dirección comercial válida para evaluar.'
+          error: 'Escribe la calle y el número del local que deseas revisar.'
         });
       }
-      const out = store.createEvaluationAndOptionalPassport(
-        process.env.NODE_ENV === 'production' ? { ...payload, savePassport: false } : payload
-      );
+      const out = store.evaluateProperty(payload);
       return res.status(201).json({
         ok: true,
         ...out
@@ -109,231 +74,81 @@ function createApp() {
     } catch (err) {
       return res.status(500).json({
         ok: false,
-        error: err.message || 'Error interno al procesar la evaluación normativa.'
+        error: 'No pudimos completar la revisión en este momento. Intenta nuevamente.'
       });
     }
   });
 
-  // Tool B: Pasaporte Comercial del Inmueble
-  app.get('/api/passports', (_req, res) => {
-    res.json({
-      ok: true,
-      passports: store.db.passports
-    });
-  });
-
-  app.get('/api/passports/:idOrSlug', (req, res) => {
-    const increment = req.query.track === '1';
-    const passport = store.getPassport(req.params.idOrSlug, increment);
-    if (!passport) {
-      return res.status(404).json({
+  // Actualizar documentos de una propiedad ya revisada por el cliente
+  app.post('/api/passports/recalculate', (req, res) => {
+    const existing = req.body?.passport;
+    const patch = req.body?.patch || {};
+    if (!existing || !existing.property) {
+      return res.status(400).json({
         ok: false,
-        error: 'Pasaporte Comercial no encontrado.'
+        error: 'Envía los datos actuales del local para actualizar su ficha.'
       });
     }
+    const passport = store.recalculatePassport(existing, patch);
     return res.json({
       ok: true,
-      passport,
-      whiteLabel: store.db.whiteLabel
+      passport
     });
   });
 
-  app.patch('/api/passports/:idOrSlug/documents', (req, res) => {
-    const updated = store.updatePassportDocuments(req.params.idOrSlug, req.body || {});
-    if (!updated) {
-      return res.status(404).json({
-        ok: false,
-        error: 'Pasaporte Comercial no encontrado.'
-      });
-    }
-    return res.json({
-      ok: true,
-      passport: updated
-    });
-  });
-
-  // Tool C: Comparador de Ubicaciones Comerciales (hasta 10 propiedades)
-  app.get('/api/comparisons', (_req, res) => {
-    res.json({
-      ok: true,
-      comparisons: store.db.comparisons,
-      presetTenLocations: store.getPresetTenLocations()
-    });
-  });
-
+  // Comparar entre 2 y 10 ubicaciones reales ingresadas por el cliente
   app.post('/api/comparisons', (req, res) => {
-    if (process.env.NODE_ENV === 'production') {
-      return res.status(503).json({
-        ok: false,
-        error: 'La comparación estará disponible cuando se habilite una cuenta privada para guardar tus datos.'
-      });
-    }
     const locations = req.body?.locations;
     if (!Array.isArray(locations) || locations.length < 2) {
       return res.status(400).json({
         ok: false,
-        error: 'Debes incluir al menos 2 propiedades (máximo 10) para comparar.'
+        error: 'Agrega al menos 2 locales (y hasta 10) para poder compararlos lado a lado.'
       });
     }
-    const comparison = store.createComparison(req.body);
+    const validLocations = locations.filter((l) => l && String(l.address || '').trim().length >= 3);
+    if (validLocations.length < 2) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Completa la dirección de al menos 2 locales para compararlos.'
+      });
+    }
+    const comparison = store.compareLocations({
+      ...req.body,
+      locations: validLocations
+    });
     return res.status(201).json({
       ok: true,
       comparison
     });
   });
 
-  // Marca Blanca (White-Label para corredoras e inmobiliarias)
-  app.get('/api/whitelabel', (_req, res) => {
-    res.json({ ok: true, whiteLabel: store.db.whiteLabel });
-  });
-
-  app.put('/api/whitelabel', (req, res) => {
-    const adminKey = process.env.ADMIN_DEMO_KEY;
-    if (!adminKey || req.get('x-localcheck-admin-key') !== adminKey) {
-      return res.status(404).json({ ok: false, error: 'Recurso no disponible.' });
-    }
-    const wl = store.updateWhiteLabel(req.body || {});
-    res.json({ ok: true, whiteLabel: wl });
-  });
-
-  // Panel de Administración, Reglas, Fuentes y Piloto Comercial
-  app.get('/api/admin/overview', (_req, res) => {
-    const categories = CATEGORIES.map((c) => ({
-      id: c.id,
-      name: c.name,
-      subtitle: c.subtitle,
-      verified:
-        typeof store.db.categoryStates[c.id] === 'boolean'
-          ? store.db.categoryStates[c.id]
-          : c.verified,
-      activitiesCount: c.activities.length
-    }));
-    res.json({
-      ok: true,
-      categories,
-      sources: store.db.sources,
-      evaluationsLog: store.db.evaluationsLog.slice(0, 40),
-      pilotMetrics: store.db.pilotMetrics
-    });
-  });
-
-  app.post('/api/admin/categories/:id/toggle', (req, res) => {
-    const catId = req.params.id;
-    const exists = CATEGORIES.some((c) => c.id === catId);
-    if (!exists) {
-      return res.status(404).json({ ok: false, error: 'Categoría no registrada.' });
-    }
-    const states = store.toggleCategoryVerification(catId, Boolean(req.body?.verified));
-    return res.json({ ok: true, categoryStates: states });
-  });
-
-  app.post('/api/admin/sources', (req, res) => {
-    const item = store.addOrUpdateSource(req.body || {});
-    res.status(201).json({ ok: true, source: item, sources: store.db.sources });
-  });
-
-  app.post('/api/admin/corrections/:evalId', (req, res) => {
-    const updated = store.markEvaluationCorrection(req.params.evalId, req.body?.note);
-    if (!updated) {
-      return res.status(404).json({ ok: false, error: 'Registro de evaluación no encontrado.' });
-    }
-    return res.json({
-      ok: true,
-      evaluationLog: updated,
-      pilotMetrics: store.db.pilotMetrics
-    });
-  });
-
-  app.patch('/api/admin/pilot', (req, res) => {
-    const metrics = store.updatePilotMetrics(req.body || {});
-    res.json({ ok: true, pilotMetrics: metrics });
-  });
-
-  app.post('/api/admin/outreach-message', (req, res) => {
-    const contactName = String(req.body?.contactName || '').trim();
-    const agencyName = String(req.body?.agencyName || '').trim();
-    const propertyAddress = String(req.body?.propertyAddress || '').trim();
-
-    const greeting = contactName ? `Hola ${contactName},` : 'Hola,';
-    const agencyClause = agencyName ? ` en ${agencyName}` : '';
-    const propClause = propertyAddress
-      ? ` (por ejemplo, ${propertyAddress})`
-      : ' de tu cartera';
-
-    const message = [
-      `${greeting} estoy desarrollando LOCALCHECK, una plataforma para evaluar la factibilidad comercial de propiedades antes de arrendarlas.`,
-      'Permite revisar antecedentes normativos, posibles restricciones y requisitos según el negocio que se quiera instalar.',
-      `Estoy incorporando corredoras al programa piloto y puedo preparar gratuitamente una evaluación de una propiedad${propClause}${agencyClause} para que conozcas el sistema.`,
-      'La idea es que puedas entregar información adicional a tus clientes y filtrar mejor los interesados.'
-    ].join('\n\n');
-
-    res.json({ ok: true, message });
-  });
-
-  // Auth, Google Sign-In, Apple Sign-In & App Store / Play Store Account Deletion
-  app.post('/api/auth/login', (req, res) => {
-    const email = String(req.body?.email || 'piloto@localcheck.cl').trim();
-    const name = String(req.body?.name || 'Corredor Piloto').trim();
-    const company = String(req.body?.company || store.db.whiteLabel.agencyName).trim();
-    const user = store.upsertUserSession({ email, name, company, provider: 'email' });
-    return res.json({ ok: true, user });
-  });
-
-  app.post('/api/auth/google', (req, res) => {
-    const email = String(req.body?.email || 'corredor.google@localcheck.cl').trim();
-    const name = String(req.body?.displayName || req.body?.name || 'Usuario Google LOCALCHECK').trim();
-    const user = store.upsertUserSession({
-      email,
-      name,
-      company: req.body?.company || 'Cuenta Comercial Verificada',
-      provider: 'google'
-    });
-    return res.json({ ok: true, user });
-  });
-
-  app.post('/api/auth/apple', (req, res) => {
-    const email = String(req.body?.email || 'corredor.apple@privaterelay.appleid.com').trim();
-    const name = String(req.body?.name || 'Corredor iOS LOCALCHECK').trim();
-    const user = store.upsertUserSession({
-      email,
-      name,
-      company: 'Cuenta iOS B2B',
-      provider: 'apple'
-    });
-    return res.json({ ok: true, user });
-  });
-
-  app.post('/api/auth/delete-account', (req, res) => {
-    const target = req.body?.email || req.body?.userId;
-    if (!target) {
-      return res.status(400).json({ ok: false, error: 'Se requiere email o ID de usuario para eliminar la cuenta.' });
-    }
-    const deleted = store.deleteUserAccount(target);
-    return res.json({
-      ok: true,
-      deleted,
-      message: 'Tu cuenta y datos personales asociados fueron eliminados permanentemente de LOCALCHECK.'
-    });
-  });
-
-  // Informe Profesional PDF / Vista Imprimible Marca Blanca
-  app.get('/informe/:idOrSlug', (req, res) => {
-    const passport = store.getPassport(req.params.idOrSlug, false);
-    if (!passport) {
-      return res.status(404).send('Informe no encontrado.');
+  // Generar vista imprimible PDF personalizada desde los datos del cliente (sin exponer datos a terceros)
+  app.post('/api/report-html', (req, res) => {
+    const passport = req.body?.passport;
+    const whiteLabel = req.body?.whiteLabel || null;
+    if (!passport || !passport.property) {
+      return res.status(400).json({ ok: false, error: 'Faltan los datos del local para armar el informe.' });
     }
     const protocol = req.headers['x-forwarded-proto'] || req.protocol || 'http';
     const host = req.get('host') || 'localhost:3610';
     const baseUrl = `${protocol}://${host}`;
-    let html = renderPassportReportHtml(passport, store.db.whiteLabel, baseUrl);
-    if (req.query.autoprint === '1') {
-      html = html.replace('</body>', '<script>window.addEventListener("load",()=>setTimeout(()=>window.print(),350));</script></body>');
+    const html = renderPassportReportHtml(passport, whiteLabel, baseUrl);
+    return res.json({ ok: true, html });
+  });
+
+  app.get('/informe/:idOrSlug', (req, res) => {
+    const passport = store.getEphemeralReport(req.params.idOrSlug);
+    if (!passport) {
+      return res.redirect('/');
     }
+    const protocol = req.headers['x-forwarded-proto'] || req.protocol || 'http';
+    const host = req.get('host') || 'localhost:3610';
+    const baseUrl = `${protocol}://${host}`;
+    const html = renderPassportReportHtml(passport, null, baseUrl);
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     return res.send(html);
   });
 
-  // Serve Web SaaS & Legal Store Compliance pages (/privacidad.html, /terminos.html)
   app.use(express.static(docsDir));
 
   app.get('*', (req, res, next) => {
@@ -349,7 +164,7 @@ if (require.main === module) {
   const host = process.env.HOST || '0.0.0.0';
   const { app } = createApp();
   app.listen(port, host, () => {
-    console.log(`[LOCALCHECK] Servidor Web + API activo en http://127.0.0.1:${port}/`);
+    console.log(`[LOCALCHECK] Web disponible en http://127.0.0.1:${port}/`);
   });
 }
 
