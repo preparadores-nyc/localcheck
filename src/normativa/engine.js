@@ -6,8 +6,10 @@ const {
   COMMUNES,
   CATEGORIES,
   STRUCTURED_RULES,
-  getAllActivities
+  getAllActivities,
+  resolveAnyActivity
 } = require('./catalog');
+const { buildCrossSellRecommendations } = require('./businessServices');
 
 function normalizeText(value) {
   return String(value || '')
@@ -293,6 +295,55 @@ function evaluateActivityForProperty({ commune, activity, property, uploadedDocs
     });
   }
 
+  if (activity.requiresAlcoholLicense) {
+    if (status === 'FAVORABLE') status = 'CONDICIONADO';
+    potentialRequirements.push('Patente de Alcoholes (Ley N° 19.925): requiere acuerdo del Concejo Municipal, opinión de la Junta de Vecinos, certificado de antecedentes y estar a más de 100 m de colegios, hospitales o recintos restringidos.');
+    findings.push({
+      kind: 'Restricción identificada',
+      confidence: 'Confianza alta',
+      dimension: 'Ley de Alcoholes (Ley N° 19.925)',
+      result: 'PATENTE DE ALCOHOLES SUJETA A CUPO Y DISTANCIA',
+      title: 'Requiere Patente de Alcoholes y revisión de distancia de 100 metros',
+      evidence: `En "${activity.name}" la venta de alcohol exige patente limitada por cupo comunal, aprobación del Concejo Municipal de ${commune.name} y cumplir distancia mínima de 100 m respecto a establecimientos educacionales y de salud.`,
+      source: 'Ley N° 19.925 sobre Expendio y Consumo de Bebidas Alcohólicas (Art. 8)',
+      sourceUrl: 'https://www.bcn.cl/leychile/navegar?idNorma=220208',
+      sourceDate: todayIso,
+      documentRef: 'Regla sectorial alcoholes',
+      nextStep: `Consultar en Rentas de ${commune.name} si hay cupos de patente disponibles o si debes comprar/trasladar una patente existente.`
+    });
+  }
+
+  if (activity.requiresIndustrialZone && status !== 'INCOMPATIBLE') {
+    if (status === 'FAVORABLE') status = 'CONDICIONADO';
+    potentialRequirements.push('Calificación Técnica de Actividad Inofensiva ante SEREMI de Salud RM y verificación en el CIP de que la zona admite talleres o bodegaje.');
+    findings.push({
+      kind: 'Requisito potencial',
+      confidence: 'Confianza alta',
+      dimension: 'Actividades Productivas / Talleres / Bodegaje',
+      result: 'CALIFICACIÓN INOFENSIVA REQUERIDA',
+      title: 'Requiere verificar zona productiva o calificación de taller inofensivo',
+      evidence: `Rubros como "${activity.name}" no suelen admitirse en zonas puramente residenciales. Se requiere Informe Sanitario / Calificación Técnica Inofensiva (SEREMI) y uso permitido en el CIP.`,
+      source: 'OGUC Art. 4.14.2 y PRMS',
+      sourceUrl: 'https://www.bcn.cl/leychile/navegar?idNorma=8201',
+      sourceDate: todayIso,
+      documentRef: 'Regla productiva',
+      nextStep: 'Verificar en el CIP si la zona admite talleres inofensivos o almacenamiento antes de arrendar.'
+    });
+  }
+
+  if (activity.requiresMineduc) {
+    if (status === 'FAVORABLE') status = 'CONDICIONADO';
+    potentialRequirements.push('Autorización de Funcionamiento o Reconocimiento Oficial del Ministerio de Educación (MINEDUC / Subsecretaría de Educación Parvularia), Certificado de Bomberos y SEREMI.');
+  }
+
+  if (activity.requiresSec) {
+    potentialRequirements.push('Certificación de instalaciones eléctricas (TE1) y/o gas (TC6) declaradas ante la Superintendencia de Electricidad y Combustibles (SEC).');
+  }
+
+  if (activity.mefFriendly && ['Casa', 'Departamento'].includes(property.propertyType)) {
+    recommendations.push(`Este giro puede acogerse a la Ley de Microempresa Familiar (Ley N° 19.749) en ${commune.name}, facilitando la patente municipal desde tu propia vivienda sin cambiar el destino habitacional.`);
+  }
+
   // 5. Accesibilidad Universal y Superficie
   potentialRequirements.push('Cumplimiento de ruta accesible y condiciones de Accesibilidad Universal (Ley N° 20.422 / D.S. N° 50 OGUC Art. 4.1.7).');
   const areaM2 = Number(property.areaM2) || 0;
@@ -338,6 +389,10 @@ function evaluateActivityForProperty({ commune, activity, property, uploadedDocs
     activityName: activity.name,
     categoryId: activity.categoryId,
     categoryName: category ? category.name : activity.categoryId,
+    siiCode: activity.siiCode || '479909',
+    siiDescription: activity.siiDescription || activity.name,
+    taxCategory: activity.taxCategory || 'Primera Categoría (con IVA)',
+    patentType: activity.patentType || 'Patente Comercial Municipal',
     ogucClass: activity.ogucClass,
     status: stateMeta.code,
     statusSlug: stateMeta.slug,
@@ -365,21 +420,23 @@ function runFeasibilityEvaluation(input = {}) {
   const fullAddress = number && !street.includes(number) ? `${street} ${number}`.trim() : street;
 
   const uploadedDocs = Array.isArray(input.documents) ? input.documents : [];
-  const allActivities = getAllActivities();
+  const customRubro = String(input.customRubro || '').trim();
 
   const requestedIds =
     Array.isArray(input.activityIds) && input.activityIds.length > 0
       ? input.activityIds
       : input.activityId
         ? [input.activityId]
-        : ['cafeteria'];
+        : customRubro
+          ? ['rubro_personalizado']
+          : ['cafeteria'];
 
   const selectedActivities = requestedIds
-    .map((id) => allActivities.find((a) => a.id === id))
+    .map((id) => resolveAnyActivity(id, customRubro))
     .filter(Boolean);
 
   if (selectedActivities.length === 0) {
-    selectedActivities.push(allActivities[0]);
+    selectedActivities.push(resolveAnyActivity('cafeteria'));
   }
 
   const property = {
@@ -437,12 +494,13 @@ function runFeasibilityEvaluation(input = {}) {
     }
   }
 
-  return {
+  const out = {
     evaluatedAt: new Date().toISOString(),
     generationMs: Math.max(6, Date.now() - startedAt),
     disclaimer: LEGAL_DISCLAIMER,
     property,
     documents: uploadedDocs,
+    liveWebContext: input.liveWebContext || null,
     zoning: {
       communeId: commune.id,
       communeName: commune.name,
@@ -458,6 +516,14 @@ function runFeasibilityEvaluation(input = {}) {
     activityResults,
     consolidatedMissingDocs
   };
+
+  out.crossSellOffers = buildCrossSellRecommendations({
+    passport: out,
+    primaryActivity: selectedActivities[0],
+    commune
+  });
+
+  return out;
 }
 
 function compareCommercialLocations(payload = {}) {

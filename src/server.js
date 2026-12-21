@@ -11,8 +11,18 @@ const {
   COMMUNES,
   CATEGORIES,
   PRICING_PLANS,
-  getAllActivities
+  getAllActivities,
+  resolveAnyActivity
 } = require('./normativa/catalog');
+const { findCommune } = require('./normativa/engine');
+const { lookupLivePropertyContext } = require('./normativa/liveLookup');
+const { parseChileanDocument } = require('./normativa/autofill');
+const {
+  ENTREPRENEUR_SERVICES,
+  generateStartupTaxProposal,
+  createServiceOrder,
+  listOrdersForUser
+} = require('./normativa/businessServices');
 const { LocalCheckStore } = require('./store');
 const userStore = require('./auth/userStore');
 const { renderPassportReportHtml } = require('./reportHtml');
@@ -256,12 +266,74 @@ function createApp() {
       categories: CATEGORIES,
       activitiesCount: getAllActivities().length,
       pricingPlans: PRICING_PLANS,
+      entrepreneurServices: ENTREPRENEUR_SERVICES,
       sources: store.sources,
       rules: store.rules
     });
   });
 
-  app.post('/api/evaluations', (req, res) => {
+  app.get('/api/rubros/resolve', (req, res) => {
+    const q = String(req.query.q || '').trim();
+    const resolved = resolveAnyActivity('rubro_personalizado', q || 'Negocio comercial');
+    return res.json({ ok: true, activity: resolved });
+  });
+
+  app.post('/api/lookup/address', async (req, res) => {
+    try {
+      const street = String(req.body?.street || req.body?.address || '').trim();
+      const streetNumber = String(req.body?.streetNumber || '').trim();
+      const commune = findCommune(req.body?.communeId || req.body?.commune || 'providencia');
+      if (street.length < 3) {
+        return res.status(400).json({ ok: false, error: 'Escribe la calle y comuna para buscar información pública en vivo.' });
+      }
+      const data = await lookupLivePropertyContext({
+        street,
+        streetNumber,
+        commune,
+        usePlaywright: Boolean(req.body?.deepScan)
+      });
+      return res.json(data);
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: 'No se pudo completar la consulta en línea en este momento.' });
+    }
+  });
+
+  app.post('/api/autofill/parse-document', (req, res) => {
+    try {
+      const out = parseChileanDocument(req.body || {});
+      return res.json(out);
+    } catch (err) {
+      return res.status(400).json({ ok: false, error: 'No pudimos leer este archivo automáticamente.' });
+    }
+  });
+
+  app.post('/api/emprende/proposal', (req, res) => {
+    try {
+      const payload = req.body || {};
+      const resolved = resolveAnyActivity(payload.activityId || 'rubro_personalizado', payload.businessIdea || '');
+      const proposal = generateStartupTaxProposal(payload, resolved);
+      return res.json(proposal);
+    } catch (err) {
+      return res.status(400).json({ ok: false, error: 'No se pudo generar la propuesta tributaria.' });
+    }
+  });
+
+  app.post('/api/services/orders', (req, res) => {
+    try {
+      const user = resolveUser(req);
+      const order = createServiceOrder(req.body || {}, user);
+      return res.status(201).json({ ok: true, order });
+    } catch (err) {
+      return res.status(400).json({ ok: false, error: 'No se pudo registrar tu solicitud.' });
+    }
+  });
+
+  app.get('/api/services/orders', (req, res) => {
+    const user = resolveUser(req);
+    return res.json({ ok: true, orders: listOrdersForUser(user) });
+  });
+
+  app.post('/api/evaluations', async (req, res) => {
     try {
       const payload = req.body || {};
       const addr = String(payload.address || payload.street || '').trim();
@@ -271,7 +343,17 @@ function createApp() {
           error: 'Ingresa la calle o avenida del inmueble para continuar.'
         });
       }
-      const out = store.evaluateProperty(payload);
+      let liveWebContext = payload.liveWebContext || null;
+      if (!liveWebContext && payload.fetchLiveContext === true) {
+        const commune = findCommune(payload.communeId || payload.commune || 'providencia');
+        liveWebContext = await lookupLivePropertyContext({
+          street: payload.street || addr,
+          streetNumber: payload.streetNumber || '',
+          commune,
+          usePlaywright: false
+        }).catch(() => null);
+      }
+      const out = store.evaluateProperty({ ...payload, liveWebContext });
       return res.status(201).json({ ok: true, ...out });
     } catch (err) {
       return res.status(500).json({ ok: false, error: 'Error procesando la evaluación.' });

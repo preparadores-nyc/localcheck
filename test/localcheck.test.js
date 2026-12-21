@@ -25,6 +25,10 @@ test('17-Activity Normative Engine evaluates all 4 states cleanly without fake s
     isCommercialUnit: 'si'
   });
   assert.equal(fav.overallStatus, 'FAVORABLE');
+  assert.ok(
+    fav.crossSellOffers.some((o) => o.id === 'gestion_patente_municipal'),
+    'Favorable location should offer municipal patent cross-sell'
+  );
 
   const cond = runFeasibilityEvaluation({
     communeId: 'las_condes',
@@ -46,6 +50,22 @@ test('17-Activity Normative Engine evaluates all 4 states cleanly without fake s
     cipStatus: 'prohibido_cip'
   });
   assert.equal(inc.overallStatus, 'INCOMPATIBLE');
+  assert.ok(
+    !inc.crossSellOffers.some((o) => o.id === 'gestion_patente_municipal'),
+    'Incompatible location must NOT try to sell municipal patent for that location'
+  );
+
+  // Free-text rubro evaluation in any RM commune (e.g., Maipú)
+  const custom = runFeasibilityEvaluation({
+    communeId: 'maipu',
+    street: 'Av. Pajaritos',
+    streetNumber: '2100',
+    customRubro: 'Barbería con venta de café',
+    cipStatus: 'permitido_cip',
+    hasFinalReception: 'si'
+  });
+  assert.equal(custom.property.communeName, 'Maipú');
+  assert.ok(custom.activityResults[0].siiCode);
 
   const ins = runFeasibilityEvaluation({
     communeId: 'puente_alto',
@@ -84,10 +104,47 @@ test('HTTP Server: bootstrap (52 Santiago RM communes, 17 activities, 8 sources,
     const bRes = await fetch(`${base}/api/bootstrap`);
     const bJson = await bRes.json();
     assert.equal(bJson.communes.length, 52);
-    assert.equal(bJson.activitiesCount, 17);
+    assert.ok(bJson.activitiesCount >= 30);
     assert.equal(bJson.sources.length, 8);
     assert.equal(bJson.rules.length, 9);
     assert.equal(bJson.pricingPlans.length, 5);
+    assert.ok(Array.isArray(bJson.entrepreneurServices) && bJson.entrepreneurServices.length >= 6);
+
+    // Test free-text rubro resolver
+    const rubRes = await fetch(`${base}/api/rubros/resolve?q=${encodeURIComponent('Taller mecánico y lubricentro')}`);
+    const rubJson = await rubRes.json();
+    assert.equal(rubJson.ok, true);
+    assert.equal(rubJson.activity.siiCode, '452001');
+
+    // Test document autofill parser
+    const afRes = await fetch(`${base}/api/autofill/parse-document`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fileName: 'CIP_Maipu.txt',
+        textContent: 'Certificado de Informaciones Previas N° 445. Comuna de Maipú. Av. Pajaritos 1850. Rol 1245-12. Superficie 95 m2. Uso permitido comercial. RUT 12.345.678-9.'
+      })
+    });
+    const afJson = await afRes.json();
+    assert.equal(afJson.ok, true);
+    assert.equal(afJson.detectedFields.communeId, 'maipu');
+    assert.equal(afJson.detectedFields.rut, '12.345.678-9');
+    assert.equal(afJson.detectedFields.areaM2, 95);
+
+    // Test $100.000 Emprende SII proposal (including SII key creation when hasSiiKey = no)
+    const empRes = await fetch(`${base}/api/emprende/proposal`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        businessIdea: 'Cafetería con pastelería',
+        hasSiiKey: 'no',
+        worksFromHome: false
+      })
+    });
+    const empJson = await empRes.json();
+    assert.equal(empJson.ok, true);
+    assert.equal(empJson.packagePriceClp, 100000);
+    assert.equal(empJson.siiKeyCreationIncluded, true);
 
     // Register, check /me, update profile, and delete account
     const regRes = await fetch(`${base}/api/auth/register`, {

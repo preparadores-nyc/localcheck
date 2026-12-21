@@ -131,9 +131,22 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell>
   int _wizStep = 1;
   final TextEditingController _streetCtrl = TextEditingController();
   final TextEditingController _numCtrl = TextEditingController();
+  final TextEditingController _customRubroCtrl = TextEditingController();
   String _communeId = 'providencia';
   String _catFilter = 'gastronomia';
   String _activityId = 'cafeteria';
+  bool _lookupLoading = false;
+  String? _liveLookupSummary;
+
+  // Emprende $100.000 SII state
+  final TextEditingController _empIdeaCtrl = TextEditingController();
+  final TextEditingController _empRutCtrl = TextEditingController();
+  final TextEditingController _empEmailCtrl = TextEditingController();
+  String _empHasSiiKey = 'si';
+  bool _empWorksHome = false;
+  bool _empAccepted = false;
+  Map<String, dynamic>? _empProposal;
+  String? _empOrderCode;
   final TextEditingController _areaCtrl = TextEditingController(text: '120');
   final TextEditingController _pubAreaCtrl = TextEditingController(text: '80');
   String _propertyType = 'Local comercial';
@@ -169,6 +182,10 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell>
     _anim3D.dispose();
     _streetCtrl.dispose();
     _numCtrl.dispose();
+    _customRubroCtrl.dispose();
+    _empIdeaCtrl.dispose();
+    _empRutCtrl.dispose();
+    _empEmailCtrl.dispose();
     _areaCtrl.dispose();
     _pubAreaCtrl.dispose();
     _obsCtrl.dispose();
@@ -533,7 +550,8 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell>
       'street': _streetCtrl.text.trim(),
       'streetNumber': _numCtrl.text.trim(),
       'communeId': _communeId,
-      'activityIds': [_activityId],
+      'activityIds': [_customRubroCtrl.text.trim().length >= 3 ? 'rubro_personalizado' : _activityId],
+      'customRubro': _customRubroCtrl.text.trim(),
       'areaM2': int.tryParse(_areaCtrl.text.trim()) ?? 0,
       'publicAreaM2': int.tryParse(_pubAreaCtrl.text.trim()) ?? 0,
       'propertyType': _propertyType,
@@ -544,6 +562,7 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell>
       'observations': _obsCtrl.text.trim(),
       'documents': _wizDocs,
       'includeAiSummary': _includeSynthesis,
+      'fetchLiveContext': true,
     };
 
     Map<String, dynamic>? passport;
@@ -793,7 +812,8 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell>
   Widget _buildBase44Drawer() {
     final navItems = [
       (0, Icons.dashboard_outlined, 'Resumen'),
-      (1, Icons.add_circle_outline, 'Nueva evaluación'),
+      (1, Icons.add_circle_outline, 'Evaluar un local'),
+      (8, Icons.auto_awesome_outlined, 'Emprende (\$100.000)'),
       (2, Icons.apartment_outlined, 'Mis propiedades'),
       (3, Icons.folder_open_outlined, 'Pasaportes comerciales'),
       (4, Icons.compare_arrows_outlined, 'Comparador'),
@@ -954,6 +974,8 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell>
         return _buildSuscripcion(isIOS);
       case 7:
         return _buildConfiguracion();
+      case 8:
+        return _buildEmprendePage(isIOS);
       default:
         return _buildResumen();
     }
@@ -1125,9 +1147,9 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell>
 
   Widget _buildExecutive3DHeroCard() {
     const layers = [
-      ('CAPA 01 · PREDIO Y COMUNA', '52 comunas de Santiago y RM activas · sin inferencias inventadas'),
-      ('CAPA 02 · ACTIVIDAD COMERCIAL', '17 giros en Gastronomía, Salud, Comercio y Servicios'),
-      ('CAPA 03 · RESPALDO CIP / DOM', 'Diagnóstico trazable en 4 estados oficiales'),
+      ('CAPA 01 · 52 COMUNAS RM', 'Todas las comunas de Santiago y RM · consulta en línea'),
+      ('CAPA 02 · TODOS LOS RUBROS', 'Cualquier giro de Chile con código SII y permisos'),
+      ('CAPA 03 · EMPRENDE \$100.000', 'Inicio de Actividades SII + Clave SII + Patentes'),
     ];
     final current = layers[_heroLayerIdx % layers.length];
 
@@ -1439,6 +1461,59 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell>
           ],
         ),
         const SizedBox(height: 12),
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            onPressed: _lookupLoading
+                ? null
+                : () async {
+                    if (_streetCtrl.text.trim().length < 3) {
+                      _toast('Escribe primero la calle o avenida.');
+                      return;
+                    }
+                    setState(() => _lookupLoading = true);
+                    try {
+                      final r = await http
+                          .post(
+                            Uri.parse('$_resolvedApi/api/lookup/address'),
+                            headers: {'Content-Type': 'application/json'},
+                            body: jsonEncode({
+                              'street': _streetCtrl.text.trim(),
+                              'streetNumber': _numCtrl.text.trim(),
+                              'communeId': _communeId,
+                            }),
+                          )
+                          .timeout(const Duration(seconds: 9));
+                      final j = jsonDecode(r.body) as Map<String, dynamic>;
+                      if (j['ok'] == true) {
+                        setState(() => _liveLookupSummary = j['plainSummary']?.toString());
+                      }
+                    } catch (_) {
+                      _toast('No se pudo consultar en línea ahora; puedes continuar igual.');
+                    } finally {
+                      if (mounted) setState(() => _lookupLoading = false);
+                    }
+                  },
+            icon: const Icon(Icons.travel_explore_outlined, size: 16),
+            label: Text(
+              _lookupLoading ? 'Consultando dirección en línea…' : 'Buscar datos reales de esta dirección',
+              style: const TextStyle(fontSize: 12),
+            ),
+          ),
+        ),
+        if (_liveLookupSummary != null) ...[
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.all(11),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF0FDFA),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: kEmerald.withValues(alpha: 0.35)),
+            ),
+            child: Text(_liveLookupSummary!, style: const TextStyle(fontSize: 11.5, color: kGraphite800)),
+          ),
+        ],
+        const SizedBox(height: 12),
         Container(
           padding: const EdgeInsets.all(11),
           decoration: BoxDecoration(
@@ -1447,7 +1522,7 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell>
             border: Border.all(color: kBorder),
           ),
           child: const Text(
-            'Cobertura habilitada: Providencia, Las Condes, Santiago, Ñuñoa y Vitacura. Sin inferencias inventadas por nombre de calle.',
+            'Cobertura completa: todas las 52 comunas de Santiago y la Región Metropolitana. Para confirmación 100% oficial siempre se revisa el CIP municipal.',
             style: TextStyle(fontSize: 11, color: kGraphite600),
           ),
         ),
@@ -1467,6 +1542,15 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        TextField(
+          controller: _customRubroCtrl,
+          decoration: const InputDecoration(
+            labelText: 'Escribe cualquier rubro o idea de negocio (opcional)',
+            hintText: 'Ej: Pizzería, barbería, taller mecánico, botillería, tienda online...',
+          ),
+          onChanged: (_) => setState(() {}),
+        ),
+        const SizedBox(height: 12),
         Wrap(
           spacing: 6,
           runSpacing: 6,
@@ -2224,6 +2308,212 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell>
                 trailing: const Icon(Icons.open_in_new, size: 16),
                 onTap: () => launchUrl(Uri.parse('$_resolvedApi/terminos.html')),
               ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  /* PAGE 8: EMPRENDE TODO-EN-UNO ($100.000 INICIO DE ACTIVIDADES SII + PERMISOS) */
+  Widget _buildEmprendePage(bool isIOS) {
+    return ListView(
+      padding: const EdgeInsets.all(18),
+      children: [
+        _eyebrow('DE LA IDEA A TU NEGOCIO'),
+        const SizedBox(height: 4),
+        const Text(
+          'Emprende (\$100.000)',
+          style: TextStyle(fontSize: 25, fontWeight: FontWeight.w300, letterSpacing: -0.7),
+        ),
+        const SizedBox(height: 4),
+        const Text(
+          'Te decimos en palabras simples qué categoría del SII te conviene más, autollenamos tus datos y tramitamos tu Inicio de Actividades (creamos tu Clave SII si aún no tienes).',
+          style: TextStyle(fontSize: 12.5, color: kGraphite500),
+        ),
+        const SizedBox(height: 16),
+        if (_empOrderCode != null) ...[
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: const Color(0xFFECFDF5),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0xFFA7F3D0)),
+            ),
+            child: Text(
+              '✓ Solicitud registrada ($_empOrderCode). Un especialista coordinará el pago de \$100.000 y el paso siguiente.',
+              style: const TextStyle(fontSize: 12.5, color: Color(0xFF065F46), fontWeight: FontWeight.w500),
+            ),
+          ),
+          const SizedBox(height: 14),
+        ],
+        _card(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _eyebrow('PAQUETE INICIO DE ACTIVIDADES · \$100.000'),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _empIdeaCtrl,
+                decoration: const InputDecoration(
+                  labelText: '¿Qué negocio quieres abrir?',
+                  hintText: 'Ej: Cafetería, barbería, tienda online, taller...',
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _empRutCtrl,
+                decoration: const InputDecoration(labelText: 'Tu RUT (opcional)', hintText: '12.345.678-9'),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _empEmailCtrl,
+                keyboardType: TextInputType.emailAddress,
+                decoration: const InputDecoration(labelText: 'Correo de contacto', hintText: 'tu@correo.cl'),
+              ),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                initialValue: _empHasSiiKey,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: '¿Tienes Clave Tributaria del SII?'),
+                items: const [
+                  DropdownMenuItem(value: 'si', child: Text('Sí, tengo clave del SII', style: TextStyle(fontSize: 12.5))),
+                  DropdownMenuItem(
+                    value: 'no',
+                    child: Text('No tengo — créenmela dentro de los \$100.000', style: TextStyle(fontSize: 12.5)),
+                  ),
+                ],
+                onChanged: (v) => setState(() => _empHasSiiKey = v ?? 'si'),
+              ),
+              const SizedBox(height: 8),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Empezaré desde mi casa (evaluar Microempresa Familiar)', style: TextStyle(fontSize: 12.5)),
+                value: _empWorksHome,
+                onChanged: (v) => setState(() => _empWorksHome = v),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  style: FilledButton.styleFrom(backgroundColor: kGraphite900),
+                  onPressed: () async {
+                    if (_empIdeaCtrl.text.trim().length < 3) {
+                      _toast('Cuéntanos primero de qué se trata tu negocio.');
+                      return;
+                    }
+                    try {
+                      final r = await http
+                          .post(
+                            Uri.parse('$_resolvedApi/api/emprende/proposal'),
+                            headers: {'Content-Type': 'application/json'},
+                            body: jsonEncode({
+                              'businessIdea': _empIdeaCtrl.text.trim(),
+                              'worksFromHome': _empWorksHome,
+                              'hasSiiKey': _empHasSiiKey,
+                            }),
+                          )
+                          .timeout(const Duration(seconds: 8));
+                      final j = jsonDecode(r.body) as Map<String, dynamic>;
+                      if (j['ok'] == true) {
+                        setState(() {
+                          _empProposal = j;
+                          _empAccepted = false;
+                        });
+                      }
+                    } catch (_) {
+                      _toast('No se pudo conectar para generar la propuesta.');
+                    }
+                  },
+                  child: const Text('Analizar y generar mi propuesta →', style: TextStyle(fontSize: 12.5)),
+                ),
+              ),
+              if (_empProposal != null) ...[
+                const SizedBox(height: 14),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: kMutedBg,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: kCobalt),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _eyebrow('PROPUESTA RECOMENDADA'),
+                      const SizedBox(height: 4),
+                      Text(
+                        _empProposal!['recommendedCategory'].toString(),
+                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Régimen: ${_empProposal!['recommendedRegime']}',
+                        style: const TextStyle(fontSize: 12, color: kGraphite600),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        _empProposal!['nextActionMessage'].toString(),
+                        style: const TextStyle(fontSize: 12, color: kGraphite800),
+                      ),
+                      const SizedBox(height: 8),
+                      CheckboxListTile(
+                        contentPadding: EdgeInsets.zero,
+                        controlAffinity: ListTileControlAffinity.leading,
+                        value: _empAccepted,
+                        onChanged: (v) => setState(() => _empAccepted = v ?? false),
+                        title: const Text(
+                          'Acepto esta propuesta de Inicio de Actividades (\$100.000)',
+                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
+                        ),
+                      ),
+                      if (!isIOS)
+                        SizedBox(
+                          width: double.infinity,
+                          child: FilledButton(
+                            style: FilledButton.styleFrom(backgroundColor: kCobalt),
+                            onPressed: !_empAccepted
+                                ? null
+                                : () async {
+                                    try {
+                                      final r = await http.post(
+                                        Uri.parse('$_resolvedApi/api/services/orders'),
+                                        headers: {'Content-Type': 'application/json'},
+                                        body: jsonEncode({
+                                          'serviceId': 'inicio_actividades_100k',
+                                          'priceClp': 100000,
+                                          'acceptedProposal': true,
+                                          'businessIdea': _empIdeaCtrl.text.trim(),
+                                          'applicantRut': _empRutCtrl.text.trim(),
+                                          'applicantEmail': _empEmailCtrl.text.trim().isNotEmpty
+                                              ? _empEmailCtrl.text.trim()
+                                              : (_user?['email'] ?? ''),
+                                          'applicantName': _user?['name'] ?? 'Emprendedor',
+                                          'hasSiiKey': _empHasSiiKey,
+                                          'proposal': _empProposal,
+                                        }),
+                                      );
+                                      final j = jsonDecode(r.body) as Map<String, dynamic>;
+                                      if (j['ok'] == true) {
+                                        setState(() => _empOrderCode = j['order']['code'].toString());
+                                        _toast('Propuesta aceptada (${j['order']['code']}).');
+                                      }
+                                    } catch (_) {
+                                      _toast('No se pudo registrar la orden.');
+                                    }
+                                  },
+                            child: const Text('Aceptar y contratar (\$100.000) →', style: TextStyle(fontSize: 12.5)),
+                          ),
+                        )
+                      else
+                        const Text(
+                          'La contratación y pago de servicios de gestión se completa en localcheck.cl desde tu navegador web.',
+                          style: TextStyle(fontSize: 11.5, color: kGraphite500),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
             ],
           ),
         ),

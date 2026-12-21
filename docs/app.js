@@ -52,6 +52,8 @@ function createInitialWizardState() {
     region: 'Región Metropolitana',
     categoryFilter: 'gastronomia',
     activityId: 'cafeteria',
+    customRubro: '',
+    rolSii: '',
     areaM2: '120',
     publicAreaM2: '80',
     floors: '1',
@@ -67,9 +69,35 @@ function createInitialWizardState() {
     documents: [],
     includeAiSummary: true,
     running: false,
+    lookupLoading: false,
+    liveWebContext: null,
+    autofillStatus: '',
     resultPassport: null
   };
 }
+
+let emprendeState = {
+  applicantName: '',
+  applicantRut: '',
+  applicantEmail: '',
+  applicantPhone: '',
+  businessIdea: '',
+  communeId: 'providencia',
+  address: '',
+  personType: 'persona_natural',
+  worksFromHome: false,
+  sellsPhysicalProducts: true,
+  expectsInvoices: true,
+  annualSalesBracket: 'inicial',
+  hasSiiKey: 'si',
+  siiKeyConsentProvided: false,
+  acceptedProposal: false,
+  uploadedDocs: [],
+  autofillSummary: '',
+  proposal: null,
+  submitting: false,
+  lastOrder: null
+};
 
 function escapeHtml(v) {
   return String(v ?? '')
@@ -467,6 +495,9 @@ function renderCurrentPanelPage() {
     case 'nueva':
       root.innerHTML = renderNuevaEvaluacionWizard();
       break;
+    case 'emprende':
+      root.innerHTML = renderEmprendePage();
+      break;
     case 'resultado':
       root.innerHTML = renderResultadoPage();
       break;
@@ -769,20 +800,37 @@ function renderNuevaEvaluacionWizard() {
 
 function renderWizardStep1() {
   const hasExisting = userProperties.length > 0;
+  const live = wizard.liveWebContext;
   return `
+    <!-- AUTOLLENADO INTELIGENTE EN 1 CLIC -->
+    <div class="card" style="margin-bottom:18px;border-color:rgba(37,99,235,0.28);background:linear-gradient(135deg,#ffffff 0%,#f8fafc 100%)">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap">
+        <div style="flex:1;min-width:220px">
+          <div class="eyebrow" style="color:var(--cobalt)">AUTOLLENADO RÁPIDO · ESCRIBE MENOS</div>
+          <strong style="font-size:14px;display:block;margin:3px 0">¿Tienes algún archivo del local (CIP, contrato de arriendo, escritura o recepción)?</strong>
+          <span style="font-size:12px;color:var(--graphite-500)">Súbelo aquí y completamos automáticamente la dirección, comuna, metros cuadrados y documentos del expediente.</span>
+        </div>
+        <label class="btn btn-primary" style="cursor:pointer">
+          <span>↑ Subir y autollenar</span>
+          <input type="file" accept=".pdf,.txt,.png,.jpg,.jpeg,.doc,.docx" style="display:none" onchange="handleSmartAutofillForWizard(event)" />
+        </label>
+      </div>
+      ${wizard.autofillStatus ? `<div style="margin-top:10px;padding:8px 12px;border-radius:8px;background:var(--emerald-soft);color:#065f46;font-size:12px">✓ ${escapeHtml(wizard.autofillStatus)}</div>` : ''}
+    </div>
+
     <div class="grid-2" style="gap:12px;margin-bottom:20px">
       <button type="button" class="choice-card ${wizard.mode === 'new' ? 'selected' : ''}" onclick="setWizardMode('new')">
         <div>
-          <strong style="font-size:13.5px;display:block">Nueva propiedad</strong>
-          <span style="font-size:12px;color:var(--graphite-500)">Se crea un pasaporte comercial nuevo.</span>
+          <strong style="font-size:13.5px;display:block">Nuevo local o dirección</strong>
+          <span style="font-size:12px;color:var(--graphite-500)">Creamos una ficha nueva (Pasaporte Comercial) para este lugar.</span>
         </div>
         <span class="radio-dot">${wizard.mode === 'new' ? '✓' : ''}</span>
       </button>
 
       <button type="button" class="choice-card ${wizard.mode === 'existing' ? 'selected' : ''} ${!hasExisting ? 'disabled' : ''}" ${!hasExisting ? 'disabled' : ''} onclick="setWizardMode('existing')">
         <div>
-          <strong style="font-size:13.5px;display:block">Propiedad existente</strong>
-          <span style="font-size:12px;color:var(--graphite-500)">Reutiliza un expediente y sus documentos.</span>
+          <strong style="font-size:13.5px;display:block">Local que ya revisé antes</strong>
+          <span style="font-size:12px;color:var(--graphite-500)">Reutiliza los datos y documentos sin volver a subirlos.</span>
         </div>
         <span class="radio-dot">${wizard.mode === 'existing' ? '✓' : ''}</span>
       </button>
@@ -792,7 +840,7 @@ function renderWizardStep1() {
       wizard.mode === 'existing' && hasExisting
         ? `
         <label class="field">
-          <span class="field-label">Selecciona una propiedad de tu cartera</span>
+          <span class="field-label">Elige una dirección guardada</span>
           <select class="select" onchange="selectExistingPropertyInWizard(this.value)">
             ${userProperties
               .map(
@@ -806,19 +854,18 @@ function renderWizardStep1() {
     }
 
     <label class="field">
-      <span class="field-label">Dirección ${qTip('Escribe la calle o avenida donde se ubica el local comercial.')}</span>
-      <input class="input" type="text" placeholder="Av. Providencia" value="${escapeHtml(wizard.street)}" oninput="wizard.street=this.value" />
-      <span class="field-hint">Calle o avenida del inmueble.</span>
+      <span class="field-label">Calle o avenida ${qTip('Escribe solo el nombre de la calle o avenida donde está el local o casa que quieres evaluar.')}</span>
+      <input class="input" type="text" placeholder="Ej: Av. Providencia, Av. Pajaritos, Av. Vicuña Mackenna..." value="${escapeHtml(wizard.street)}" oninput="wizard.street=this.value" />
     </label>
 
     <div class="grid-2" style="gap:16px">
       <label class="field">
-        <span class="field-label">Número ${qTip('Numeración municipal y número de local o unidad si aplica.')}</span>
-        <input class="input" type="text" placeholder="1234" value="${escapeHtml(wizard.streetNumber)}" oninput="wizard.streetNumber=this.value" />
+        <span class="field-label">Número ${qTip('El número de la puerta y, si tiene, el número de local o departamento.')}</span>
+        <input class="input" type="text" placeholder="Ej: 1234 Local 5" value="${escapeHtml(wizard.streetNumber)}" oninput="wizard.streetNumber=this.value" />
       </label>
 
       <label class="field">
-        <span class="field-label">Comuna ${qTip('Comunas habilitadas en esta etapa: Providencia, Las Condes, Santiago, Ñuñoa y Vitacura.')}</span>
+        <span class="field-label">Comuna (las 52 comunas de Santiago y RM) ${qTip('Están incluidas todas las comunas de Santiago y la Región Metropolitana.')}</span>
         <select class="select" onchange="wizard.communeId=this.value">
           ${BOOT.communes
             .map(
@@ -830,20 +877,33 @@ function renderWizardStep1() {
       </label>
     </div>
 
-    <label class="field">
-      <span class="field-label">Región</span>
-      <select class="select" onchange="wizard.region=this.value">
-        ${BOOT.regions
-          .map(
-            (r) =>
-              `<option value="${escapeHtml(r)}" ${r === wizard.region ? 'selected' : ''}>${escapeHtml(r)}</option>`
-          )
-          .join('')}
-      </select>
-    </label>
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:10px 0 14px">
+      <button type="button" class="btn btn-outline" ${wizard.lookupLoading ? 'disabled' : ''} onclick="runLiveAddressLookup()">
+        ${wizard.lookupLoading ? 'Consultando información pública de la dirección…' : '🔎 Buscar información real de esta dirección en línea'}
+      </button>
+      <span style="font-size:11.5px;color:var(--graphite-500)">Consulta mapa público, tipo de calle, entorno comercial y portal municipal.</span>
+    </div>
+
+    ${
+      live
+        ? `
+        <div class="card" style="margin-bottom:14px;background:var(--muted);border-color:rgba(13,148,136,0.35)">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;flex-wrap:wrap;gap:6px">
+            <span class="eyebrow" style="color:var(--emerald)">INFORMACIÓN ENCONTRADA EN LÍNEA</span>
+            <span class="status-pill st-FAVORABLE">${live.geocoded ? 'Ubicación verificada' : 'Dirección referencial'}</span>
+          </div>
+          <p style="font-size:12.5px;color:var(--graphite-700);margin:0 0 8px">${escapeHtml(live.plainSummary)}</p>
+          <div style="font-size:11.5px;color:var(--graphite-500);display:flex;gap:14px;flex-wrap:wrap">
+            <span><strong>Tipo de calle:</strong> ${escapeHtml(live.urbanContext?.roadHierarchy || 'Por confirmar')}</span>
+            <span><strong>Comercios a 120 m:</strong> ${escapeHtml(live.urbanContext?.nearbyCommercialCount ?? 0)}</span>
+            ${live.postalCode ? `<span><strong>Código postal:</strong> ${escapeHtml(live.postalCode)}</span>` : ''}
+          </div>
+        </div>`
+        : ''
+    }
 
     <div class="dashed-note">
-      Ingresa la dirección manualmente. Cobertura inicial verificada: Providencia, Las Condes, Santiago, Ñuñoa y Vitacura. La zonificación nunca se adivina solo con el nombre de la calle; se respalda con los certificados del predio.
+      <strong>En palabras simples:</strong> primero revisamos la información pública de la calle y la comuna. Para tener la confirmación 100% oficial de la municipalidad, siempre te indicaremos si falta el <em>Certificado de Informaciones Previas (CIP)</em>.
     </div>
   `;
 }
@@ -856,7 +916,7 @@ function renderWizardStep2() {
       <button
         type="button"
         class="btn btn-pill ${c.id === cat.id ? 'btn-primary' : 'btn-outline'}"
-        style="height:32px;font-size:12px"
+        style="height:31px;font-size:11.5px;padding:0 12px"
         onclick="wizard.categoryFilter='${escapeHtml(c.id)}';renderCurrentPanelPage();"
       >${escapeHtml(c.name)}</button>`
     )
@@ -868,11 +928,13 @@ function renderWizardStep2() {
       <button
         type="button"
         class="choice-card ${wizard.activityId === a.id ? 'selected' : ''}"
-        onclick="wizard.activityId='${escapeHtml(a.id)}';renderCurrentPanelPage();"
+        onclick="wizard.activityId='${escapeHtml(a.id)}';if(this.dataset.clear==='1')wizard.customRubro='';renderCurrentPanelPage();"
+        data-clear="${a.id === 'rubro_personalizado' ? '0' : '1'}"
       >
         <div>
           <strong style="font-size:13.5px;display:block;margin-bottom:3px">${escapeHtml(a.name)}</strong>
-          <span style="font-size:12px;color:var(--graphite-500)">${escapeHtml(a.summary)}</span>
+          <span style="font-size:12px;color:var(--graphite-500);display:block;margin-bottom:5px">${escapeHtml(a.summary)}</span>
+          <span style="font-family:var(--font-mono);font-size:9.5px;color:var(--cobalt)">SII ${escapeHtml(a.siiCode || '479909')} · ${escapeHtml(a.patentType || 'Patente Comercial')}</span>
         </div>
         <span class="radio-dot">${wizard.activityId === a.id ? '✓' : ''}</span>
       </button>`
@@ -880,8 +942,18 @@ function renderWizardStep2() {
     .join('');
 
   return `
-    <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px">${pills}</div>
-    <p style="font-size:12.5px;color:var(--graphite-500);margin:0 0 16px">${escapeHtml(cat.subtitle)}</p>
+    <div class="card" style="margin-bottom:16px;background:var(--muted);border-color:rgba(37,99,235,0.22)">
+      <label class="field" style="margin:0">
+        <span class="field-label">¿Tu negocio es otro o quieres escribirlo con tus propias palabras? ${qTip('Puedes evaluar cualquier rubro en Chile: escribe exactamente qué quieres vender o hacer y lo clasificamos automáticamente con código SII y permisos.')}</span>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <input class="input" style="flex:1;min-width:200px" type="text" placeholder="Ej: Pizzería con delivery, barbería, taller de bicicletas, venta de ropa online, botillería..." value="${escapeHtml(wizard.customRubro)}" oninput="wizard.customRubro=this.value;if(this.value.trim().length>=3)wizard.activityId='rubro_personalizado';" />
+          <button type="button" class="btn btn-outline" onclick="resolveTypedRubroPreview()">Clasificar mi rubro →</button>
+        </div>
+      </label>
+    </div>
+
+    <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px">${pills}</div>
+    <p style="font-size:12.5px;color:var(--graphite-500);margin:0 0 14px">${escapeHtml(cat.subtitle)}</p>
     <div class="grid-2" style="gap:10px">${cards}</div>
   `;
 }
@@ -1082,23 +1154,129 @@ function selectExistingPropertyInWizard(propId) {
   renderCurrentPanelPage();
 }
 
-function handleWizardFileSelect(ev) {
+async function handleWizardFileSelect(ev) {
   const file = ev.target.files?.[0];
   if (!file) return;
+  const parsed = await parseFileViaAutofillApi(file);
+  const detectedType = parsed?.documentType || wizard.docTypeDraft;
   wizard.documents.push({
     id: `doc_${Date.now()}`,
     name: file.name,
-    type: wizard.docTypeDraft,
+    type: detectedType,
     sizeKb: Math.max(1, Math.round(file.size / 1024)),
     uploadedAt: new Date().toISOString().slice(0, 10)
   });
-  if (wizard.docTypeDraft === 'CIP' && wizard.cipStatus === 'no_aportado') {
+  if (parsed?.detectedFields) applyDetectedFieldsToWizard(parsed.detectedFields, parsed.plainSummary);
+  if (detectedType === 'CIP' && wizard.cipStatus === 'no_aportado') {
     wizard.cipStatus = 'condicionado_cip';
   }
-  if (wizard.docTypeDraft === 'Certificado de recepción definitiva' && wizard.hasFinalReception === 'por_confirmar') {
+  if (detectedType === 'Certificado de recepción definitiva' && wizard.hasFinalReception === 'por_confirmar') {
     wizard.hasFinalReception = 'si';
   }
   renderCurrentPanelPage();
+}
+
+async function parseFileViaAutofillApi(file) {
+  try {
+    const contentBase64 = await new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || '').slice(0, 2600000));
+      reader.onerror = () => resolve('');
+      reader.readAsDataURL(file);
+    });
+    const res = await fetch('/api/autofill/parse-document', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fileName: file.name, mimeType: file.type, contentBase64 })
+    });
+    const data = await res.json();
+    return data.ok ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+function applyDetectedFieldsToWizard(f, summary) {
+  if (f.street) wizard.street = f.street;
+  if (f.streetNumber) wizard.streetNumber = f.streetNumber;
+  if (f.communeId) wizard.communeId = f.communeId;
+  if (f.rolSii) wizard.rolSii = f.rolSii;
+  if (f.areaM2) wizard.areaM2 = String(f.areaM2);
+  if (f.propertyType) wizard.propertyType = f.propertyType;
+  if (f.cipStatus) wizard.cipStatus = f.cipStatus;
+  if (f.hasFinalReception) wizard.hasFinalReception = f.hasFinalReception;
+  if (f.isCommercialUnit) wizard.isCommercialUnit = f.isCommercialUnit;
+  if (f.suggestedActivityId) wizard.activityId = f.suggestedActivityId;
+  wizard.autofillStatus = summary || 'Campos completados automáticamente desde tu archivo.';
+}
+
+async function handleSmartAutofillForWizard(ev) {
+  const file = ev.target.files?.[0];
+  if (!file) return;
+  showToast('Leyendo documento para autollenar tus campos…');
+  const parsed = await parseFileViaAutofillApi(file);
+  if (!parsed) {
+    showToast('Adjuntamos el archivo; puedes revisar o ajustar los campos manualmente.');
+    return;
+  }
+  wizard.documents.push({
+    id: `doc_${Date.now()}`,
+    name: file.name,
+    type: parsed.documentType || 'Otro',
+    sizeKb: Math.max(1, Math.round(file.size / 1024)),
+    uploadedAt: new Date().toISOString().slice(0, 10)
+  });
+  applyDetectedFieldsToWizard(parsed.detectedFields || {}, parsed.plainSummary);
+  showToast(`Autollenado listo (${parsed.fieldsDetectedCount || 0} datos detectados).`);
+  renderCurrentPanelPage();
+}
+
+async function runLiveAddressLookup() {
+  if (wizard.street.trim().length < 3) {
+    showToast('Primero escribe el nombre de la calle o avenida.');
+    return;
+  }
+  wizard.lookupLoading = true;
+  renderCurrentPanelPage();
+  try {
+    const res = await fetch('/api/lookup/address', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        street: wizard.street,
+        streetNumber: wizard.streetNumber,
+        communeId: wizard.communeId
+      })
+    });
+    const out = await res.json();
+    if (!out.ok) throw new Error(out.error || 'No se pudo consultar en línea.');
+    wizard.liveWebContext = out;
+    showToast('Información pública de la dirección actualizada.');
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    wizard.lookupLoading = false;
+    renderCurrentPanelPage();
+  }
+}
+
+async function resolveTypedRubroPreview() {
+  const q = wizard.customRubro.trim();
+  if (q.length < 3) {
+    showToast('Escribe tu idea de negocio (por ejemplo: pizzería, taller mecánico, barbería).');
+    return;
+  }
+  try {
+    const res = await fetch(`/api/rubros/resolve?q=${encodeURIComponent(q)}`);
+    const out = await res.json();
+    if (out.ok && out.activity) {
+      wizard.activityId = out.activity.id;
+      showToast(`Clasificado: ${out.activity.patentType} · Código SII ${out.activity.siiCode}`);
+      renderCurrentPanelPage();
+    }
+  } catch {
+    showToast('Rubro registrado para evaluación.');
+  }
 }
 
 function removeWizardDoc(idx) {
@@ -1136,7 +1314,9 @@ async function executeWizardEvaluation() {
         streetNumber: wizard.streetNumber,
         communeId: wizard.communeId,
         region: wizard.region,
+        rolSii: wizard.rolSii,
         activityIds: [wizard.activityId],
+        customRubro: wizard.customRubro,
         areaM2: Number(wizard.areaM2) || 0,
         publicAreaM2: Number(wizard.publicAreaM2) || 0,
         floors: Number(wizard.floors) || 1,
@@ -1149,7 +1329,9 @@ async function executeWizardEvaluation() {
         extractionDuctStatus: wizard.extractionDuctStatus,
         observations: wizard.observations,
         documents: wizard.documents,
-        includeAiSummary: wizard.includeAiSummary
+        includeAiSummary: wizard.includeAiSummary,
+        liveWebContext: wizard.liveWebContext,
+        fetchLiveContext: !wizard.liveWebContext
       })
     });
     const out = await res.json();
@@ -1263,7 +1445,58 @@ function renderResultadoPage() {
       <div class="eyebrow">ESTADO GENERAL</div>
       <div style="font-family:var(--font-heading);font-size:16px;font-weight:500;margin:4px 0">${escapeHtml(act.statusLabel)}</div>
       <p style="font-size:13px;color:var(--graphite-600);margin:0">${escapeHtml(act.statusDescription || act.summary)}</p>
+      <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:12px;padding-top:10px;border-top:1px solid var(--border);font-size:12px">
+        <span><strong>Código SII sugerido:</strong> ${escapeHtml(act.siiCode || '479909')}</span>
+        <span><strong>Categoría SII:</strong> ${escapeHtml(act.taxCategory || 'Primera Categoría (con IVA)')}</span>
+        <span><strong>Patente aplicable:</strong> ${escapeHtml(act.patentType || 'Patente Comercial')}</span>
+      </div>
     </div>
+
+    ${
+      p.liveWebContext
+        ? `
+      <div class="card" style="margin-bottom:18px;border-color:rgba(13,148,136,0.32);background:linear-gradient(135deg,#ffffff 0%,#f0fdfa 100%)">
+        <div class="eyebrow" style="color:var(--emerald)">ENTORNO REAL CONSULTADO EN LÍNEA</div>
+        <p style="font-size:12.5px;color:var(--graphite-700);margin:6px 0 8px">${escapeHtml(p.liveWebContext.plainSummary)}</p>
+        <div style="display:flex;gap:14px;flex-wrap:wrap;font-size:11.5px;color:var(--graphite-600)">
+          <span><strong>Vía:</strong> ${escapeHtml(p.liveWebContext.urbanContext?.roadHierarchy || 'Por confirmar')}</span>
+          <span><strong>Locales cercanos (120 m):</strong> ${escapeHtml(p.liveWebContext.urbanContext?.nearbyCommercialCount ?? 0)}</span>
+          ${p.liveWebContext.sources?.[0]?.url ? `<a href="${escapeHtml(p.liveWebContext.sources[0].url)}" target="_blank" rel="noopener" style="color:var(--cobalt);text-decoration:underline">Ver mapa de la dirección ↗</a>` : ''}
+        </div>
+      </div>`
+        : ''
+    }
+
+    ${
+      (p.crossSellOffers || []).length
+        ? `
+      <div class="card-lg" style="margin-bottom:20px;background:linear-gradient(145deg,#111318 0%,#1e293b 100%);color:#fff;border-color:#334155">
+        <div class="eyebrow" style="color:#93c5fd">SIGUIENTE PASO RECOMENDADO PARA TU NEGOCIO</div>
+        <h2 style="font-family:var(--font-heading);font-size:20px;font-weight:400;margin:4px 0 6px;color:#fff">¿Quieres que gestionemos tus trámites y permisos por ti?</h2>
+        <p style="font-size:12.5px;color:rgba(255,255,255,0.72);margin:0 0 16px">Solo te ofrecemos gestionar la patente de este local cuando tu rubro sí es viable aquí. Elige lo que necesitas y nosotros nos encargamos:</p>
+        <div class="grid-2" style="gap:12px">
+          ${p.crossSellOffers
+            .map(
+              (o) => `
+            <div style="padding:15px;border-radius:12px;background:rgba(255,255,255,0.06);border:1px solid ${o.recommended ? 'rgba(96,165,250,0.55)' : 'rgba(255,255,255,0.14)'};display:flex;flex-direction:column;justify-content:space-between;gap:10px">
+              <div>
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px">
+                  <span style="font-family:var(--font-mono);font-size:9px;letter-spacing:0.14em;padding:2px 8px;border-radius:999px;background:rgba(16,185,129,0.2);color:#6ee7b7">${escapeHtml(o.badge)}</span>
+                  <strong style="font-family:var(--font-heading);font-size:15px;color:#fff">${escapeHtml(o.priceFormatted)}</strong>
+                </div>
+                <strong style="font-size:13.5px;display:block;margin-bottom:5px;color:#fff">${escapeHtml(o.title)}</strong>
+                <p style="font-size:12px;color:rgba(255,255,255,0.72);margin:0">${escapeHtml(o.plainReason)}</p>
+              </div>
+              <button type="button" class="btn ${o.recommended ? 'btn-white' : 'btn-dark-ghost'}" style="width:100%" onclick="handleCrossSellAction('${escapeHtml(o.actionType)}','${escapeHtml(o.serviceId || o.id)}','${escapeHtml(act.activityName)}','${escapeHtml(p.property.address)}','${escapeHtml(p.property.communeId)}')">
+                ${escapeHtml(o.actionLabel)}
+              </button>
+            </div>`
+            )
+            .join('')}
+        </div>
+      </div>`
+        : ''
+    }
 
     <div style="display:grid;grid-template-columns:1.6fr 1fr;gap:20px" class="resp-split">
       <div>
@@ -2072,6 +2305,347 @@ function renderAdminPage() {
           </tbody>
         </table>
       </div>
+    </div>
+  `;
+}
+
+/* =========================================================
+   PAQUETE EMPRENDE TODO-EN-UNO ($100.000) + VENTA CRUZADA INTEGRAL
+   ========================================================= */
+function handleCrossSellAction(actionType, serviceId, activityName, address, communeId) {
+  if (actionType === 'open_comparador') {
+    openWorkspace('comparador');
+    return;
+  }
+  if (activityName) emprendeState.businessIdea = activityName;
+  if (address) emprendeState.address = address;
+  if (communeId) emprendeState.communeId = communeId;
+  if (actionType === 'request_service') {
+    requestQuickComplementService(serviceId, activityName, address, communeId);
+    return;
+  }
+  openWorkspace('emprende');
+}
+
+async function requestQuickComplementService(serviceId, activityName, address, communeId) {
+  const comm = BOOT.communes.find((c) => c.id === communeId);
+  try {
+    const res = await fetch('/api/services/orders', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(authToken ? { Authorization: `Bearer ${authToken}` } : {})
+      },
+      body: JSON.stringify({
+        serviceId,
+        businessIdea: activityName || emprendeState.businessIdea,
+        address: address || emprendeState.address,
+        communeName: comm?.name || '',
+        applicantName: currentUser?.name || emprendeState.applicantName,
+        applicantEmail: currentUser?.email || emprendeState.applicantEmail
+      })
+    });
+    const out = await res.json();
+    if (!out.ok) throw new Error(out.error || 'No se pudo registrar.');
+    emprendeState.lastOrder = out.order;
+    showToast(`Solicitud registrada (${out.order.code}). Te mostramos el detalle en Emprende.`);
+    openWorkspace('emprende');
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+async function handleEmprendeDocAutofill(ev) {
+  const file = ev.target.files?.[0];
+  if (!file) return;
+  showToast('Leyendo tu archivo para autollenar el formulario…');
+  const parsed = await parseFileViaAutofillApi(file);
+  emprendeState.uploadedDocs.push({
+    name: file.name,
+    type: parsed?.documentType || 'Documento de respaldo',
+    sizeKb: Math.max(1, Math.round(file.size / 1024))
+  });
+  if (parsed?.detectedFields) {
+    const f = parsed.detectedFields;
+    if (f.rut) emprendeState.applicantRut = f.rut;
+    if (f.companyName && !emprendeState.applicantName) emprendeState.applicantName = f.companyName;
+    if (f.communeId) emprendeState.communeId = f.communeId;
+    if (f.street) emprendeState.address = [f.street, f.streetNumber].filter(Boolean).join(' ');
+    if (f.suggestedActivityId && !emprendeState.businessIdea) emprendeState.businessIdea = f.suggestedActivityId;
+    emprendeState.autofillSummary = parsed.plainSummary;
+    showToast(`Autollenado aplicado (${parsed.fieldsDetectedCount} campos detectados).`);
+  }
+  renderCurrentPanelPage();
+}
+
+async function generateEmprendeProposal() {
+  if (emprendeState.businessIdea.trim().length < 3) {
+    showToast('Cuéntanos brevemente de qué se trata tu negocio o idea.');
+    return;
+  }
+  try {
+    const res = await fetch('/api/emprende/proposal', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        businessIdea: emprendeState.businessIdea,
+        personType: emprendeState.personType,
+        worksFromHome: emprendeState.worksFromHome,
+        sellsPhysicalProducts: emprendeState.sellsPhysicalProducts,
+        expectsInvoices: emprendeState.expectsInvoices,
+        annualSalesBracket: emprendeState.annualSalesBracket,
+        hasSiiKey: emprendeState.hasSiiKey
+      })
+    });
+    const out = await res.json();
+    if (!out.ok) throw new Error(out.error || 'No se pudo analizar la propuesta.');
+    emprendeState.proposal = out;
+    emprendeState.acceptedProposal = false;
+    showToast('Propuesta tributaria lista en lenguaje sencillo.');
+    renderCurrentPanelPage();
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+async function acceptAndOrder100kPackage() {
+  if (!emprendeState.proposal) {
+    showToast('Primero genera tu propuesta inteligente para revisarla.');
+    return;
+  }
+  if (!emprendeState.acceptedProposal) {
+    showToast('Marca que aceptas la propuesta antes de continuar.');
+    return;
+  }
+  if (!emprendeState.applicantName.trim() || !emprendeState.applicantEmail.trim()) {
+    showToast('Completa tu nombre y correo para enviarte el enlace de pago y seguimiento.');
+    return;
+  }
+  emprendeState.submitting = true;
+  renderCurrentPanelPage();
+  try {
+    const comm = BOOT.communes.find((c) => c.id === emprendeState.communeId);
+    const res = await fetch('/api/services/orders', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(authToken ? { Authorization: `Bearer ${authToken}` } : {})
+      },
+      body: JSON.stringify({
+        serviceId: 'inicio_actividades_100k',
+        priceClp: 100000,
+        priceFormatted: '$100.000',
+        acceptedProposal: true,
+        applicantName: emprendeState.applicantName,
+        applicantRut: emprendeState.applicantRut,
+        applicantEmail: emprendeState.applicantEmail,
+        applicantPhone: emprendeState.applicantPhone,
+        businessIdea: emprendeState.businessIdea,
+        communeName: comm?.name || 'Santiago',
+        address: emprendeState.address,
+        hasSiiKey: emprendeState.hasSiiKey,
+        siiKeyConsentProvided: emprendeState.siiKeyConsentProvided,
+        proposal: emprendeState.proposal,
+        uploadedDocs: emprendeState.uploadedDocs
+      })
+    });
+    const out = await res.json();
+    if (!out.ok) throw new Error(out.error || 'Error registrando el paquete.');
+    emprendeState.lastOrder = out.order;
+    showToast(`¡Propuesta aceptada! Orden ${out.order.code} creada por $100.000.`);
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    emprendeState.submitting = false;
+    renderCurrentPanelPage();
+  }
+}
+
+function renderEmprendePage() {
+  if (currentUser) {
+    if (!emprendeState.applicantName) emprendeState.applicantName = currentUser.name || '';
+    if (!emprendeState.applicantEmail) emprendeState.applicantEmail = currentUser.email || '';
+  }
+  const prop = emprendeState.proposal;
+  const services = BOOT.entrepreneurServices || [];
+
+  return `
+    <div class="page-header">
+      <div>
+        <div class="eyebrow" style="color:var(--cobalt)">DE LA IDEA A TU NEGOCIO FUNCIONANDO</div>
+        <h1 class="h-panel">Emprende Todo-en-Uno: Inicio de Actividades SII ($100.000) y Permisos.</h1>
+        <p class="page-header-desc">No necesitas saber de impuestos ni trámites municipales. Sube tus documentos para autollenar tus datos, te recomendamos la mejor categoría del SII en palabras simples y cuando aceptes lo hacemos por ti.</p>
+      </div>
+    </div>
+
+    ${
+      emprendeState.lastOrder
+        ? `
+      <div class="card" style="margin-bottom:18px;border-color:rgba(16,185,129,0.5);background:var(--emerald-soft)">
+        <div class="eyebrow" style="color:#065f46">SOLICITUD REGISTRADA · ${escapeHtml(emprendeState.lastOrder.code)}</div>
+        <strong style="font-size:15px;display:block;margin:4px 0;color:#064e3b">${escapeHtml(emprendeState.lastOrder.serviceName)} (${escapeHtml(emprendeState.lastOrder.priceFormatted)})</strong>
+        <p style="font-size:12.5px;color:#065f46;margin:0">
+          ${
+            emprendeState.lastOrder.needsSiiKeyCreation
+              ? 'Incluimos la creación de tu Clave Tributaria del SII dentro del mismo paquete de $100.000. Un especialista te contactará con el enlace de pago y la guía simple para iniciar.'
+              : 'Te enviaremos el enlace de pago y el acceso seguro para ingresar tu Clave SII y ejecutar el trámite con tus datos autollenados.'
+          }
+        </p>
+      </div>`
+        : ''
+    }
+
+    <!-- PAQUETE ESTRELLA $100.000 -->
+    <div class="card-lg" style="margin-bottom:22px;border-color:rgba(37,99,235,0.32)">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px;margin-bottom:16px">
+        <div>
+          <span class="status-pill st-FAVORABLE">PAQUETE COMPLETO · $100.000 PAGO ÚNICO</span>
+          <h2 style="font-family:var(--font-heading);font-size:21px;font-weight:500;margin:8px 0 4px">Inicio de Actividades SII + Propuesta Tributaria Inteligente</h2>
+          <p style="font-size:13px;color:var(--graphite-500);margin:0">Incluye autollenado con tus archivos, análisis de Primera vs Segunda Categoría, códigos SII exactos y <strong>creación de Clave del SII sin costo extra si aún no tienes</strong>.</p>
+        </div>
+        <label class="btn btn-primary" style="cursor:pointer">
+          <span>↑ Subir archivo para autollenar</span>
+          <input type="file" accept=".pdf,.txt,.png,.jpg,.jpeg,.doc,.docx" style="display:none" onchange="handleEmprendeDocAutofill(event)" />
+        </label>
+      </div>
+
+      ${emprendeState.autofillSummary ? `<div style="margin-bottom:14px;padding:9px 13px;border-radius:9px;background:var(--emerald-soft);color:#065f46;font-size:12px">✓ ${escapeHtml(emprendeState.autofillSummary)}</div>` : ''}
+
+      <div class="grid-2" style="gap:14px">
+        <label class="field">
+          <span class="field-label">¿Qué negocio quieres abrir? (en tus propias palabras) ${qTip('Ej: cafetería, barbería, tienda online de ropa, taller mecánico, servicios de marketing, pastelería desde casa...')}</span>
+          <input class="input" type="text" placeholder="Ej: Quiero abrir una cafetería con pastelería en Providencia" value="${escapeHtml(emprendeState.businessIdea)}" oninput="emprendeState.businessIdea=this.value" />
+        </label>
+
+        <label class="field">
+          <span class="field-label">¿Cómo vas a trabajar? ${qTip('Si aún no tienes empresa creada, te orientamos si te conviene partir con tu RUT personal o crear una SpA/EIRL.')}</span>
+          <select class="select" onchange="emprendeState.personType=this.value">
+            <option value="persona_natural" ${emprendeState.personType === 'persona_natural' ? 'selected' : ''}>Con mi propio RUT (Persona Natural)</option>
+            <option value="empresa_spa" ${emprendeState.personType === 'empresa_spa' ? 'selected' : ''}>Ya tengo una Empresa (SpA / EIRL / Ltda.)</option>
+            <option value="no_tengo_empresa" ${emprendeState.personType === 'no_tengo_empresa' ? 'selected' : ''}>Aún no sé — quiero que me recomienden qué conviene</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span class="field-label">¿Tienes Clave Tributaria del SII? ${qTip('La Clave del SII es obligatoria para hacer el Inicio de Actividades. Si no la tienes, te la creamos incluida dentro de los $100.000.')}</span>
+          <select class="select" onchange="emprendeState.hasSiiKey=this.value;renderCurrentPanelPage();">
+            <option value="si" ${emprendeState.hasSiiKey === 'si' ? 'selected' : ''}>Sí, tengo mi Clave del SII (o ClaveÚnica)</option>
+            <option value="no" ${emprendeState.hasSiiKey === 'no' ? 'selected' : ''}>No tengo clave del SII — créenmela dentro del paquete de $100.000</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span class="field-label">Comuna donde funcionará el negocio</span>
+          <select class="select" onchange="emprendeState.communeId=this.value">
+            ${BOOT.communes.map((c) => `<option value="${escapeHtml(c.id)}" ${c.id === emprendeState.communeId ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}
+          </select>
+        </label>
+
+        <label class="field">
+          <span class="field-label">Tu nombre o Razón Social</span>
+          <input class="input" type="text" placeholder="Se autollena al subir tu cédula o escritura" value="${escapeHtml(emprendeState.applicantName)}" oninput="emprendeState.applicantName=this.value" />
+        </label>
+
+        <label class="field">
+          <span class="field-label">RUT (persona o empresa)</span>
+          <input class="input" type="text" placeholder="Ej: 12.345.678-9" value="${escapeHtml(emprendeState.applicantRut)}" oninput="emprendeState.applicantRut=this.value" />
+        </label>
+
+        <label class="field">
+          <span class="field-label">Correo electrónico de contacto</span>
+          <input class="input" type="email" placeholder="tu@correo.cl" value="${escapeHtml(emprendeState.applicantEmail)}" oninput="emprendeState.applicantEmail=this.value" />
+        </label>
+
+        <label class="field">
+          <span class="field-label">Dirección del local o domicilio tributario</span>
+          <input class="input" type="text" placeholder="Se autollena al subir tu arriendo o escritura" value="${escapeHtml(emprendeState.address)}" oninput="emprendeState.address=this.value" />
+        </label>
+      </div>
+
+      <div style="display:flex;gap:18px;flex-wrap:wrap;margin:6px 0 16px;font-size:12.5px">
+        <label style="display:flex;align-items:center;gap:7px;cursor:pointer">
+          <input type="checkbox" ${emprendeState.sellsPhysicalProducts ? 'checked' : ''} onchange="emprendeState.sellsPhysicalProducts=this.checked" />
+          <span>Venderé productos, alimentos o mercadería</span>
+        </label>
+        <label style="display:flex;align-items:center;gap:7px;cursor:pointer">
+          <input type="checkbox" ${emprendeState.expectsInvoices ? 'checked' : ''} onchange="emprendeState.expectsInvoices=this.checked" />
+          <span>Necesito dar boletas o facturas con IVA</span>
+        </label>
+        <label style="display:flex;align-items:center;gap:7px;cursor:pointer">
+          <input type="checkbox" ${emprendeState.worksFromHome ? 'checked' : ''} onchange="emprendeState.worksFromHome=this.checked" />
+          <span>Empezaré desde mi casa (evaluar Microempresa Familiar)</span>
+        </label>
+      </div>
+
+      <button type="button" class="btn btn-primary btn-lg" onclick="generateEmprendeProposal()">
+        ✦ Analizar mi idea y generar propuesta inteligente →
+      </button>
+
+      ${
+        prop
+          ? `
+        <div class="card" style="margin-top:20px;background:var(--muted);border:1.5px solid var(--cobalt)">
+          <div class="eyebrow" style="color:var(--cobalt)">PROPUESTA PERSONALIZADA PARA TU INICIO DE ACTIVIDADES</div>
+          <h3 style="font-family:var(--font-heading);font-size:18px;font-weight:500;margin:6px 0 10px">${escapeHtml(prop.recommendedCategory)}</h3>
+          <dl class="dl-box" style="background:#fff;margin-bottom:14px">
+            <div class="dl-row"><dt>FIGURA SUGERIDA</dt><dd>${escapeHtml(prop.recommendedEntity)}</dd></div>
+            <div class="dl-row"><dt>RÉGIMEN TRIBUTARIO</dt><dd>${escapeHtml(prop.recommendedRegime)}</dd></div>
+            <div class="dl-row"><dt>CÓDIGO SII PROPUESTO</dt><dd>${escapeHtml(prop.siiCodes[0].code)} — ${escapeHtml(prop.siiCodes[0].name)} (${escapeHtml(prop.siiCodes[0].iva)})</dd></div>
+            <div class="dl-row"><dt>CLAVE DEL SII</dt><dd>${prop.siiKeyCreationIncluded ? 'Incluimos la creación de tu Clave SII dentro de los $100.000' : 'Se solicitará tu Clave Tributaria SII como requisito al aprobar'}</dd></div>
+          </dl>
+
+          <div style="font-size:12.5px;color:var(--graphite-700);margin-bottom:14px">
+            <strong style="display:block;margin-bottom:6px">Explicación paso a paso en palabras simples:</strong>
+            ${prop.plainSteps.map((s) => `<div style="margin-bottom:5px">• ${escapeHtml(s)}</div>`).join('')}
+          </div>
+
+          <label style="display:flex;align-items:flex-start;gap:9px;font-size:12.5px;margin-bottom:10px;cursor:pointer">
+            <input type="checkbox" ${emprendeState.acceptedProposal ? 'checked' : ''} onchange="emprendeState.acceptedProposal=this.checked" style="margin-top:3px" />
+            <span><strong>Acepto esta propuesta de Inicio de Actividades ($100.000)</strong> y confirmo que quiero avanzar con el trámite.</span>
+          </label>
+
+          <label style="display:flex;align-items:flex-start;gap:9px;font-size:12px;color:var(--graphite-600);margin-bottom:16px;cursor:pointer">
+            <input type="checkbox" ${emprendeState.siiKeyConsentProvided ? 'checked' : ''} onchange="emprendeState.siiKeyConsentProvided=this.checked" style="margin-top:3px" />
+            <span>${prop.siiKeyCreationIncluded ? 'Entiendo que me ayudarán a crear mi Clave del SII sin costo adicional dentro de este paquete.' : 'Entiendo que como requisito del trámite deberé entregar mi Clave del SII en el canal seguro luego del pago.'}</span>
+          </label>
+
+          <button type="button" class="btn btn-primary btn-lg" ${emprendeState.submitting ? 'disabled' : ''} onclick="acceptAndOrder100kPackage()">
+            ${emprendeState.submitting ? 'Registrando tu paquete…' : 'Aceptar propuesta y contratar por $100.000 →'}
+          </button>
+        </div>`
+          : ''
+      }
+    </div>
+
+    <!-- SERVICIOS INTEGRALES COMPLEMENTARIOS -->
+    <div style="margin-bottom:12px">
+      <div class="eyebrow" style="color:var(--emerald)">SOLUCIÓN INTEGRAL PARA EMPRENDEDORES</div>
+      <h2 style="font-family:var(--font-heading);font-size:20px;font-weight:400;margin:4px 0 0">Todo lo que necesitas para abrir y vender legalmente</h2>
+    </div>
+
+    <div class="grid-2" style="gap:14px">
+      ${services
+        .filter((s) => s.id !== 'inicio_actividades_100k')
+        .map(
+          (s) => `
+        <div class="card card-hover" style="display:flex;flex-direction:column;justify-content:space-between">
+          <div>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px">
+              <span class="eyebrow" style="color:var(--cobalt)">${escapeHtml(s.badge)}</span>
+              <strong style="font-family:var(--font-heading);font-size:17px">${escapeHtml(s.priceFormatted)}</strong>
+            </div>
+            <h3 style="font-family:var(--font-heading);font-size:15.5px;font-weight:500;margin:0 0 6px">${escapeHtml(s.name)}</h3>
+            <p style="font-size:12.5px;color:var(--graphite-600);margin:0 0 12px">${escapeHtml(s.plainSummary)}</p>
+            <ul style="margin:0 0 14px;padding-left:16px;font-size:12px;color:var(--graphite-600)">
+              ${s.includes.map((i) => `<li style="margin-bottom:4px">${escapeHtml(i)}</li>`).join('')}
+            </ul>
+          </div>
+          <button type="button" class="btn btn-outline" style="width:100%" onclick="requestQuickComplementService('${escapeHtml(s.id)}', emprendeState.businessIdea || '${escapeHtml(s.shortName)}', emprendeState.address, emprendeState.communeId)">
+            Solicitar ${escapeHtml(s.shortName)} (${escapeHtml(s.priceFormatted)}) →
+          </button>
+        </div>`
+        )
+        .join('')}
     </div>
   `;
 }

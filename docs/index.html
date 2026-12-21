@@ -54,18 +54,18 @@
             <span>PASAPORTE DE FACTIBILIDAD COMERCIAL · CHILE</span>
           </div>
 
-          <h1 class="h-hero">Antes de invertir en un local, conoce su factibilidad comercial.</h1>
+          <h1 class="h-hero">Entra con tu idea de negocio y sal con todo resuelto.</h1>
 
-          <p style="font-size:15.5px;color:rgba(255,255,255,0.68);max-width:560px;margin:0 0 24px">
-            Evalúa propiedades, identifica restricciones normativas y conoce los antecedentes que necesitas revisar antes de concretar una operación comercial.
+          <p style="font-size:15.5px;color:rgba(255,255,255,0.72);max-width:580px;margin:0 0 24px">
+            Revisa en palabras simples si tu rubro se puede instalar en cualquier dirección de las 52 comunas de Santiago, autollena tus trámites con tus documentos y deja listos tu Inicio de Actividades SII ($100.000), patentes y permisos.
           </p>
 
           <div style="display:flex;flex-wrap:wrap;gap:10px">
             <button type="button" class="btn btn-white btn-lg btn-shimmer" onclick="openWorkspace('nueva')">
-              Evaluar una propiedad →
+              Revisar un local ahora →
             </button>
-            <button type="button" class="btn btn-dark-ghost btn-lg" onclick="openPublicSection('inteligencia-3d')">
-              Explorar motor 3D ↗
+            <button type="button" class="btn btn-dark-ghost btn-lg" onclick="openWorkspace('emprende')">
+              Inicio de Actividades ($100.000) ↗
             </button>
           </div>
 
@@ -80,8 +80,8 @@
 
           <div class="hero-stats-strip">
             <div><span>COMUNAS RM</span><strong data-count-to="52">52</strong></div>
-            <div><span>ACTIVIDADES</span><strong data-count-to="17">17</strong></div>
-            <div><span>ETAPAS</span><strong data-count-to="6">6</strong></div>
+            <div><span>RUBROS</span><strong>Todos</strong></div>
+            <div><span>PAQUETE SII</span><strong>$100mil</strong></div>
           </div>
         </div>
 
@@ -156,7 +156,7 @@
             <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px">
               <div>
                 <div class="eyebrow">COBERTURA COMUNAL 3D · GRAN SANTIAGO Y RM</div>
-                <h3 style="font-family:var(--font-heading);font-size:18px;font-weight:500;margin:4px 0 2px">52 comunas activas · 17 actividades</h3>
+                <h3 style="font-family:var(--font-heading);font-size:18px;font-weight:500;margin:4px 0 2px">52 comunas activas · Todos los rubros</h3>
                 <p id="iso-hover-detail" style="font-size:12px;color:var(--graphite-500);margin:0">Pasa el cursor sobre cada sector 3D para ver las comunas habilitadas en Santiago y la Región Metropolitana.</p>
               </div>
               <span class="status-pill st-FAVORABLE">52 comunas RM</span>
@@ -165,7 +165,7 @@
             <div class="iso-stage" id="iso-communes-stage"></div>
 
             <div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px;padding-top:12px;border-top:1px solid var(--border);font-size:11.5px;color:var(--graphite-500)">
-              <span>Categorías: Gastronomía · Salud · Comercio · Servicios</span>
+              <span>12 macro-categorías + búsqueda libre para cualquier negocio de Chile</span>
               <button type="button" class="btn btn-ghost" style="height:28px;padding:0 10px;font-size:11.5px;color:var(--cobalt)" onclick="openWorkspace('nueva')">Evaluar comuna →</button>
             </div>
           </div>
@@ -335,8 +335,12 @@
             <p>Puedes ejecutar la evaluación igualmente. El resultado indicará "Información insuficiente" o "Condicionado" y detallará la lista exacta de certificados que debes solicitar al propietario o a la municipalidad.</p>
           </details>
           <details class="faq-item">
-            <summary>¿Qué comunas y giros están cubiertos actualmente? <span>+</span></summary>
-            <p>La cobertura incluye todas las 52 comunas de Santiago y la Región Metropolitana (las 32 comunas de la Provincia de Santiago más Puente Alto, San Bernardo, Colina, Lampa, Padre Hurtado, Buin, Talagante, Melipilla y toda la RM), con 17 actividades estructuradas en Gastronomía, Salud, Comercio y Servicios.</p>
+            <summary>¿Qué comunas y rubros están cubiertos actualmente? <span>+</span></summary>
+            <p>Cubrimos todas las 52 comunas de Santiago y la Región Metropolitana y cualquier rubro comercial, gastronómico, de salud, belleza, talleres, bodegaje, oficinas, servicios profesionales o emprendimientos desde casa (Microempresa Familiar). Si tu rubro no está en la lista rápida, escríbelo con tus propias palabras y lo evaluamos igual.</p>
+          </details>
+          <details class="faq-item">
+            <summary>¿Qué incluye el Paquete de Inicio de Actividades por $100.000? <span>+</span></summary>
+            <p>Subes tus documentos para llenar tus datos automáticamente, analizamos en lenguaje simple qué categoría SII y régimen tributario te conviene más, te mostramos una propuesta clara para que la apruebes y luego realizamos tu Inicio de Actividades. Si no tienes Clave Tributaria del SII, también te la creamos incluida dentro de los mismos $100.000.</p>
           </details>
           <details class="faq-item">
             <summary>¿Puedo personalizar los informes PDF con el nombre de mi corredora? <span>+</span></summary>
@@ -450,7 +454,12 @@
 
         <button type="button" class="sidebar-link" data-panel="nueva" onclick="openWorkspace('nueva')">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>
-          <span>Nueva evaluación</span>
+          <span>Evaluar un local</span>
+        </button>
+
+        <button type="button" class="sidebar-link" data-panel="emprende" onclick="openWorkspace('emprende')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 2L15 8.5L22 9.3L17 14L18.5 21L12 17.5L5.5 21L7 14L2 9.3L9 8.5L12 2z"/></svg>
+          <span>Emprende ($100.000)</span>
         </button>
 
         <button type="button" class="sidebar-link" data-panel="propiedades" onclick="openWorkspace('propiedades')">
