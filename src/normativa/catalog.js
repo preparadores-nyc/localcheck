@@ -271,8 +271,7 @@ const CATEGORIES = [
     id: 'gastronomia',
     name: 'Gastronomía',
     subtitle: 'Cafeterías, salones de té y restaurantes',
-    verified: true,
-    verifiedAt: '2026-11-24',
+    verified: false,
     icon: 'coffee',
     activities: [
       {
@@ -365,8 +364,7 @@ const CATEGORIES = [
     id: 'salud',
     name: 'Salud',
     subtitle: 'Consultas médicas, centros médicos y farmacias',
-    verified: true,
-    verifiedAt: '2026-11-24',
+    verified: false,
     icon: 'medical',
     activities: [
       {
@@ -480,8 +478,7 @@ const CATEGORIES = [
     id: 'comercio',
     name: 'Comercio',
     subtitle: 'Tiendas minoristas, showrooms y minimarkets',
-    verified: true,
-    verifiedAt: '2026-11-24',
+    verified: false,
     icon: 'store',
     activities: [
       {
@@ -597,45 +594,50 @@ const OFFICIAL_SOURCES = [
     authority: 'I. Municipalidad de Providencia',
     title: 'Plan Regulador Comunal de Providencia — Ordenanza Local y Cuadros de Uso de Suelo (UpEC, UpR-EC, UR)',
     scope: 'Providencia',
-    verifiedAt: '2026-11-15',
-    status: 'VERIFICADA',
-    referenceUrl: 'https://www.providencia.cl/tramites/direccion-de-obras'
+    verifiedAt: null,
+    checkedAt: '2026-12-21',
+    status: 'REFERENCIA OFICIAL; FALTA VALIDACIÓN POR PREDIO',
+    referenceUrl: 'https://www.providencia.cl/provi/municipalidad/servicios/plan-regulador-comunal/plan-regulador-comunal-providencia'
   },
   {
     id: 'src-prc-lascondes',
     authority: 'I. Municipalidad de Las Condes',
     title: 'Plan Regulador Comunal de Las Condes — Texto Refundido Ordenanza Local (UC1, UC2, UC3, UV)',
     scope: 'Las Condes',
-    verifiedAt: '2026-11-20',
-    status: 'VERIFICADA',
-    referenceUrl: 'https://www.lascondes.cl/tramites/direccion-de-obras/'
+    verifiedAt: null,
+    checkedAt: '2026-12-21',
+    status: 'REFERENCIA OFICIAL; FALTA VALIDACIÓN POR PREDIO',
+    referenceUrl: 'https://www.lascondes.cl/tramites/obras-municipales/otras-informaciones/'
   },
   {
     id: 'src-prc-santiago',
     authority: 'I. Municipalidad de Santiago / CMN',
     title: 'Plan Regulador Comunal de Santiago + Zonas de Conservación Histórica (Art. 60 LGUC) y Ley 17.288',
     scope: 'Santiago',
-    verifiedAt: '2026-11-18',
-    status: 'VERIFICADA',
-    referenceUrl: 'https://www.munistgo.cl/direccion-de-obras-municipales/'
+    verifiedAt: null,
+    checkedAt: '2026-12-21',
+    status: 'REFERENCIA OFICIAL; FALTA VALIDACIÓN POR PREDIO',
+    referenceUrl: 'https://www.munistgo.cl/plan-regulador/'
   },
   {
     id: 'src-prc-nunoa',
     authority: 'I. Municipalidad de Ñuñoa',
     title: 'Plan Regulador Comunal de Ñuñoa — Modificación N° 18 y Cuadros Zonales (Z-1, Z-3, Z-4m)',
     scope: 'Ñuñoa',
-    verifiedAt: '2026-11-12',
-    status: 'VERIFICADA',
-    referenceUrl: 'https://www.nunoa.cl/tramites/direccion-de-obras-municipales/'
+    verifiedAt: null,
+    checkedAt: '2026-12-21',
+    status: 'REFERENCIA OFICIAL; FALTA VALIDACIÓN POR PREDIO',
+    referenceUrl: 'https://www.nunoa.cl/plan-regulador-comunal/'
   },
   {
     id: 'src-prc-vitacura',
     authority: 'I. Municipalidad de Vitacura',
     title: 'Plan Regulador Comunal de Vitacura — Ordenanza Local (E-Ab1, E-Am2, U-V)',
     scope: 'Vitacura',
-    verifiedAt: '2026-11-22',
-    status: 'VERIFICADA',
-    referenceUrl: 'https://www.vitacura.cl/direccion_obras.html'
+    verifiedAt: null,
+    checkedAt: '2026-12-21',
+    status: 'REFERENCIA OFICIAL; FALTA VALIDACIÓN POR PREDIO',
+    referenceUrl: 'https://vitacura.cl/municipalidad/planificacion-urbana/visor-interactivo-prcv/'
   },
   {
     id: 'src-seremi-alimentos',

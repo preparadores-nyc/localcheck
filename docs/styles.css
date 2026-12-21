@@ -1097,6 +1097,10 @@ footer.site-footer > div { width: 100%; max-width: none !important; }
 .legal-strip { line-height: 1.5; }
 #view-admin[hidden] { display: none !important; }
 .internal-copy, .user-btn, #account-modal { display: none !important; }
+.readiness-card { border-color: #e5c94d; background: #fffbed; color: #2c2819; line-height: 1.55; }
+.readiness-card p { margin: 8px 0 12px; color: #555044; }
+.readiness-card a { color: #534300; font-weight: 800; }
+.readiness-note { margin: 0; padding: 14px; border: 1px solid #e5c94d; border-radius: 12px; color: #4a3d00; background: #fffbed; font-size: 13px; line-height: 1.55; }
 
 @media (max-width: 700px) {
   .topbar-inner { flex-wrap: wrap; }

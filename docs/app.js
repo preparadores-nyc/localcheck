@@ -144,6 +144,7 @@ async function loadBootstrap() {
   populateComparatorControls();
   renderAdminPanel();
   renderAccountState();
+  if (BOOT.publicSafetyMode) renderPublicSafetyMode();
 
   // Check URL query ?passport=<slug> for direct private link sharing!
   const params = new URLSearchParams(window.location.search);
@@ -162,6 +163,26 @@ async function loadBootstrap() {
   if (BOOT.passports[0]) {
     renderEvaluationOutput(BOOT.passports[0], BOOT.passports[0]);
   }
+}
+
+function renderPublicSafetyMode() {
+  const safetyNote = 'La revisión automática y el guardado de propiedades aún no están disponibles. LOCALCHECK no mostrará una conclusión de uso hasta verificar la información oficial de cada dirección.';
+  const activityList = document.getElementById('ev-activities-list');
+  activityList.innerHTML = `<p class="readiness-note">${escapeHtml(safetyNote)}</p>`;
+  const evaluationForm = document.getElementById('eval-form');
+  document.getElementById('ev-address').value = '';
+  document.getElementById('ev-rol').value = '';
+  evaluationForm.querySelectorAll('[onclick^="fillSampleCase"]').forEach((button) => button.remove());
+  evaluationForm.querySelectorAll('input, select, button').forEach((control) => { control.disabled = true; });
+  document.getElementById('ev-submit-btn').textContent = 'Revisión pendiente';
+  document.getElementById('eval-result-container').innerHTML = `<div class="card readiness-card"><strong>Consulta todavía no disponible</strong><p>${escapeHtml(safetyNote)}</p><a href="${escapeHtml(BOOT.communes?.[0]?.domPortal || '#')}" target="_blank" rel="noopener">Consultar en la municipalidad</a></div>`;
+
+  document.getElementById('passports-sidebar-list').innerHTML = `<div class="card readiness-card">El guardado privado estará disponible cuando LOCALCHECK tenga cuentas individuales protegidas.</div>`;
+  document.getElementById('passport-detail-pane').innerHTML = '';
+
+  const comparisonView = document.getElementById('view-comparador');
+  comparisonView.querySelectorAll('input, select, button').forEach((control) => { control.disabled = true; });
+  document.getElementById('comparison-results-box').innerHTML = `<div class="card readiness-card">La comparación de propiedades se habilitará junto con el guardado privado de cada cliente.</div>`;
 }
 
 function renderCompetitiveMatrix() {

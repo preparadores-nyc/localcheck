@@ -62,10 +62,9 @@ function resolveCoordinates(commune, address, customLat, customLng) {
 
 function evaluateSingleActivity({ commune, zone, activity, property, categoryStateMap }) {
   const category = CATEGORIES.find((c) => c.id === activity.categoryId);
-  const categoryVerified =
-    categoryStateMap && typeof categoryStateMap[activity.categoryId] === 'boolean'
-      ? categoryStateMap[activity.categoryId]
-      : Boolean(category && category.verified);
+  const categoryVerified = Boolean(
+    category && category.verified && (!categoryStateMap || categoryStateMap[activity.categoryId] !== false)
+  );
 
   const findings = [];
   const restrictions = [];
@@ -83,24 +82,24 @@ function evaluateSingleActivity({ commune, zone, activity, property, categorySta
       statusLabel: EVALUATION_STATES.INSUFICIENTE.label,
       statusMeta: EVALUATION_STATES.INSUFICIENTE,
       score: 30,
-      typicalApprovalDays: activity.typicalApprovalDays,
-      summary: 'Categoría en proceso de validación normativa. No se emiten estados favorables hasta completar fuentes verificadas.',
+      typicalApprovalDays: 'Por confirmar',
+      summary: 'No podemos confirmar todavía si este negocio está permitido para esta dirección. Solicita una revisión oficial de uso de suelo y permisos antes de decidir.',
       findings: [
         {
-          dimension: 'Cobertura de Reglas Verificadas',
-          result: 'CATEGORÍA EN VALIDACIÓN',
-          source: 'Política de Gobernanza Normativa LOCALCHECK',
-          sourceDate: new Date().toISOString().slice(0, 10),
-          evidence: `La categoría "${category ? category.name : activity.categoryId}" aún no está activada para evaluación comercial en ${commune.name}.`
+          dimension: 'Revisión oficial pendiente',
+          result: 'NO HAY VALIDACIÓN PARA ESTA DIRECCIÓN',
+          source: 'Dirección de Obras Municipales (DOM)',
+          sourceDate: null,
+          evidence: `La información general disponible no permite confirmar el uso permitido para "${activity.name}" en esta dirección. La zonificación debe verificarse con antecedentes oficiales del predio.`
         }
       ],
       restrictions: [],
-      municipalRequirements: activity.municipalRequirements || [],
-      sectorialPermits: activity.sectorialPermits || [],
+      municipalRequirements: [],
+      sectorialPermits: [],
       missingDocuments: [
         {
-          doc: 'Validación especialista manual (Fuera de catálogo inicial)',
-          owner: 'Equipo Normativo LOCALCHECK',
+          doc: 'Certificado de Informaciones Previas vigente y consulta oficial de uso de suelo para esta dirección',
+          owner: 'Dirección de Obras Municipales / propietario',
           priority: 'ALTA'
         }
       ]
@@ -399,7 +398,8 @@ function runFeasibilityEvaluation(input, options = {}) {
   const startedAt = Date.now();
   const commune = findCommune(input.communeId || input.commune || 'providencia');
   const address = String(input.address || 'Av. Providencia 2140').trim();
-  const zone = resolveZone(commune, address, input.zoneCode);
+  // Street-name keyword matches cannot establish parcel-level zoning.
+  const zone = null;
   const coords = resolveCoordinates(commune, address, input.lat, input.lng);
 
   const allActivities = getAllActivities(true);
@@ -434,7 +434,7 @@ function runFeasibilityEvaluation(input, options = {}) {
     copropiedadStatus: input.copropiedadStatus || (input.isCopropiedad ? 'no_revisado' : 'no_aplica'), // permite_comercio | prohibe_giro | no_revisado | no_aplica
     extractionDuctStatus: input.extractionDuctStatus || 'por_verificar', // instalado_aprobado | factible_adecuacion | no_factible | por_verificar
     universalAccessStatus: input.universalAccessStatus || 'por_verificar', // cumple_verificado | adecuacion_menor | desnivel_sin_solucion | por_verificar
-    isPatrimonial: Boolean(input.isPatrimonial || zone.heritageDefault),
+    isPatrimonial: Boolean(input.isPatrimonial),
     coordinates: coords
   };
 
@@ -477,14 +477,14 @@ function runFeasibilityEvaluation(input, options = {}) {
       communeId: commune.id,
       communeName: commune.name,
       prcInstrument: commune.prcInstrument,
-      prcVerifiedAt: commune.prcVerifiedAt,
+      prcVerifiedAt: null,
       domPortal: commune.domPortal,
       patentesNote: commune.patentesNote,
-      zoneCode: zone.code,
-      zoneName: zone.name,
-      parkingRule: zone.parkingRule,
-      noiseRestriction: zone.noiseRestriction,
-      heritageZone: Boolean(zone.heritageDefault || property.isPatrimonial)
+      zoneCode: 'Pendiente de consulta oficial',
+      zoneName: 'La zona no se determina por la dirección escrita',
+      parkingRule: null,
+      noiseRestriction: null,
+      heritageZone: property.isPatrimonial
     },
     overallStatus: bestResult.status,
     overallStatusLabel: bestResult.statusLabel,

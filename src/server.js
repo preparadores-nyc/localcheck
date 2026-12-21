@@ -28,7 +28,7 @@ function createApp() {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-LocalCheck-Client');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-LocalCheck-Client, X-LocalCheck-Admin-Key');
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
     if (req.method === 'OPTIONS') {
       return res.status(204).end();
@@ -36,40 +36,56 @@ function createApp() {
     return next();
   });
 
+  app.use('/api/admin', (req, res, next) => {
+    const adminKey = process.env.ADMIN_DEMO_KEY;
+    if (!adminKey || req.get('x-localcheck-admin-key') !== adminKey) {
+      return res.status(404).json({ ok: false, error: 'Recurso no disponible.' });
+    }
+    return next();
+  });
+
+  app.use('/api/auth', (_req, res, next) => {
+    if (process.env.NODE_ENV === 'production') {
+      return res.status(404).json({ ok: false, error: 'Acceso no disponible.' });
+    }
+    return next();
+  });
+
   app.get('/health', (_req, res) => {
-    res.json({
-      ok: true,
-      service: 'localcheck-api',
-      product: 'LOCALCHECK — Pasaporte de Factibilidad Comercial',
-      communesActive: COMMUNES.length,
-      passportsStored: store.db.passports.length,
-      timestamp: new Date().toISOString()
-    });
+    res.json({ ok: true });
   });
 
   app.get('/api/bootstrap', (_req, res) => {
+    const production = process.env.NODE_ENV === 'production';
     const categoriesWithState = CATEGORIES.map((cat) => ({
-      ...cat,
-      verified:
-        typeof store.db.categoryStates[cat.id] === 'boolean'
-          ? store.db.categoryStates[cat.id]
-          : cat.verified
+      id: cat.id,
+      name: cat.name,
+      subtitle: cat.subtitle,
+      verified: Boolean(
+        cat.verified && (!store.db.categoryStates || store.db.categoryStates[cat.id] !== false)
+      ),
+      activities: production
+        ? cat.activities.map(({ id, name, categoryId }) => ({ id, name, categoryId }))
+        : cat.activities
     }));
 
     res.json({
       ok: true,
       disclaimer: LEGAL_DISCLAIMER,
       states: EVALUATION_STATES,
-      communes: COMMUNES,
+      communes: production
+        ? COMMUNES.map(({ id, name, region, center, domPortal }) => ({ id, name, region, center, domPortal }))
+        : COMMUNES,
       categories: categoriesWithState,
-      pricingPlans: PRICING_PLANS,
-      competitiveMatrix: COMPETITIVE_MATRIX,
+      pricingPlans: production ? [] : PRICING_PLANS,
+      competitiveMatrix: production ? [] : COMPETITIVE_MATRIX,
       whiteLabel: store.db.whiteLabel,
       passports: store.db.passports,
       latestComparison: store.db.comparisons[0] || null,
       presetTenLocations: store.getPresetTenLocations(),
       pilotMetrics: store.db.pilotMetrics,
-      sources: store.db.sources
+      sources: store.db.sources,
+      publicSafetyMode: process.env.NODE_ENV === 'production'
     });
   });
 
@@ -83,7 +99,9 @@ function createApp() {
           error: 'Ingresa una dirección comercial válida para evaluar.'
         });
       }
-      const out = store.createEvaluationAndOptionalPassport(payload);
+      const out = store.createEvaluationAndOptionalPassport(
+        process.env.NODE_ENV === 'production' ? { ...payload, savePassport: false } : payload
+      );
       return res.status(201).json({
         ok: true,
         ...out
@@ -144,6 +162,12 @@ function createApp() {
   });
 
   app.post('/api/comparisons', (req, res) => {
+    if (process.env.NODE_ENV === 'production') {
+      return res.status(503).json({
+        ok: false,
+        error: 'La comparación estará disponible cuando se habilite una cuenta privada para guardar tus datos.'
+      });
+    }
     const locations = req.body?.locations;
     if (!Array.isArray(locations) || locations.length < 2) {
       return res.status(400).json({
@@ -164,6 +188,10 @@ function createApp() {
   });
 
   app.put('/api/whitelabel', (req, res) => {
+    const adminKey = process.env.ADMIN_DEMO_KEY;
+    if (!adminKey || req.get('x-localcheck-admin-key') !== adminKey) {
+      return res.status(404).json({ ok: false, error: 'Recurso no disponible.' });
+    }
     const wl = store.updateWhiteLabel(req.body || {});
     res.json({ ok: true, whiteLabel: wl });
   });
