@@ -106,6 +106,7 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell> {
   String? _authToken;
   Map<String, dynamic>? _user;
   Map<String, dynamic> _authConfig = {};
+  GoogleSignIn? _googleSignIn;
 
   // Workspace data (scoped per user/device, zero fictitious data)
   List<Map<String, dynamic>> _properties = [];
@@ -161,12 +162,7 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell> {
     super.dispose();
   }
 
-  String get _resolvedApi {
-    if (kIsWeb && Uri.base.host == '127.0.0.1' || (kIsWeb && Uri.base.host == 'localhost')) {
-      return 'http://127.0.0.1:3610';
-    }
-    return kApiBase;
-  }
+  String get _resolvedApi => kApiBase;
 
   Future<void> _bootstrapSession() async {
     final prefs = await SharedPreferences.getInstance();
@@ -250,19 +246,19 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell> {
   Future<String?> _signInWithGoogle() async {
     try {
       final clientId = (_authConfig['googleClientId'] ?? kGoogleWebClientId).toString().trim();
-      final gs = GoogleSignIn(
+      _googleSignIn ??= GoogleSignIn(
         scopes: const ['email', 'profile'],
         clientId: kIsWeb ? clientId : null,
         serverClientId: !kIsWeb ? clientId : null,
       );
-      final acc = await gs.signIn();
+      final acc = await _googleSignIn!.signIn();
       if (acc == null) return 'Inicio con Google cancelado.';
       final auth = await acc.authentication;
       final resp = await http.post(
         Uri.parse('$_resolvedApi/api/auth/google'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({'idToken': auth.idToken, 'accessToken': auth.accessToken}),
-      );
+      ).timeout(const Duration(seconds: 15));
       final j = jsonDecode(resp.body) as Map<String, dynamic>;
       if (j['ok'] == true) {
         await _setLoggedInUser(Map<String, dynamic>.from(j['user'] as Map), j['token'].toString());
@@ -270,6 +266,10 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell> {
       }
       return (j['error'] ?? 'No se pudo autenticar con Google.').toString();
     } catch (e) {
+      final msg = e.toString();
+      if (msg.contains('popup_closed')) {
+        return 'La ventana de Google se cerró antes de completar el acceso. Si estás en el visor dentro de un panel, abre http://127.0.0.1:5176 directo en Chrome.';
+      }
       return 'Error Google Sign-In: $e';
     }
   }
