@@ -1,35 +1,74 @@
 'use strict';
 
-const STORAGE_KEYS = {
-  PASSPORTS: 'localcheck_saved_passports_v2',
-  WHITELABEL: 'localcheck_whitelabel_v2',
-  COMPARATOR: 'localcheck_comparator_rows_v2'
+const KEYS = {
+  TOKEN: 'localcheck_auth_token_v3',
+  USER: 'localcheck_auth_user_v3',
+  PROPERTIES: 'localcheck_properties_v3',
+  REPORTS: 'localcheck_reports_v3',
+  COMPARISONS: 'localcheck_comparisons_v3',
+  WHITELABEL: 'localcheck_whitelabel_v3'
 };
 
 let BOOT = null;
-let savedPassports = [];
-let selectedPassportId = null;
-let comparatorRows = [];
-let whiteLabelConfig = {
+let AUTH_CFG = null;
+let authToken = null;
+let currentUser = null;
+let authMode = 'login'; // 'login' | 'register'
+
+let currentPanelPage = 'resumen';
+let selectedPropertyId = null;
+let selectedEvaluationId = null;
+
+let userProperties = []; // Each item is a Passport/Property object with its evaluations
+let emittedReports = [];
+let savedComparisons = [];
+let latestComparisonResult = null;
+let comparatorSelectedIds = new Set();
+let comparatorActivityId = 'cafeteria';
+
+let whiteLabel = {
   agencyName: '',
+  primaryColor: '#18181B',
+  secondaryColor: '#52525B',
   brokerName: '',
-  brokerPhone: '',
   brokerEmail: '',
+  brokerPhone: '',
+  website: '',
+  corporateInfo: '',
   footerNote: ''
 };
 
-let leafletMap = null;
-let mapMarker = null;
-let currentPinnedCoords = null;
-let activeHelpBtn = null;
+// 6-Step Wizard State
+let wizard = createInitialWizardState();
 
-function showToast(msg) {
-  const el = document.getElementById('toast');
-  if (!el) return;
-  el.textContent = msg;
-  el.classList.add('show');
-  clearTimeout(showToast._t);
-  showToast._t = setTimeout(() => el.classList.remove('show'), 3600);
+function createInitialWizardState() {
+  return {
+    step: 1,
+    mode: 'new', // 'new' | 'existing'
+    existingPropertyId: '',
+    street: '',
+    streetNumber: '',
+    communeId: 'providencia',
+    region: 'Región Metropolitana',
+    categoryFilter: 'gastronomia',
+    activityId: 'cafeteria',
+    areaM2: '120',
+    publicAreaM2: '80',
+    floors: '1',
+    propertyType: 'Local comercial',
+    hasFinalReception: 'por_confirmar',
+    hasPreviousPatent: 'por_confirmar',
+    isCommercialUnit: 'por_confirmar',
+    cipStatus: 'no_aportado',
+    copropiedadStatus: 'no_aplica',
+    extractionDuctStatus: 'por_verificar',
+    observations: '',
+    docTypeDraft: 'CIP',
+    documents: [],
+    includeAiSummary: true,
+    running: false,
+    resultPassport: null
+  };
 }
 
 function escapeHtml(v) {
@@ -40,1082 +79,1983 @@ function escapeHtml(v) {
     .replace(/"/g, '&quot;');
 }
 
-/* =========================================================
-   LOCAL DEVICE PERSISTENCE (ZERO FICTITIOUS DATA)
-   ========================================================= */
-function loadLocalState() {
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => el.classList.remove('show'), 3400);
+}
+
+function qTip(text) {
+  return `<button type="button" class="q-tip" data-q="${escapeHtml(text)}" aria-label="Ayuda">?</button>`;
+}
+
+function statusPillHtml(code, label) {
+  return `<span class="status-pill st-${escapeHtml(code || 'INSUFICIENTE')}">${escapeHtml(label || 'Información insuficiente')}</span>`;
+}
+
+function getStorageScope() {
+  return currentUser && currentUser.id ? `_${currentUser.id}` : '_guest';
+}
+
+function loadUserWorkspaceData() {
+  const scope = getStorageScope();
   try {
-    const rawPassports = localStorage.getItem(STORAGE_KEYS.PASSPORTS);
-    if (rawPassports) {
-      const parsed = JSON.parse(rawPassports);
-      if (Array.isArray(parsed)) savedPassports = parsed;
-    }
-    const rawWl = localStorage.getItem(STORAGE_KEYS.WHITELABEL);
-    if (rawWl) {
-      whiteLabelConfig = { ...whiteLabelConfig, ...JSON.parse(rawWl) };
-    }
-    const rawCmp = localStorage.getItem(STORAGE_KEYS.COMPARATOR);
-    if (rawCmp) {
-      const parsedCmp = JSON.parse(rawCmp);
-      if (Array.isArray(parsedCmp) && parsedCmp.length >= 2) {
-        comparatorRows = parsedCmp;
+    userProperties = JSON.parse(localStorage.getItem(KEYS.PROPERTIES + scope) || '[]');
+    emittedReports = JSON.parse(localStorage.getItem(KEYS.REPORTS + scope) || '[]');
+    savedComparisons = JSON.parse(localStorage.getItem(KEYS.COMPARISONS + scope) || '[]');
+    const wl = JSON.parse(localStorage.getItem(KEYS.WHITELABEL + scope) || 'null');
+    if (wl) whiteLabel = { ...whiteLabel, ...wl };
+  } catch {
+    userProperties = [];
+    emittedReports = [];
+    savedComparisons = [];
+  }
+}
+
+function saveUserWorkspaceData() {
+  const scope = getStorageScope();
+  try {
+    localStorage.setItem(KEYS.PROPERTIES + scope, JSON.stringify(userProperties));
+    localStorage.setItem(KEYS.REPORTS + scope, JSON.stringify(emittedReports));
+    localStorage.setItem(KEYS.COMPARISONS + scope, JSON.stringify(savedComparisons));
+    localStorage.setItem(KEYS.WHITELABEL + scope, JSON.stringify(whiteLabel));
+  } catch {}
+}
+
+/* =========================================================
+   BOOTSTRAP & AUTHENTICATION (GOOGLE, APPLE & EMAIL)
+   ========================================================= */
+async function initApp() {
+  try {
+    authToken = localStorage.getItem(KEYS.TOKEN);
+    const rawUser = localStorage.getItem(KEYS.USER);
+    if (rawUser) currentUser = JSON.parse(rawUser);
+  } catch {}
+
+  const [bRes, aRes] = await Promise.all([
+    fetch('/api/bootstrap'),
+    fetch('/api/auth/config')
+  ]);
+  BOOT = await bRes.json();
+  AUTH_CFG = await aRes.json();
+
+  if (authToken) {
+    try {
+      const meRes = await fetch('/api/auth/me', {
+        headers: { Authorization: `Bearer ${authToken}` }
+      });
+      const me = await meRes.json();
+      if (me.ok && me.user) {
+        currentUser = me.user;
+        localStorage.setItem(KEYS.USER, JSON.stringify(currentUser));
+      } else {
+        authToken = null;
+        currentUser = null;
+        localStorage.removeItem(KEYS.TOKEN);
+        localStorage.removeItem(KEYS.USER);
       }
-    }
-  } catch (_) {}
-
-  if (comparatorRows.length < 2) {
-    comparatorRows = [createEmptyComparatorRow(1), createEmptyComparatorRow(2)];
+    } catch {}
   }
+
+  loadUserWorkspaceData();
+  renderPublicShellData();
+  renderAuthChrome();
 }
 
-function persistPassports() {
-  try {
-    localStorage.setItem(STORAGE_KEYS.PASSPORTS, JSON.stringify(savedPassports));
-  } catch (_) {}
-  updatePassportCounters();
-}
+function renderAuthChrome() {
+  const pubActions = document.getElementById('pub-auth-actions');
+  if (pubActions) {
+    if (currentUser) {
+      pubActions.innerHTML = `
+        <button type="button" class="btn btn-primary btn-pill" onclick="openWorkspace('resumen')">
+          Ir al panel →
+        </button>
+      `;
+    } else {
+      pubActions.innerHTML = `
+        <button type="button" class="btn btn-ghost btn-pill" onclick="openAuthShell('login')">Iniciar sesión</button>
+        <button type="button" class="btn btn-primary btn-pill" onclick="openAuthShell('register')">Crear cuenta →</button>
+      `;
+    }
+  }
 
-function updatePassportCounters() {
-  const count = String(savedPassports.length);
-  const topEl = document.getElementById('top-passport-count');
-  const drwEl = document.getElementById('drawer-passport-count');
-  if (topEl) topEl.textContent = count;
-  if (drwEl) drwEl.textContent = count;
-}
+  const adminNav = document.getElementById('admin-nav-block');
+  if (adminNav) {
+    adminNav.classList.toggle('hidden', !(currentUser && currentUser.role === 'admin'));
+  }
 
-function createEmptyComparatorRow(index) {
-  return {
-    label: `Opción ${index}`,
-    address: '',
-    communeId: 'providencia',
-    cipStatus: 'no_aportado',
-    recepcionStatus: 'no_comprobada',
-    areaM2: '',
-    monthlyRentUf: '',
-    estimatedCapexUf: ''
-  };
+  const footerEl = document.getElementById('sidebar-user-footer');
+  if (footerEl) {
+    if (currentUser) {
+      const initials = currentUser.name
+        .split(/\s+/)
+        .map((p) => p[0])
+        .join('')
+        .slice(0, 2)
+        .toUpperCase();
+      footerEl.innerHTML = `
+        <div class="user-row">
+          <div class="user-avatar">${escapeHtml(initials || 'LC')}</div>
+          <div style="min-width:0;flex:1">
+            <div style="font-size:12.5px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(currentUser.name)}</div>
+            <div style="font-size:10.5px;color:var(--graphite-500);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(currentUser.accountType || 'Usuario individual')}</div>
+          </div>
+          <button type="button" class="btn btn-ghost" style="padding:0;width:28px;height:28px" title="Cerrar sesión" onclick="logoutSession()">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>
+          </button>
+        </div>
+      `;
+    } else {
+      footerEl.innerHTML = `
+        <div class="user-row" style="justify-content:space-between">
+          <div>
+            <div style="font-size:12.5px;font-weight:500">Sesión local</div>
+            <div style="font-size:10.5px;color:var(--graphite-500)">Sin cuenta conectada</div>
+          </div>
+          <button type="button" class="btn btn-outline" style="height:30px;padding:0 10px;font-size:11.5px" onclick="openAuthShell('login')">Acceder</button>
+        </div>
+      `;
+    }
+  }
 }
 
 /* =========================================================
-   3-LINE LATERAL DRAWER & VIEW NAVIGATION
+   SHELL SWITCHING
    ========================================================= */
-function toggleDrawer(forceOpen) {
-  const isOpen = document.body.classList.contains('drawer-open');
-  const next = typeof forceOpen === 'boolean' ? forceOpen : !isOpen;
-  document.body.classList.toggle('drawer-open', next);
-  const btn = document.querySelector('.menu-toggle');
-  if (btn) btn.setAttribute('aria-expanded', String(next));
-  closeFloatingHelp();
-}
-
-function switchTab(tabId) {
-  document.querySelectorAll('[data-tab]').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.tab === tabId);
-  });
-  document.querySelectorAll('.view-panel').forEach((panel) => {
-    panel.classList.toggle('active', panel.id === `view-${tabId}`);
-  });
-
-  toggleDrawer(false);
-  closeFloatingHelp();
-
-  if (tabId === 'evaluador') {
-    setTimeout(() => {
-      initMapIfNeeded();
-      if (leafletMap) leafletMap.invalidateSize();
-    }, 90);
-  } else if (tabId === 'pasaportes') {
-    renderPassportsWorkspace();
-  }
-
+function showPublicShell() {
+  document.getElementById('shell-public').classList.remove('hidden');
+  document.getElementById('shell-panel').classList.add('hidden');
+  document.getElementById('shell-auth').classList.add('hidden');
+  toggleMobileDrawer(false);
+  renderAuthChrome();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
-/* =========================================================
-   UNIVERSAL (?) CONTEXTUAL LEARNING POPUP
-   ========================================================= */
-function openFloatingHelp(btn) {
-  const bubble = document.getElementById('help-floating-bubble');
-  const titleEl = document.getElementById('help-floating-title');
-  const bodyEl = document.getElementById('help-floating-body');
-  if (!bubble || !btn) return;
-
-  if (activeHelpBtn === btn && bubble.classList.contains('open')) {
-    closeFloatingHelp();
-    return;
-  }
-
-  if (activeHelpBtn) activeHelpBtn.classList.remove('active');
-  activeHelpBtn = btn;
-  btn.classList.add('active');
-
-  titleEl.textContent = btn.getAttribute('data-help-title') || 'Explicación sencilla';
-  bodyEl.textContent = btn.getAttribute('data-help') || '';
-  bubble.classList.add('open');
-
-  // Position smartly within viewport so it never clips on mobile or edges
-  const rect = btn.getBoundingClientRect();
-  const bw = bubble.offsetWidth || 300;
-  const bh = bubble.offsetHeight || 120;
-  const margin = 12;
-
-  let left = rect.left + rect.width / 2 - bw / 2;
-  left = Math.max(margin, Math.min(window.innerWidth - bw - margin, left));
-
-  let top = rect.bottom + 10;
-  if (top + bh > window.innerHeight - margin) {
-    top = Math.max(margin, rect.top - bh - 10);
-  }
-
-  bubble.style.left = `${Math.round(left)}px`;
-  bubble.style.top = `${Math.round(top)}px`;
-}
-
-function closeFloatingHelp() {
-  const bubble = document.getElementById('help-floating-bubble');
-  if (bubble) bubble.classList.remove('open');
-  if (activeHelpBtn) {
-    activeHelpBtn.classList.remove('active');
-    activeHelpBtn = null;
+function openPublicSection(targetId) {
+  showPublicShell();
+  if (targetId && targetId !== 'top') {
+    setTimeout(() => {
+      const el = document.getElementById(targetId);
+      if (el) el.scrollIntoView({ behavior: 'smooth' });
+    }, 40);
   }
 }
 
-/* =========================================================
-   3D INTERACTIVE PERSPECTIVE TILT EFFECT
-   ========================================================= */
-function bind3DTiltEffects() {
-  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  document.querySelectorAll('[data-tilt]').forEach((card) => {
-    if (card._tiltBound) return;
-    card._tiltBound = true;
+function openAuthShell(mode = 'login') {
+  authMode = mode;
+  document.getElementById('shell-public').classList.add('hidden');
+  document.getElementById('shell-panel').classList.add('hidden');
+  document.getElementById('shell-auth').classList.remove('hidden');
+  syncAuthFormUi();
+  window.scrollTo({ top: 0 });
+}
 
-    card.addEventListener('pointermove', (e) => {
-      if (e.pointerType === 'touch') return;
-      const rect = card.getBoundingClientRect();
-      const x = e.clientX - rect.left;
-      const y = e.clientY - rect.top;
-      const px = x / rect.width;
-      const py = y / rect.height;
-      const rotY = (px - 0.5) * 7;
-      const rotX = (0.5 - py) * 6;
-      card.style.setProperty('--mx', `${Math.round(px * 100)}%`);
-      card.style.setProperty('--my', `${Math.round(py * 100)}%`);
-      card.style.transform = `perspective(1200px) rotateX(${rotX.toFixed(2)}deg) rotateY(${rotY.toFixed(2)}deg) translateY(-3px)`;
-    });
+function toggleAuthMode() {
+  authMode = authMode === 'login' ? 'register' : 'login';
+  syncAuthFormUi();
+}
 
-    card.addEventListener('pointerleave', () => {
-      card.style.transform = '';
-    });
+function syncAuthFormUi() {
+  const isReg = authMode === 'register';
+  document.getElementById('auth-heading').textContent = isReg ? 'Crea tu cuenta' : 'Bienvenido a LOCALCHECK';
+  document.getElementById('auth-subheading').textContent = isReg
+    ? 'Regístrate para guardar propiedades y pasaportes comerciales'
+    : 'Inicia sesión para acceder a tu espacio de trabajo';
+  document.getElementById('auth-name-wrap').classList.toggle('hidden', !isReg);
+  document.getElementById('auth-submit-btn').textContent = isReg ? 'Crear cuenta' : 'Iniciar sesión';
+  document.getElementById('auth-switch-label').textContent = isReg
+    ? '¿Ya tienes una cuenta?'
+    : '¿No tienes cuenta todavía?';
+  document.getElementById('auth-switch-btn').textContent = isReg ? 'Iniciar sesión' : 'Crear cuenta';
+}
+
+function openWorkspace(page = 'resumen') {
+  currentPanelPage = page;
+  document.getElementById('shell-public').classList.add('hidden');
+  document.getElementById('shell-auth').classList.add('hidden');
+  document.getElementById('shell-panel').classList.remove('hidden');
+  toggleMobileDrawer(false);
+
+  document.querySelectorAll('.sidebar-link[data-panel]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.panel === page);
   });
+
+  renderAuthChrome();
+  renderCurrentPanelPage();
+  window.scrollTo({ top: 0 });
+}
+
+function toggleMobileDrawer(open) {
+  document.body.classList.toggle('mobile-drawer-open', Boolean(open));
+  const closeBtn = document.getElementById('mobile-drawer-close');
+  if (closeBtn) closeBtn.classList.toggle('hidden', !open);
 }
 
 /* =========================================================
-   BOOTSTRAP & RENDERING
+   AUTH HANDLERS (GOOGLE OAUTH, APPLE SIGN-IN & EMAIL)
    ========================================================= */
-async function loadBootstrap() {
-  loadLocalState();
-  updatePassportCounters();
-
-  const res = await fetch('/api/bootstrap');
-  const data = await res.json();
-  if (!data.ok) throw new Error('No se pudo cargar la configuración inicial.');
-  BOOT = data;
-
-  renderCompetitiveMatrix();
-  renderPricing();
-  populateEvaluatorControls();
-  populateComparatorControls();
-  renderPassportsWorkspace();
-  populateWhiteLabelForm();
-  renderOfficialMunicipalLinks();
-  bind3DTiltEffects();
-}
-
-function renderCompetitiveMatrix() {
-  const tbody = document.getElementById('competitive-matrix-body');
-  if (!tbody) return;
-  tbody.innerHTML = (BOOT.competitiveMatrix || [])
-    .map(
-      (row) => `
-      <tr>
-        <td style="color:var(--ink-500)">${escapeHtml(row.traditional)}</td>
-        <td><strong style="color:var(--ink-900)">✓ ${escapeHtml(row.localcheck)}</strong></td>
-      </tr>`
-    )
-    .join('');
-}
-
-function renderPricing() {
-  const grid = document.getElementById('pricing-grid');
-  if (!grid) return;
-  grid.innerHTML = (BOOT.pricingPlans || [])
-    .map(
-      (plan) => `
-      <article class="price-card tilt-3d ${plan.highlighted ? 'featured' : ''}" data-tilt>
-        <div>
-          ${plan.badge ? `<span class="price-badge">${escapeHtml(plan.badge)}</span>` : ''}
-          <h3 style="margin:4px 0 6px;font-size:19px;display:flex;align-items:center;justify-content:space-between">
-            <span>${escapeHtml(plan.name)}</span>
-            <button type="button" class="help-q" data-help-title="${escapeHtml(plan.name)}" data-help="Ideal para: ${escapeHtml(plan.target)}. Modalidad: ${escapeHtml(plan.cadence)}.">?</button>
-          </h3>
-          <div class="price-target" style="font-size:12.8px;color:var(--ink-500)">${escapeHtml(plan.target)}</div>
-          <div class="price-amount">${escapeHtml(plan.priceFormatted)}</div>
-          <div class="price-cadence">${escapeHtml(plan.cadence)}</div>
-          <ul class="price-features">
-            ${plan.features.map((f) => `<li>${escapeHtml(f)}</li>`).join('')}
-          </ul>
-        </div>
-        <button
-          type="button"
-          class="btn ${plan.highlighted ? 'btn-primary' : 'btn-outline'}"
-          onclick="startFromPlan('${escapeHtml(plan.id)}', '${escapeHtml(plan.name)}')"
-        >
-          Probar con mi local ahora →
-        </button>
-      </article>`
-    )
-    .join('');
-}
-
-function startFromPlan(planId, planName) {
-  if (planId === 'comparador_10') {
-    switchTab('comparador');
-  } else {
-    switchTab('evaluador');
-  }
-  showToast(`Seleccionaste "${planName}". Ingresa los datos reales de tu local para comenzar.`);
-}
-
-function renderOfficialMunicipalLinks() {
-  const box = document.getElementById('official-communes-links');
-  if (!box || !BOOT) return;
-  box.innerHTML = BOOT.communes
-    .map(
-      (c) => `
-      <a class="btn btn-outline btn-sm" href="${escapeHtml(c.prcPortal || c.domPortal)}" target="_blank" rel="noopener">
-        Municipalidad de ${escapeHtml(c.name)} ↗
-      </a>`
-    )
-    .join('');
-}
-
-/* =========================================================
-   MAP & REAL ADDRESS GEOCODING (OPENSTREETMAP CHILE)
-   ========================================================= */
-function initMapIfNeeded() {
-  if (leafletMap || typeof L === 'undefined' || !BOOT) return;
-  const first = BOOT.communes[0];
-  leafletMap = L.map('santiago-map').setView([first.center.lat, first.center.lng], 13);
-  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    maxZoom: 19,
-    attribution: '© OpenStreetMap'
-  }).addTo(leafletMap);
-
-  mapMarker = L.marker([first.center.lat, first.center.lng]).addTo(leafletMap);
-
-  leafletMap.on('click', (ev) => {
-    const { lat, lng } = ev.latlng;
-    currentPinnedCoords = { lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) };
-    mapMarker.setLatLng([lat, lng]);
-
-    let best = BOOT.communes[0];
-    let minD = Infinity;
-    BOOT.communes.forEach((c) => {
-      const d = Math.hypot(c.center.lat - lat, c.center.lng - lng);
-      if (d < minD) {
-        minD = d;
-        best = c;
-      }
-    });
-    document.getElementById('ev-commune').value = best.id;
-    showToast(`Ubicación marcada en ${best.name}.`);
-  });
-}
-
-function onCommuneChange() {
-  const id = document.getElementById('ev-commune').value;
-  const c = BOOT.communes.find((x) => x.id === id);
-  currentPinnedCoords = null;
-  if (c && leafletMap) {
-    leafletMap.setView([c.center.lat, c.center.lng], 14);
-    if (mapMarker) mapMarker.setLatLng([c.center.lat, c.center.lng]);
-  }
-}
-
-async function geocodeAddressOnMap() {
-  initMapIfNeeded();
-  const address = document.getElementById('ev-address').value.trim();
-  const communeId = document.getElementById('ev-commune').value;
-  const commune = BOOT.communes.find((x) => x.id === communeId) || BOOT.communes[0];
-  if (address.length < 4) {
-    showToast('Escribe primero la calle y número del local para buscarlo en el mapa.');
-    return;
-  }
-  try {
-    const q = encodeURIComponent(`${address}, ${commune.name}, Santiago, Chile`);
-    const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=cl&q=${q}`);
-    const results = await res.json();
-    if (Array.isArray(results) && results.length > 0) {
-      const lat = Number(results[0].lat);
-      const lon = Number(results[0].lon);
-      currentPinnedCoords = { lat, lng: lon };
-      if (leafletMap) {
-        leafletMap.setView([lat, lon], 16);
-        if (mapMarker) mapMarker.setLatLng([lat, lon]);
-      }
-      showToast(`Dirección ubicada en el mapa de ${commune.name}.`);
-    } else {
-      showToast('No encontramos el punto exacto por texto; puedes tocar el mapa directamente para marcarlo.');
-    }
-  } catch (_) {
-    showToast('Puedes tocar directamente el mapa para ajustar el punto exacto del local.');
-  }
-}
-
-/* =========================================================
-   STEP 1: EVALUATOR
-   ========================================================= */
-function populateEvaluatorControls() {
-  const sel = document.getElementById('ev-commune');
-  sel.innerHTML = BOOT.communes
-    .map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`)
-    .join('');
-
-  const actContainer = document.getElementById('ev-activities-list');
-  const rows = [];
-  BOOT.categories.forEach((cat) => {
-    cat.activities.forEach((act, idx) => {
-      const defaultChecked = cat.id === 'gastronomia' && idx === 0 ? 'checked' : '';
-      rows.push(`
-        <div class="giro-option">
-          <label style="display:flex;align-items:center;cursor:pointer;flex:1;margin:0">
-            <input type="checkbox" name="ev-activity" value="${escapeHtml(act.id)}" ${defaultChecked} />
-            <span>
-              <strong>${escapeHtml(act.name)}</strong>
-              <span style="display:block;font-size:11.5px;color:var(--ink-500)">${escapeHtml(cat.name)}</span>
-            </span>
-          </label>
-          <button
-            type="button"
-            class="help-q"
-            data-help-title="${escapeHtml(act.name)}"
-            data-help="${escapeHtml(act.plainDescription || 'Revisa los permisos municipales y sanitarios requeridos para abrir este rubro.')} Tamaño habitual sugerido: desde ${escapeHtml(act.minRecommendedAreaM2 || 25)} m²."
-          >?</button>
-        </div>
-      `);
-    });
-  });
-  actContainer.innerHTML = rows.join('');
-}
-
-async function submitEvaluation(event) {
-  event.preventDefault();
-  const checked = Array.from(document.querySelectorAll('input[name="ev-activity"]:checked')).map(
-    (el) => el.value
-  );
-  if (checked.length === 0) {
-    showToast('Marca al menos un tipo de negocio que quieras evaluar.');
-    return;
-  }
-
-  const address = document.getElementById('ev-address').value.trim();
-  const areaVal = Number(document.getElementById('ev-area').value) || 0;
-  const copVal = document.getElementById('ev-copropiedad').value;
-
+async function submitEmailAuth(e) {
+  e.preventDefault();
+  const endpoint = authMode === 'register' ? '/api/auth/register' : '/api/auth/login';
   const payload = {
-    communeId: document.getElementById('ev-commune').value,
-    address,
-    areaM2: areaVal,
-    rolSii: document.getElementById('ev-rol').value.trim(),
-    activityIds: checked,
-    cipStatus: document.getElementById('ev-cip').value,
-    cipNumber: document.getElementById('ev-cip-num').value.trim(),
-    recepcionStatus: document.getElementById('ev-recepcion').value,
-    isCopropiedad: copVal !== 'no_aplica',
-    copropiedadStatus: copVal,
-    extractionDuctStatus: document.getElementById('ev-ducto').value,
-    universalAccessStatus: document.getElementById('ev-accesibilidad').value,
-    isPatrimonial: document.getElementById('ev-patrimonial').checked,
-    lat: currentPinnedCoords ? currentPinnedCoords.lat : undefined,
-    lng: currentPinnedCoords ? currentPinnedCoords.lng : undefined
+    name: document.getElementById('auth-name').value.trim(),
+    email: document.getElementById('auth-email').value.trim(),
+    password: document.getElementById('auth-password').value
   };
-
-  const btn = document.getElementById('ev-submit-btn');
-  btn.disabled = true;
-  btn.textContent = 'Analizando antecedentes de tu propiedad...';
-
   try {
-    const res = await fetch('/api/evaluations', {
+    const res = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
     const out = await res.json();
-    if (!out.ok) throw new Error(out.error || 'No se pudo evaluar el local.');
-
-    const passport = out.passport;
-    // Upsert by same commune + address in user's private local list
-    const existingIdx = savedPassports.findIndex(
-      (p) =>
-        p.property.communeId === passport.property.communeId &&
-        p.property.address.toLowerCase() === passport.property.address.toLowerCase()
-    );
-    if (existingIdx >= 0) {
-      savedPassports[existingIdx] = passport;
-    } else {
-      savedPassports.unshift(passport);
-    }
-    selectedPassportId = passport.id;
-    persistPassports();
-
-    renderEvaluationOutput(out.evaluation, passport);
-    showToast('Diagnóstico listo y guardado en tu carpeta "Mis locales".');
+    if (!out.ok) throw new Error(out.error || 'No se pudo autenticar.');
+    completeLoginSession(out.user, out.token);
   } catch (err) {
     showToast(err.message);
-  } finally {
-    btn.disabled = false;
-    btn.textContent = 'Obtener diagnóstico claro y guardar en Mis Locales';
   }
 }
 
-function renderEvaluationOutput(ev, passport) {
-  const container = document.getElementById('eval-result-container');
-  const communeObj = BOOT.communes.find((c) => c.id === ev.property.communeId) || BOOT.communes[0];
+function triggerGoogleLogin() {
+  const clientId = AUTH_CFG?.googleClientId;
+  if (!window.google?.accounts?.oauth2 || !clientId) {
+    showToast('Cargando módulo de Google OAuth. Intenta de nuevo en un segundo o ingresa con tu correo.');
+    return;
+  }
+  const tokenClient = window.google.accounts.oauth2.initTokenClient({
+    client_id: clientId,
+    scope: 'openid email profile',
+    callback: async (resp) => {
+      if (resp.error || !resp.access_token) {
+        showToast('Inicio con Google cancelado.');
+        return;
+      }
+      try {
+        const r = await fetch('/api/auth/google', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ accessToken: resp.access_token })
+        });
+        const out = await r.json();
+        if (!out.ok) throw new Error(out.error || 'No se pudo validar sesión con Google.');
+        completeLoginSession(out.user, out.token);
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+  });
+  tokenClient.requestAccessToken({ prompt: 'select_account' });
+}
 
-  const activitiesHtml = (ev.activityResults || [])
-    .map((act) => {
-      const findingsHtml = (act.findings || [])
-        .map(
-          (f) => `
-          <div class="evidence-item">
-            <strong>${escapeHtml(f.dimension)} — ${escapeHtml(f.result)}</strong><br>
-            ${escapeHtml(f.evidence)}
-            <span class="evidence-cite">Referencia: ${escapeHtml(f.source)}</span>
-          </div>`
-        )
-        .join('');
+function triggerAppleLogin() {
+  if (!AUTH_CFG?.appleWebEnabled || !AUTH_CFG?.appleClientId) {
+    showToast('Sign in with Apple está activo de forma nativa en iPhone/iOS. En web puedes ingresar con Google o tu correo.');
+    return;
+  }
+  const params = new URLSearchParams({
+    client_id: AUTH_CFG.appleClientId,
+    redirect_uri: AUTH_CFG.appleRedirectUri,
+    response_type: 'code id_token',
+    response_mode: 'form_post',
+    scope: 'name email'
+  });
+  window.open(`https://appleid.apple.com/auth/authorize?${params.toString()}`, 'apple_oauth', 'width=520,height=640');
+}
 
-      const restrictionsHtml = (act.restrictions || []).length
-        ? `<ul style="margin:6px 0 12px;padding-left:18px;font-size:13px">
-            ${act.restrictions
-              .map(
-                (r) =>
-                  `<li style="margin-bottom:6px"><strong>${escapeHtml(r.title)}:</strong> ${escapeHtml(r.detail)} <span style="color:var(--ink-500)">(${escapeHtml(r.source)})</span></li>`
-              )
-              .join('')}
-           </ul>`
-        : `<div style="background:var(--ok-bg);color:var(--ok-fg);padding:10px 12px;border-radius:10px;font-size:13px;margin-bottom:12px">No aparecen bloqueos directos en los antecedentes que indicaste para este rubro.</div>`;
+window.addEventListener('message', (ev) => {
+  if (ev.data && ev.data.type === 'localcheck_apple_auth' && ev.data.ok) {
+    completeLoginSession(ev.data.user, ev.data.token);
+  }
+});
 
-      const permitsHtml = [...(act.municipalRequirements || []), ...(act.sectorialPermits || [])]
-        .map(
-          (p) =>
-            `<li style="margin-bottom:6px"><strong>${escapeHtml(p.authority)}:</strong> ${escapeHtml(p.requirement || p.permit)}. ${p.detail ? `<span style="color:var(--ink-500)">${escapeHtml(p.detail)}</span>` : ''}</li>`
-        )
-        .join('');
+function completeLoginSession(user, token) {
+  currentUser = user;
+  authToken = token;
+  try {
+    localStorage.setItem(KEYS.TOKEN, token);
+    localStorage.setItem(KEYS.USER, JSON.stringify(user));
+  } catch {}
+  loadUserWorkspaceData();
+  showToast(`Sesión iniciada: ${user.name}`);
+  openWorkspace('resumen');
+}
 
-      return `
-        <div class="result-activity-box">
-          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:8px">
-            <div>
-              <span style="font-size:11.5px;font-weight:800;color:var(--gold-700);text-transform:uppercase">${escapeHtml(act.categoryName)} · Trámites habituales: ${escapeHtml(act.typicalApprovalDays)}</span>
-              <h3 style="margin:3px 0;font-size:18px">${escapeHtml(act.activityName)}</h3>
-            </div>
-            <span class="status-badge status-${escapeHtml(act.status)}">${escapeHtml(act.statusLabel)}</span>
-          </div>
-          <p style="font-size:13.6px;background:var(--surface-50);padding:11px 14px;border-radius:11px;margin:8px 0 14px;font-weight:600">${escapeHtml(act.summary)}</p>
+function logoutSession() {
+  currentUser = null;
+  authToken = null;
+  try {
+    localStorage.removeItem(KEYS.TOKEN);
+    localStorage.removeItem(KEYS.USER);
+  } catch {}
+  loadUserWorkspaceData();
+  showToast('Sesión cerrada.');
+  showPublicShell();
+}
 
-          <h4 style="font-size:12px;text-transform:uppercase;color:var(--ink-700);margin:10px 0 6px">Qué revisamos en tus documentos</h4>
-          ${findingsHtml}
+/* =========================================================
+   PUBLIC LANDING BINDINGS
+   ========================================================= */
+function renderPublicShellData() {
+  const qCommune = document.getElementById('quick-commune');
+  if (qCommune && BOOT) {
+    qCommune.innerHTML = BOOT.communes
+      .map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`)
+      .join('');
+  }
 
-          <h4 style="font-size:12px;text-transform:uppercase;color:var(--ink-700);margin:12px 0 6px">Obstáculos o cuidados a resolver antes de firmar</h4>
-          ${restrictionsHtml}
+  const grid = document.getElementById('pub-pricing-grid');
+  if (grid && BOOT) {
+    grid.innerHTML = BOOT.pricingPlans.map((p) => renderPlanCardHtml(p)).join('');
+  }
+}
 
-          <h4 style="font-size:12px;text-transform:uppercase;color:var(--ink-700);margin:12px 0 6px">Permisos que necesitarás para abrir legalmente</h4>
-          <ul style="margin:0;padding-left:18px;font-size:13px">${permitsHtml}</ul>
+function renderPlanCardHtml(p) {
+  const dark = Boolean(p.highlighted);
+  return `
+    <div class="card-lg card-hover" style="display:flex;flex-direction:column;justify-content:space-between;${dark ? 'background:var(--graphite-900);color:#fff;border-color:var(--graphite-900)' : ''}">
+      <div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+          <span class="eyebrow" style="${dark ? 'color:rgba(255,255,255,0.6)' : ''}">${escapeHtml(p.tag)}</span>
+          ${p.badge ? `<span style="font-family:var(--font-mono);font-size:9px;letter-spacing:0.14em;padding:3px 8px;border-radius:999px;background:#fff;color:var(--graphite-900)">${escapeHtml(p.badge)}</span>` : ''}
         </div>
+        <h3 style="font-family:var(--font-heading);font-size:19px;font-weight:500;margin:0 0 6px">${escapeHtml(p.name)}</h3>
+        <div style="font-family:var(--font-heading);font-size:28px;font-weight:300;letter-spacing:-0.03em;margin:10px 0">${escapeHtml(p.priceFormatted)}</div>
+        <p style="font-size:12.5px;${dark ? 'color:rgba(255,255,255,0.68)' : 'color:var(--graphite-500)'};margin:0 0 16px">${escapeHtml(p.target)}</p>
+        <ul style="margin:0 0 22px;padding-left:18px;font-size:12.5px;${dark ? 'color:rgba(255,255,255,0.86)' : 'color:var(--graphite-700)'}">
+          ${p.features.map((f) => `<li style="margin-bottom:6px">${escapeHtml(f)}</li>`).join('')}
+        </ul>
+      </div>
+      <button type="button" class="btn ${dark ? 'btn-white' : 'btn-outline'}" style="width:100%" onclick="selectSubscriptionPlan('${escapeHtml(p.name)}')">
+        Solicitar plan →
+      </button>
+    </div>
+  `;
+}
+
+function startFromQuickBar(e) {
+  e.preventDefault();
+  const addr = document.getElementById('quick-address').value.trim();
+  const comm = document.getElementById('quick-commune').value;
+  wizard = createInitialWizardState();
+  if (addr) wizard.street = addr;
+  if (comm) wizard.communeId = comm;
+  openWorkspace('nueva');
+}
+
+/* =========================================================
+   PANEL ROUTER & PAGES (/panel/*)
+   ========================================================= */
+function renderCurrentPanelPage() {
+  const root = document.getElementById('panel-dynamic-root');
+  if (!root || !BOOT) return;
+
+  switch (currentPanelPage) {
+    case 'resumen':
+      root.innerHTML = renderResumenPage();
+      break;
+    case 'nueva':
+      root.innerHTML = renderNuevaEvaluacionWizard();
+      break;
+    case 'resultado':
+      root.innerHTML = renderResultadoPage();
+      break;
+    case 'propiedades':
+      root.innerHTML = renderPropiedadesPage();
+      break;
+    case 'propiedad_detalle':
+      root.innerHTML = renderPropiedadDetallePage();
+      break;
+    case 'pasaportes':
+      root.innerHTML = renderPasaportesPage();
+      break;
+    case 'comparador':
+      root.innerHTML = renderComparadorPage();
+      break;
+    case 'informes':
+      root.innerHTML = renderInformesPage();
+      break;
+    case 'suscripcion':
+      root.innerHTML = renderSuscripcionPage();
+      break;
+    case 'configuracion':
+      root.innerHTML = renderConfiguracionPage();
+      break;
+    case 'admin':
+      root.innerHTML = renderAdminPage();
+      break;
+    default:
+      root.innerHTML = renderResumenPage();
+  }
+}
+
+/* B1: /panel — RESUMEN */
+function renderResumenPage() {
+  const firstName = currentUser ? currentUser.name.split(' ')[0] : 'Visitante';
+  const totalEvaluations = userProperties.reduce((acc, p) => acc + (p.activityResults?.length || 1), 0);
+  const totalProps = userProperties.length;
+  const pendingCount = userProperties.filter((p) => p.overallStatus === 'INSUFICIENTE' || p.overallStatus === 'CONDICIONADO').length;
+
+  const statusCounts = { FAVORABLE: 0, CONDICIONADO: 0, INCOMPATIBLE: 0, INSUFICIENTE: 0 };
+  userProperties.forEach((p) => {
+    statusCounts[p.overallStatus] = (statusCounts[p.overallStatus] || 0) + 1;
+  });
+
+  const months = ['jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+  const currentMonthCount = totalEvaluations;
+  const barsSvg = months
+    .map((m, idx) => {
+      const val = idx === 5 ? currentMonthCount : 0;
+      const h = val > 0 ? Math.min(115, 24 + val * 18) : 4;
+      const x = 38 + idx * 82;
+      const y = 140 - h;
+      return `
+        <rect x="${x}" y="${y}" width="32" height="${h}" rx="5" fill="${val > 0 ? '#18181B' : '#E4E4E7'}"></rect>
+        <text x="${x + 16}" y="164" text-anchor="middle" fill="#71717A" font-size="10.5" font-family="JetBrains Mono, monospace">${m}</text>
       `;
     })
     .join('');
 
-  const missingHtml = (ev.consolidatedMissingDocs || []).length
-    ? `<ul style="margin:8px 0 0;padding-left:18px;font-size:13.2px">
-        ${ev.consolidatedMissingDocs
-          .map(
-            (m) =>
-              `<li style="margin-bottom:6px"><strong>[${escapeHtml(m.priority)}]</strong> ${escapeHtml(m.doc)} — <span style="color:var(--ink-500)">${escapeHtml(m.owner)}</span></li>`
-          )
-          .join('')}
-       </ul>`
-    : `<p style="margin:0;color:var(--ok-fg);font-size:13.2px;font-weight:700">Declaraste contar con los documentos municipales principales del inmueble.</p>`;
+  const distHtml =
+    totalProps === 0
+      ? `<div style="padding:48px 12px;text-align:center;font-size:12.5px;color:var(--graphite-500)">Aún no hay evaluaciones para mostrar.</div>`
+      : [
+          ['Favorable', statusCounts.FAVORABLE, '#18181B'],
+          ['Condicionado', statusCounts.CONDICIONADO, '#52525B'],
+          ['Información insuficiente', statusCounts.INSUFICIENTE, '#A1A1AA'],
+          ['Incompatibilidad', statusCounts.INCOMPATIBLE, '#E11D48']
+        ]
+          .map(([lbl, cnt, col]) => {
+            const pct = Math.round((cnt / Math.max(1, totalProps)) * 100);
+            return `
+              <div style="margin-bottom:13px">
+                <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:5px">
+                  <span>${lbl}</span><span style="color:var(--graphite-500)">${cnt} (${pct}%)</span>
+                </div>
+                <div style="height:6px;background:var(--secondary);border-radius:999px;overflow:hidden">
+                  <div style="height:100%;width:${pct}%;background:${col}"></div>
+                </div>
+              </div>`;
+          })
+          .join('');
 
-  container.innerHTML = `
-    <div class="card">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap;border-bottom:1px solid var(--border-light);padding-bottom:16px;margin-bottom:16px">
-        <div>
-          <span style="font-size:11.5px;font-weight:900;color:var(--gold-700);text-transform:uppercase">Diagnóstico del Local · ${escapeHtml(ev.property.communeName)}</span>
-          <h2 style="margin:4px 0;font-size:24px">${escapeHtml(ev.property.address)}</h2>
-          <div style="font-size:13px;color:var(--ink-500)">${ev.property.areaM2 ? `${escapeHtml(ev.property.areaM2)} m² · ` : ''}Rol: ${escapeHtml(ev.property.rolSii)}</div>
-        </div>
-        <div style="display:flex;flex-direction:column;align-items:flex-end;gap:9px">
-          <span class="status-badge status-${escapeHtml(ev.overallStatus)}">${escapeHtml(ev.overallStatusLabel)}</span>
-          <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <a class="btn btn-outline btn-sm" href="${escapeHtml(communeObj.domPortal)}" target="_blank" rel="noopener">
-              Ir a Municipalidad de ${escapeHtml(ev.property.communeName)} ↗
-            </a>
-            ${
-              passport
-                ? `<button type="button" class="btn btn-primary btn-sm" onclick="openPrintablePdf('${escapeHtml(passport.id)}')">
-                     Descargar / Imprimir PDF
-                   </button>`
-                : ''
-            }
+  const recentListHtml =
+    totalProps === 0
+      ? `
+      <div style="padding:44px 20px;text-align:center">
+        <div style="font-size:18px;color:var(--graphite-400)">✦</div>
+        <div style="font-family:var(--font-heading);font-size:14.5px;font-weight:500;margin:8px 0 4px">Aún no has realizado evaluaciones.</div>
+        <div style="font-size:12px;color:var(--graphite-500);margin-bottom:16px">Inicia el asistente de 6 etapas para crear tu primer expediente.</div>
+        <button type="button" class="btn btn-primary" onclick="startFreshWizard()">Crear la primera →</button>
+      </div>`
+      : userProperties
+          .slice(0, 4)
+          .map(
+            (p) => `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 20px;border-bottom:1px solid var(--border);cursor:pointer" onclick="openEvaluationDetail('${escapeHtml(p.id)}')">
+            <div>
+              <div style="font-weight:500;font-size:13px">${escapeHtml(p.activityResults?.[0]?.activityName || 'Evaluación')}</div>
+              <div style="font-size:11.5px;color:var(--graphite-500)">${escapeHtml(p.property.address)}, ${escapeHtml(p.property.communeName)}</div>
+            </div>
+            ${statusPillHtml(p.overallStatus, p.overallStatusShort)}
+          </div>`
+          )
+          .join('');
+
+  const recentPropsHtml =
+    totalProps === 0
+      ? `<div style="padding:26px 20px;text-align:center;font-size:12.5px;color:var(--graphite-500)">Sin propiedades registradas.</div>`
+      : userProperties
+          .slice(0, 3)
+          .map(
+            (p) => `
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:11px 20px;border-bottom:1px solid var(--border);cursor:pointer" onclick="openPropertyDetail('${escapeHtml(p.id)}')">
+            <div style="font-size:12.5px"><strong>${escapeHtml(p.property.address)}</strong><span style="color:var(--graphite-500)"> · ${escapeHtml(p.property.communeName)}</span></div>
+            <span style="font-family:var(--font-mono);font-size:10px;color:var(--graphite-500)">${escapeHtml(p.brokerCode)}</span>
+          </div>`
+          )
+          .join('');
+
+  return `
+    <div class="page-header">
+      <div>
+        <div class="eyebrow">RESUMEN</div>
+        <h1 class="h-panel">Hola, ${escapeHtml(firstName)}.</h1>
+        <p class="page-header-desc">Estado de tus evaluaciones, propiedades y pasaportes comerciales.</p>
+      </div>
+      <button type="button" class="btn btn-primary" onclick="startFreshWizard()">+ Nueva evaluación</button>
+    </div>
+
+    <div class="grid-4" style="margin-bottom:18px">
+      <div class="kpi-card">
+        <div class="kpi-top"><span class="eyebrow">EVALUACIONES</span><span class="kpi-icon">▤</span></div>
+        <div class="kpi-number">${totalEvaluations}</div>
+        <div class="kpi-sub">Total registradas</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-top"><span class="eyebrow">PROPIEDADES</span><span class="kpi-icon">⌂</span></div>
+        <div class="kpi-number">${totalProps}</div>
+        <div class="kpi-sub">Inmuebles analizados</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-top"><span class="eyebrow">PASAPORTES</span><span class="kpi-icon">❐</span></div>
+        <div class="kpi-number">${totalProps}</div>
+        <div class="kpi-sub">Expedientes creados</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-top"><span class="eyebrow">PENDIENTES</span><span class="kpi-icon">◷</span></div>
+        <div class="kpi-number">${pendingCount}</div>
+        <div class="kpi-sub">Con documentos por confirmar</div>
+      </div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:1.5fr 1fr;gap:16px;margin-bottom:18px" class="resp-split">
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+          <div>
+            <div class="eyebrow">ACTIVIDAD</div>
+            <div style="font-family:var(--font-heading);font-size:15px;font-weight:500;margin-top:2px">Evaluaciones por mes</div>
           </div>
+          <span style="background:var(--secondary);padding:4px 10px;border-radius:999px;font-family:var(--font-mono);font-size:9.5px;color:var(--graphite-600)">6 MESES</span>
         </div>
+        <svg viewBox="0 0 530 175" style="width:100%;height:175px;display:block">
+          <line x1="20" y1="35" x2="510" y2="35" stroke="#E4E4E7" stroke-dasharray="3 3"/>
+          <line x1="20" y1="88" x2="510" y2="88" stroke="#E4E4E7" stroke-dasharray="3 3"/>
+          <line x1="20" y1="140" x2="510" y2="140" stroke="#E4E4E7"/>
+          ${barsSvg}
+        </svg>
       </div>
 
-      ${activitiesHtml}
+      <div class="card">
+        <div class="eyebrow">DISTRIBUCIÓN</div>
+        <div style="font-family:var(--font-heading);font-size:15px;font-weight:500;margin:2px 0 16px">Estado de las evaluaciones</div>
+        ${distHtml}
+      </div>
+    </div>
 
-      <div style="background:var(--gold-50);border:1.5px solid #ead884;border-radius:14px;padding:16px">
-        <h4 style="margin:0 0 4px;font-size:13.5px;text-transform:uppercase;display:flex;align-items:center;justify-content:space-between">
-          <span>Lista de documentos por pedir o confirmar antes de firmar</span>
-          <button type="button" class="help-q" data-help-title="¿Cómo usar esta lista?" data-help="Envíale esta lista al propietario o corredor del local antes de firmar el contrato o entregar dinero de garantía.">?</button>
-        </h4>
-        ${missingHtml}
+    <div style="display:grid;grid-template-columns:1.5fr 1fr;gap:16px" class="resp-split">
+      <div class="table-card">
+        <div style="padding:14px 20px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center">
+          <strong style="font-family:var(--font-heading);font-weight:500;font-size:14.5px">Últimas actividades</strong>
+          <button type="button" class="btn btn-ghost" style="height:28px;padding:0 8px;font-size:12px" onclick="openWorkspace('informes')">Ver informes →</button>
+        </div>
+        ${recentListHtml}
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:16px">
+        <div class="table-card">
+          <div style="padding:14px 20px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center">
+            <strong style="font-family:var(--font-heading);font-weight:500;font-size:14.5px">Propiedades recientes</strong>
+            <button type="button" class="btn btn-ghost" style="height:28px;padding:0 8px;font-size:12px" onclick="openWorkspace('propiedades')">Ver todas</button>
+          </div>
+          ${recentPropsHtml}
+        </div>
+
+        <div class="card" style="background:var(--graphite-900);border-color:var(--graphite-900);color:#fff">
+          <div class="eyebrow" style="color:rgba(255,255,255,0.45)">MI PLAN</div>
+          <div style="font-family:var(--font-heading);font-size:17px;font-weight:500;margin:6px 0 4px">${escapeHtml(currentUser?.planName || 'Sin plan activo')}</div>
+          <p style="font-size:12.5px;color:rgba(255,255,255,0.65);margin:0 0 14px">Solicita un plan para ampliar la capacidad operativa de tu cartera.</p>
+          <button type="button" class="btn btn-white" onclick="openWorkspace('suscripcion')">Gestionar suscripción →</button>
+        </div>
       </div>
     </div>
   `;
 }
 
-/* =========================================================
-   STEP 2: MIS LOCALES GUARDADOS (PASAPORTES) & PDF REPORT
-   ========================================================= */
-function renderPassportsWorkspace() {
-  const wrap = document.getElementById('passports-workspace');
-  if (!wrap) return;
+/* B2: /panel/evaluaciones/nueva — 6-STEP HORIZONTAL WIZARD */
+function startFreshWizard() {
+  wizard = createInitialWizardState();
+  openWorkspace('nueva');
+}
 
-  if (savedPassports.length === 0) {
-    wrap.innerHTML = `
-      <div class="card empty-state-3d">
-        <img src="/assets/localcheck-logo-square.png" alt="LOCALCHECK" style="width:70px;height:70px;border-radius:16px;margin-bottom:14px" />
-        <h3 style="margin:0 0 8px">Todavía no has guardado ningún local</h3>
-        <p style="margin:0 auto 18px;max-width:520px;font-size:14.2px;color:var(--ink-500)">
-          Aquí no mostramos propiedades ficticias ni de relleno. Apenas revises tu primer local real en el Paso 1, quedará guardado aquí para que puedas actualizar sus papeles o imprimir su informe PDF cuando quieras.
-        </p>
-        <button type="button" class="btn btn-primary" onclick="switchTab('evaluador')">
-          Revisar mi primer local ahora →
-        </button>
+function renderNuevaEvaluacionWizard() {
+  const steps = ['Dirección', 'Actividad', 'Inmueble', 'Documentos', 'Evaluación', 'Resultado'];
+  const stepperHtml = steps
+    .map((label, idx) => {
+      const num = idx + 1;
+      const cls = num === wizard.step ? 'current' : num < wizard.step ? 'done' : '';
+      const line = num < 6 ? '<span class="step-line"></span>' : '';
+      return `
+        <div class="step-node ${cls}">
+          <span class="step-circle">${num < wizard.step ? '✓' : num}</span>
+          <span>${label}</span>
+        </div>
+        ${line}
+      `;
+    })
+    .join('');
+
+  let stepBody = '';
+  if (wizard.step === 1) stepBody = renderWizardStep1();
+  else if (wizard.step === 2) stepBody = renderWizardStep2();
+  else if (wizard.step === 3) stepBody = renderWizardStep3();
+  else if (wizard.step === 4) stepBody = renderWizardStep4();
+  else if (wizard.step === 5) stepBody = renderWizardStep5();
+
+  const footerNav =
+    wizard.step < 5
+      ? `
+      <div style="margin-top:24px;padding-top:16px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center">
+        <button type="button" class="btn btn-ghost" ${wizard.step === 1 ? 'disabled' : ''} onclick="wizardPrevStep()">← Atrás</button>
+        <button type="button" class="btn btn-primary" onclick="wizardNextStep()">Continuar →</button>
+      </div>`
+      : '';
+
+  return `
+    <div class="page-header">
+      <div>
+        <div class="eyebrow">NUEVA EVALUACIÓN</div>
+        <h1 class="h-panel">Evalúa la factibilidad comercial de un inmueble.</h1>
+        <p class="page-header-desc">Seis etapas: dirección, actividad, características del inmueble, documentación, evaluación y resultado. Puedes continuar sin documentos y la evaluación declarará lo que falta.</p>
       </div>
-    `;
+    </div>
+
+    <div class="card-lg">
+      <div class="stepper-bar">${stepperHtml}</div>
+      ${stepBody}
+      ${footerNav}
+    </div>
+  `;
+}
+
+function renderWizardStep1() {
+  const hasExisting = userProperties.length > 0;
+  return `
+    <div class="grid-2" style="gap:12px;margin-bottom:20px">
+      <button type="button" class="choice-card ${wizard.mode === 'new' ? 'selected' : ''}" onclick="setWizardMode('new')">
+        <div>
+          <strong style="font-size:13.5px;display:block">Nueva propiedad</strong>
+          <span style="font-size:12px;color:var(--graphite-500)">Se crea un pasaporte comercial nuevo.</span>
+        </div>
+        <span class="radio-dot">${wizard.mode === 'new' ? '✓' : ''}</span>
+      </button>
+
+      <button type="button" class="choice-card ${wizard.mode === 'existing' ? 'selected' : ''} ${!hasExisting ? 'disabled' : ''}" ${!hasExisting ? 'disabled' : ''} onclick="setWizardMode('existing')">
+        <div>
+          <strong style="font-size:13.5px;display:block">Propiedad existente</strong>
+          <span style="font-size:12px;color:var(--graphite-500)">Reutiliza un expediente y sus documentos.</span>
+        </div>
+        <span class="radio-dot">${wizard.mode === 'existing' ? '✓' : ''}</span>
+      </button>
+    </div>
+
+    ${
+      wizard.mode === 'existing' && hasExisting
+        ? `
+        <label class="field">
+          <span class="field-label">Selecciona una propiedad de tu cartera</span>
+          <select class="select" onchange="selectExistingPropertyInWizard(this.value)">
+            ${userProperties
+              .map(
+                (p) =>
+                  `<option value="${escapeHtml(p.id)}" ${wizard.existingPropertyId === p.id ? 'selected' : ''}>${escapeHtml(p.property.address)} (${escapeHtml(p.property.communeName)})</option>`
+              )
+              .join('')}
+          </select>
+        </label>`
+        : ''
+    }
+
+    <label class="field">
+      <span class="field-label">Dirección ${qTip('Escribe la calle o avenida donde se ubica el local comercial.')}</span>
+      <input class="input" type="text" placeholder="Av. Providencia" value="${escapeHtml(wizard.street)}" oninput="wizard.street=this.value" />
+      <span class="field-hint">Calle o avenida del inmueble.</span>
+    </label>
+
+    <div class="grid-2" style="gap:16px">
+      <label class="field">
+        <span class="field-label">Número ${qTip('Numeración municipal y número de local o unidad si aplica.')}</span>
+        <input class="input" type="text" placeholder="1234" value="${escapeHtml(wizard.streetNumber)}" oninput="wizard.streetNumber=this.value" />
+      </label>
+
+      <label class="field">
+        <span class="field-label">Comuna ${qTip('Comunas habilitadas en esta etapa: Providencia, Las Condes, Santiago, Ñuñoa y Vitacura.')}</span>
+        <select class="select" onchange="wizard.communeId=this.value">
+          ${BOOT.communes
+            .map(
+              (c) =>
+                `<option value="${escapeHtml(c.id)}" ${c.id === wizard.communeId ? 'selected' : ''}>${escapeHtml(c.name)}</option>`
+            )
+            .join('')}
+        </select>
+      </label>
+    </div>
+
+    <label class="field">
+      <span class="field-label">Región</span>
+      <select class="select" onchange="wizard.region=this.value">
+        ${BOOT.regions
+          .map(
+            (r) =>
+              `<option value="${escapeHtml(r)}" ${r === wizard.region ? 'selected' : ''}>${escapeHtml(r)}</option>`
+          )
+          .join('')}
+      </select>
+    </label>
+
+    <div class="dashed-note">
+      Ingresa la dirección manualmente. Cobertura inicial verificada: Providencia, Las Condes, Santiago, Ñuñoa y Vitacura. La zonificación nunca se adivina solo con el nombre de la calle; se respalda con los certificados del predio.
+    </div>
+  `;
+}
+
+function renderWizardStep2() {
+  const cat = BOOT.categories.find((c) => c.id === wizard.categoryFilter) || BOOT.categories[0];
+  const pills = BOOT.categories
+    .map(
+      (c) => `
+      <button
+        type="button"
+        class="btn btn-pill ${c.id === cat.id ? 'btn-primary' : 'btn-outline'}"
+        style="height:32px;font-size:12px"
+        onclick="wizard.categoryFilter='${escapeHtml(c.id)}';renderCurrentPanelPage();"
+      >${escapeHtml(c.name)}</button>`
+    )
+    .join('');
+
+  const cards = cat.activities
+    .map(
+      (a) => `
+      <button
+        type="button"
+        class="choice-card ${wizard.activityId === a.id ? 'selected' : ''}"
+        onclick="wizard.activityId='${escapeHtml(a.id)}';renderCurrentPanelPage();"
+      >
+        <div>
+          <strong style="font-size:13.5px;display:block;margin-bottom:3px">${escapeHtml(a.name)}</strong>
+          <span style="font-size:12px;color:var(--graphite-500)">${escapeHtml(a.summary)}</span>
+        </div>
+        <span class="radio-dot">${wizard.activityId === a.id ? '✓' : ''}</span>
+      </button>`
+    )
+    .join('');
+
+  return `
+    <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px">${pills}</div>
+    <p style="font-size:12.5px;color:var(--graphite-500);margin:0 0 16px">${escapeHtml(cat.subtitle)}</p>
+    <div class="grid-2" style="gap:10px">${cards}</div>
+  `;
+}
+
+function renderWizardStep3() {
+  return `
+    <div class="grid-2" style="gap:16px">
+      <label class="field">
+        <span class="field-label">Superficie aproximada (m²) ${qTip('Metros cuadrados totales útiles del inmueble.')}</span>
+        <input class="input" type="number" min="10" value="${escapeHtml(wizard.areaM2)}" oninput="wizard.areaM2=this.value" />
+      </label>
+
+      <label class="field">
+        <span class="field-label">Superficie de atención de público (m²) ${qTip('Área destinada directamente a clientes o pacientes.')}</span>
+        <input class="input" type="number" min="0" value="${escapeHtml(wizard.publicAreaM2)}" oninput="wizard.publicAreaM2=this.value" />
+      </label>
+
+      <label class="field">
+        <span class="field-label">Número de pisos</span>
+        <input class="input" type="number" min="1" value="${escapeHtml(wizard.floors)}" oninput="wizard.floors=this.value" />
+      </label>
+
+      <label class="field">
+        <span class="field-label">Tipo de propiedad ${qTip('Si actualmente es Casa u Oficina, se requerirá trámite de Cambio de Destino en la municipalidad.')}</span>
+        <select class="select" onchange="wizard.propertyType=this.value">
+          ${['Local comercial', 'Oficina', 'Casa', 'Galpón o bodega', 'Terreno', 'Otro']
+            .map((t) => `<option value="${t}" ${wizard.propertyType === t ? 'selected' : ''}>${t}</option>`)
+            .join('')}
+        </select>
+      </label>
+
+      <label class="field">
+        <span class="field-label">¿Qué indica el CIP sobre el uso de suelo? ${qTip('El Certificado de Informaciones Previas (CIP) emitido por la DOM indica si la zona admite o prohíbe el giro.')}</span>
+        <select class="select" onchange="wizard.cipStatus=this.value">
+          <option value="no_aportado" ${wizard.cipStatus === 'no_aportado' ? 'selected' : ''}>No sé / Aún no tengo el CIP</option>
+          <option value="permitido_cip" ${wizard.cipStatus === 'permitido_cip' ? 'selected' : ''}>CIP indica uso permitido</option>
+          <option value="condicionado_cip" ${wizard.cipStatus === 'condicionado_cip' ? 'selected' : ''}>CIP permite con condiciones</option>
+          <option value="prohibido_cip" ${wizard.cipStatus === 'prohibido_cip' ? 'selected' : ''}>CIP prohíbe este uso</option>
+        </select>
+      </label>
+
+      <label class="field">
+        <span class="field-label">¿Existe recepción definitiva? ${qTip('Certificado municipal que aprueba las obras construidas del inmueble.')}</span>
+        <select class="select" onchange="wizard.hasFinalReception=this.value">
+          <option value="por_confirmar" ${wizard.hasFinalReception === 'por_confirmar' ? 'selected' : ''}>No sé / por confirmar</option>
+          <option value="si" ${wizard.hasFinalReception === 'si' ? 'selected' : ''}>Sí</option>
+          <option value="no" ${wizard.hasFinalReception === 'no' ? 'selected' : ''}>No</option>
+        </select>
+      </label>
+
+      <label class="field">
+        <span class="field-label">¿Está habilitado como local comercial?</span>
+        <select class="select" onchange="wizard.isCommercialUnit=this.value">
+          <option value="por_confirmar" ${wizard.isCommercialUnit === 'por_confirmar' ? 'selected' : ''}>No sé / por confirmar</option>
+          <option value="si" ${wizard.isCommercialUnit === 'si' ? 'selected' : ''}>Sí</option>
+          <option value="no" ${wizard.isCommercialUnit === 'no' ? 'selected' : ''}>No</option>
+        </select>
+      </label>
+
+      <label class="field">
+        <span class="field-label">Reglamento de copropiedad / Extracción ${qTip('Importante en edificios sujetos a Ley 21.442 o locales gastronómicos con cocina caliente.')}</span>
+        <select class="select" onchange="wizard.copropiedadStatus=this.value">
+          <option value="no_aplica" ${wizard.copropiedadStatus === 'no_aplica' ? 'selected' : ''}>Sin copropiedad / No revisado</option>
+          <option value="permite_comercio" ${wizard.copropiedadStatus === 'permite_comercio' ? 'selected' : ''}>Copropiedad permite el giro</option>
+          <option value="no_revisado" ${wizard.copropiedadStatus === 'no_revisado' ? 'selected' : ''}>Edificio con reglamento pendiente</option>
+          <option value="prohibe_giro" ${wizard.copropiedadStatus === 'prohibe_giro' ? 'selected' : ''}>Copropiedad prohíbe el giro</option>
+        </select>
+      </label>
+    </div>
+
+    <label class="field">
+      <span class="field-label">Observaciones</span>
+      <textarea class="textarea" placeholder="Notas adicionales del inmueble, ductos, accesibilidad o patente anterior..." oninput="wizard.observations=this.value">${escapeHtml(wizard.observations)}</textarea>
+    </label>
+
+    <div class="dashed-note">
+      Si no conoces un antecedente, selecciona "No sé / por confirmar". La evaluación registrará explícitamente qué documentos quedan pendientes de verificación.
+    </div>
+  `;
+}
+
+function renderWizardStep4() {
+  const docTypes = [
+    'CIP',
+    'Certificado de recepción definitiva',
+    'Planos',
+    'Reglamento de copropiedad',
+    'Patente comercial anterior',
+    'Autorización sanitaria',
+    'Otro'
+  ];
+
+  const filesHtml =
+    wizard.documents.length === 0
+      ? `<div class="dashed-note" style="text-align:center;padding:28px 16px">Sin documentos cargados. Puedes continuar: la evaluación declarará la documentación pendiente.</div>`
+      : wizard.documents
+          .map(
+            (d, i) => `
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border:1px solid var(--border);border-radius:10px;margin-bottom:8px">
+            <div>
+              <strong style="font-size:12.5px">${escapeHtml(d.name)}</strong>
+              <span style="display:block;font-size:11px;color:var(--graphite-500)">${escapeHtml(d.type)} · ${escapeHtml(d.sizeKb)} KB</span>
+            </div>
+            <button type="button" class="btn btn-ghost" style="height:28px;padding:0 8px" onclick="removeWizardDoc(${i})">×</button>
+          </div>`
+          )
+          .join('');
+
+  return `
+    <div class="grid-2" style="gap:12px;margin-bottom:16px;align-items:end">
+      <label class="field" style="margin:0">
+        <span class="field-label">Tipo de documento ${qTip('Selecciona qué certificado vas a adjuntar al expediente de la propiedad.')}</span>
+        <select class="select" onchange="wizard.docTypeDraft=this.value">
+          ${docTypes.map((t) => `<option value="${t}" ${wizard.docTypeDraft === t ? 'selected' : ''}>${t}</option>`).join('')}
+        </select>
+      </label>
+
+      <div>
+        <label class="btn btn-outline" style="width:100%;height:40px;border-style:dashed;cursor:pointer">
+          <span>↑ Seleccionar archivo (PDF, PNG, JPG)</span>
+          <input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp" style="display:none" onchange="handleWizardFileSelect(event)" />
+        </label>
+      </div>
+    </div>
+
+    <div style="margin-bottom:16px">${filesHtml}</div>
+
+    <div style="background:var(--muted);border:1px solid var(--border);border-radius:10px;padding:10px 14px;font-size:11.5px;color:var(--graphite-600)">
+      🔒 Los documentos quedan asociados de forma privada a tu expediente en este espacio de trabajo.
+    </div>
+  `;
+}
+
+function renderWizardStep5() {
+  const comm = BOOT.communes.find((c) => c.id === wizard.communeId) || BOOT.communes[0];
+  let actName = wizard.activityId;
+  let catName = '';
+  BOOT.categories.forEach((c) => {
+    const found = c.activities.find((a) => a.id === wizard.activityId);
+    if (found) {
+      actName = found.name;
+      catName = c.name;
+    }
+  });
+  const fullAddr = [wizard.street, wizard.streetNumber].filter(Boolean).join(' ') || 'Por indicar';
+
+  return `
+    <dl class="dl-box" style="margin-bottom:18px">
+      <div class="dl-row"><dt>DIRECCIÓN</dt><dd>${escapeHtml(fullAddr)}</dd></div>
+      <div class="dl-row"><dt>COMUNA</dt><dd>${escapeHtml(comm.name)}</dd></div>
+      <div class="dl-row"><dt>REGIÓN</dt><dd>${escapeHtml(wizard.region)}</dd></div>
+      <div class="dl-row"><dt>ACTIVIDAD</dt><dd>${escapeHtml(actName)}</dd></div>
+      <div class="dl-row"><dt>CATEGORÍA</dt><dd>${escapeHtml(catName)}</dd></div>
+      <div class="dl-row"><dt>TIPO DE PROPIEDAD</dt><dd>${escapeHtml(wizard.propertyType)}</dd></div>
+      <div class="dl-row"><dt>SUPERFICIE</dt><dd>${escapeHtml(wizard.areaM2)} m² (Atención público: ${escapeHtml(wizard.publicAreaM2)} m²)</dd></div>
+      <div class="dl-row"><dt>RECEPCIÓN DEFINITIVA</dt><dd>${escapeHtml(wizard.hasFinalReception)}</dd></div>
+      <div class="dl-row"><dt>ESTADO CIP DECLARADO</dt><dd>${escapeHtml(wizard.cipStatus)}</dd></div>
+      <div class="dl-row"><dt>DOCUMENTOS CARGADOS</dt><dd>${wizard.documents.length} archivo(s)</dd></div>
+    </dl>
+
+    <label class="card" style="display:flex;align-items:flex-start;gap:12px;cursor:pointer;margin-bottom:20px;padding:14px 16px">
+      <input type="checkbox" ${wizard.includeAiSummary ? 'checked' : ''} onchange="wizard.includeAiSummary=this.checked" style="margin-top:3px;accent-color:var(--graphite-900)" />
+      <div>
+        <strong style="font-size:13px;display:block">✦ Incluir síntesis estructurada del diagnóstico</strong>
+        <span style="font-size:12px;color:var(--graphite-500)">Resume los hallazgos calculados por las reglas normativas sin inventar antecedentes no declarados.</span>
+      </div>
+    </label>
+
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <button type="button" class="btn btn-outline" onclick="wizardPrevStep()">← Volver</button>
+      <button type="button" class="btn btn-primary" ${wizard.running ? 'disabled' : ''} onclick="executeWizardEvaluation()">
+        ${wizard.running ? 'Evaluando antecedentes…' : 'Ejecutar evaluación →'}
+      </button>
+    </div>
+  `;
+}
+
+function setWizardMode(mode) {
+  wizard.mode = mode;
+  if (mode === 'existing' && userProperties[0]) {
+    selectExistingPropertyInWizard(userProperties[0].id);
+  } else {
+    renderCurrentPanelPage();
+  }
+}
+
+function selectExistingPropertyInWizard(propId) {
+  const found = userProperties.find((p) => p.id === propId);
+  if (!found) return;
+  wizard.existingPropertyId = found.id;
+  wizard.street = found.property.street || found.property.address;
+  wizard.streetNumber = found.property.streetNumber || '';
+  wizard.communeId = found.property.communeId;
+  wizard.areaM2 = String(found.property.areaM2 || 120);
+  wizard.propertyType = found.property.propertyType || 'Local comercial';
+  wizard.cipStatus = found.property.cipStatus || 'no_aportado';
+  wizard.documents = [...(found.documents || [])];
+  renderCurrentPanelPage();
+}
+
+function handleWizardFileSelect(ev) {
+  const file = ev.target.files?.[0];
+  if (!file) return;
+  wizard.documents.push({
+    id: `doc_${Date.now()}`,
+    name: file.name,
+    type: wizard.docTypeDraft,
+    sizeKb: Math.max(1, Math.round(file.size / 1024)),
+    uploadedAt: new Date().toISOString().slice(0, 10)
+  });
+  if (wizard.docTypeDraft === 'CIP' && wizard.cipStatus === 'no_aportado') {
+    wizard.cipStatus = 'condicionado_cip';
+  }
+  if (wizard.docTypeDraft === 'Certificado de recepción definitiva' && wizard.hasFinalReception === 'por_confirmar') {
+    wizard.hasFinalReception = 'si';
+  }
+  renderCurrentPanelPage();
+}
+
+function removeWizardDoc(idx) {
+  wizard.documents.splice(idx, 1);
+  renderCurrentPanelPage();
+}
+
+function wizardPrevStep() {
+  if (wizard.step > 1) {
+    wizard.step -= 1;
+    renderCurrentPanelPage();
+  }
+}
+
+function wizardNextStep() {
+  if (wizard.step === 1 && wizard.street.trim().length < 3) {
+    showToast('Ingresa la calle o avenida del inmueble para avanzar.');
     return;
   }
-
-  if (!selectedPassportId || !savedPassports.some((p) => p.id === selectedPassportId)) {
-    selectedPassportId = savedPassports[0].id;
+  if (wizard.step < 5) {
+    wizard.step += 1;
+    renderCurrentPanelPage();
   }
+}
 
-  const sidebarHtml = savedPassports
+async function executeWizardEvaluation() {
+  wizard.running = true;
+  renderCurrentPanelPage();
+  try {
+    const res = await fetch('/api/evaluations', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        street: wizard.street,
+        streetNumber: wizard.streetNumber,
+        communeId: wizard.communeId,
+        region: wizard.region,
+        activityIds: [wizard.activityId],
+        areaM2: Number(wizard.areaM2) || 0,
+        publicAreaM2: Number(wizard.publicAreaM2) || 0,
+        floors: Number(wizard.floors) || 1,
+        propertyType: wizard.propertyType,
+        hasFinalReception: wizard.hasFinalReception,
+        hasPreviousPatent: wizard.hasPreviousPatent,
+        isCommercialUnit: wizard.isCommercialUnit,
+        cipStatus: wizard.cipStatus,
+        copropiedadStatus: wizard.copropiedadStatus,
+        extractionDuctStatus: wizard.extractionDuctStatus,
+        observations: wizard.observations,
+        documents: wizard.documents,
+        includeAiSummary: wizard.includeAiSummary
+      })
+    });
+    const out = await res.json();
+    if (!out.ok) throw new Error(out.error || 'Error al ejecutar evaluación.');
+
+    const passport = out.passport;
+    const existingIdx = userProperties.findIndex(
+      (p) =>
+        (wizard.mode === 'existing' && p.id === wizard.existingPropertyId) ||
+        (p.property.communeId === passport.property.communeId &&
+          p.property.address.toLowerCase() === passport.property.address.toLowerCase())
+    );
+
+    if (existingIdx >= 0) {
+      const prev = userProperties[existingIdx];
+      // Merge activity evaluations on same property passport
+      const otherActs = (prev.activityResults || []).filter((a) => a.activityId !== wizard.activityId);
+      passport.id = prev.id;
+      passport.brokerCode = prev.brokerCode;
+      passport.activityResults = [...passport.activityResults, ...otherActs];
+      passport.revisionHistory = [
+        {
+          version: `v1.${(prev.revisionHistory || []).length}`,
+          date: new Date().toISOString(),
+          action: 'Nueva actividad evaluada',
+          note: `Se evaluó ${out.passport.activityResults[0].activityName}.`
+        },
+        ...(prev.revisionHistory || [])
+      ];
+      userProperties[existingIdx] = passport;
+    } else {
+      userProperties.unshift(passport);
+    }
+
+    emittedReports.unshift({
+      id: `rep_${Date.now()}`,
+      passportId: passport.id,
+      title: `${passport.activityResults[0].activityName} — ${passport.property.address}`,
+      brand: whiteLabel.agencyName || 'LOCALCHECK',
+      type: 'Evaluación',
+      code: passport.brokerCode,
+      date: new Date().toISOString().slice(0, 10)
+    });
+
+    saveUserWorkspaceData();
+    selectedEvaluationId = passport.id;
+    currentPanelPage = 'resultado';
+    renderCurrentPanelPage();
+    showToast('Evaluación completada y registrada en el Pasaporte Comercial.');
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    wizard.running = false;
+  }
+}
+
+/* B3: STEP 6 RESULTADO (EVALUATION REPORT SCREEN) */
+function openEvaluationDetail(passportId) {
+  selectedEvaluationId = passportId;
+  currentPanelPage = 'resultado';
+  renderCurrentPanelPage();
+}
+
+function renderResultadoPage() {
+  const p = userProperties.find((x) => x.id === selectedEvaluationId) || userProperties[0];
+  if (!p) return renderResumenPage();
+  const act = p.activityResults[0];
+
+  const findingsHtml = (act.findings || [])
     .map(
-      (p) => `
-      <div class="passport-list-item ${p.id === selectedPassportId ? 'selected' : ''}" onclick="selectSavedPassport('${escapeHtml(p.id)}')">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:5px">
-          <span style="font-size:11px;font-weight:800;color:var(--ink-500)">${escapeHtml(p.property.communeName)} · ${escapeHtml(p.brokerCode || '')}</span>
-          <span class="status-badge status-${escapeHtml(p.overallStatus)}" style="font-size:10.5px;padding:2px 9px">${escapeHtml(p.overallStatusShort || p.overallStatus)}</span>
+      (f) => `
+      <div class="card" style="margin-bottom:12px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap">
+          <span style="font-family:var(--font-mono);font-size:9.5px;text-transform:uppercase;padding:3px 9px;border-radius:999px;background:var(--secondary);color:var(--graphite-700)">${escapeHtml(f.kind || 'Antecedente')}</span>
+          <span style="font-size:10.5px;color:var(--graphite-500)">${escapeHtml(f.confidence || '')}</span>
         </div>
-        <strong style="font-size:14.2px;display:block">${escapeHtml(p.property.address)}</strong>
-        <div style="font-size:12px;color:var(--ink-500);margin-top:4px">
-          ${p.property.areaM2 ? `${escapeHtml(p.property.areaM2)} m² · ` : ''}${p.activityResults.length} rubro(s) revisado(s)
+        <h3 style="font-family:var(--font-heading);font-size:15px;font-weight:500;margin:0 0 6px">${escapeHtml(f.title || f.dimension)}</h3>
+        <p style="font-size:12.5px;color:var(--graphite-600);margin:0 0 12px">${escapeHtml(f.evidence)}</p>
+        <div style="font-size:11.5px;color:var(--graphite-500);margin-bottom:10px">
+          <strong>Fuente:</strong> ${f.sourceUrl ? `<a href="${escapeHtml(f.sourceUrl)}" target="_blank" rel="noopener" style="text-decoration:underline">${escapeHtml(f.source)} ↗</a>` : escapeHtml(f.source)} · Consulta: ${escapeHtml(f.sourceDate || '')}
         </div>
+        ${f.nextStep ? `<div style="background:var(--muted);border:1px solid var(--border);border-radius:8px;padding:9px 12px;font-size:12px"><strong>Próximo paso:</strong> ${escapeHtml(f.nextStep)}</div>` : ''}
       </div>`
     )
     .join('');
 
-  const p = savedPassports.find((x) => x.id === selectedPassportId) || savedPassports[0];
-  const docsRows = (p.technicalDocuments || [])
-    .map(
-      (d) => `
-      <tr>
-        <td><strong>${escapeHtml(d.name)}</strong></td>
-        <td><span class="status-badge ${d.status === 'DISPONIBLE' || d.status === 'REVISADO' || d.status === 'VERIFICADO' ? 'status-FAVORABLE' : 'status-CONDICIONADO'}" style="font-size:10.5px;padding:2px 8px">${escapeHtml(d.status)}</span></td>
-        <td>${escapeHtml(d.reference)}</td>
-      </tr>`
-    )
-    .join('');
+  return `
+    <div style="margin-bottom:14px">
+      <button type="button" class="btn btn-ghost" style="padding:0 8px" onclick="openWorkspace('resumen')">← Volver al resumen</button>
+    </div>
 
-  const historyHtml = (p.revisionHistory || [])
-    .map(
-      (h) => `
-      <li style="margin-bottom:6px">
-        <strong>${escapeHtml(h.version)}</strong> (${escapeHtml(String(h.date).slice(0, 10))}): ${escapeHtml(h.note)}
-      </li>`
-    )
-    .join('');
+    <div class="card-lg" style="margin-bottom:16px;display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:16px">
+      <div>
+        <div class="eyebrow">RESULTADO DE EVALUACIÓN · ETAPA 6 DE 6</div>
+        <h1 class="h-panel" style="margin:6px 0">${escapeHtml(act.activityName)}</h1>
+        <div style="font-size:12.5px;color:var(--graphite-500);margin-bottom:12px">
+          ${escapeHtml(p.property.address)}, ${escapeHtml(p.property.communeName)} · ${escapeHtml((p.updatedAt || '').slice(0, 10))}
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          ${statusPillHtml(act.status, act.statusLabel)}
+          <span style="font-size:11px;padding:3px 10px;border-radius:999px;border:1px solid var(--border);color:var(--graphite-600)">${escapeHtml(act.categoryName)}</span>
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="btn btn-primary" onclick="downloadPassportPdf('${escapeHtml(p.id)}')">↓ Descargar informe</button>
+        <button type="button" class="btn btn-outline" onclick="openPropertyDetail('${escapeHtml(p.id)}')">Ver pasaporte</button>
+      </div>
+    </div>
 
-  wrap.innerHTML = `
-    <div class="passport-layout">
-      <div>${sidebarHtml}</div>
-      <div class="card">
-        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;border-bottom:2px solid var(--ink-900);padding-bottom:16px;margin-bottom:18px">
-          <div>
-            <span style="font-size:11px;font-weight:900;color:var(--gold-700);text-transform:uppercase">Pasaporte Comercial del Local · ${escapeHtml(p.property.communeName)}</span>
-            <h2 style="margin:4px 0;font-size:23px">${escapeHtml(p.property.address)}</h2>
-            <div style="font-size:12.8px;color:var(--ink-500)">Rol: ${escapeHtml(p.property.rolSii)} · Tamaño: ${p.property.areaM2 ? `${escapeHtml(p.property.areaM2)} m²` : 'Por confirmar'}</div>
-          </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button type="button" class="btn btn-primary btn-sm" onclick="openPrintablePdf('${escapeHtml(p.id)}')">
-              Descargar / Imprimir PDF
-            </button>
-            <button type="button" class="btn btn-danger btn-sm" onclick="deleteSavedPassport('${escapeHtml(p.id)}')">
-              Eliminar local
-            </button>
+    <div class="card" style="border-left:4px solid var(--graphite-900);margin-bottom:20px;background:var(--muted)">
+      <div class="eyebrow">ESTADO GENERAL</div>
+      <div style="font-family:var(--font-heading);font-size:16px;font-weight:500;margin:4px 0">${escapeHtml(act.statusLabel)}</div>
+      <p style="font-size:13px;color:var(--graphite-600);margin:0">${escapeHtml(act.statusDescription || act.summary)}</p>
+    </div>
+
+    <div style="display:grid;grid-template-columns:1.6fr 1fr;gap:20px" class="resp-split">
+      <div>
+        <div class="card" style="margin-bottom:16px">
+          <h2 style="font-family:var(--font-heading);font-size:15.5px;font-weight:500;margin:0 0 8px">Resumen ejecutivo</h2>
+          <p style="font-size:13px;color:var(--graphite-600);margin:0">${escapeHtml(act.summary)}</p>
+          ${act.aiInterpretation ? `<div style="margin-top:12px;padding:12px;border-radius:10px;background:var(--muted);border:1px solid var(--border);font-size:12.5px;color:var(--graphite-700)"><strong>✦ Síntesis estructurada:</strong> ${escapeHtml(act.aiInterpretation)}</div>` : ''}
+        </div>
+
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+          <h2 style="font-family:var(--font-heading);font-size:15.5px;font-weight:500;margin:0">Hallazgos y antecedentes revisados</h2>
+          <span class="eyebrow">${(act.findings || []).length} REGISTROS</span>
+        </div>
+        ${findingsHtml}
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:14px">
+        <div class="card">
+          <div class="eyebrow" style="margin-bottom:10px">IDENTIFICACIÓN DEL INMUEBLE</div>
+          <div style="font-size:12.5px;line-height:1.8">
+            <div><strong>Código:</strong> ${escapeHtml(p.brokerCode)}</div>
+            <div><strong>Tipo:</strong> ${escapeHtml(p.property.propertyType)}</div>
+            <div><strong>Superficie:</strong> ${escapeHtml(p.property.areaM2)} m²</div>
+            <div><strong>Comuna:</strong> ${escapeHtml(p.property.communeName)}</div>
           </div>
         </div>
 
-        <h3 style="font-size:15.5px;margin:0 0 10px">Resultado por negocio consultado</h3>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;margin-bottom:20px">
-          ${p.activityResults
+        <div class="card">
+          <div class="eyebrow" style="margin-bottom:10px">COBERTURA DE LA EVALUACIÓN</div>
+          <div class="grid-3" style="gap:8px;text-align:center">
+            <div style="background:var(--muted);padding:10px;border-radius:8px"><strong style="font-size:16px;display:block">${act.rulesEvaluatedCount || 9}</strong><span style="font-size:10.5px;color:var(--graphite-500)">Reglas</span></div>
+            <div style="background:var(--muted);padding:10px;border-radius:8px"><strong style="font-size:16px;display:block">${(p.documents || []).length}</strong><span style="font-size:10.5px;color:var(--graphite-500)">Documentos</span></div>
+            <div style="background:var(--muted);padding:10px;border-radius:8px"><strong style="font-size:16px;display:block">${(act.findings || []).length}</strong><span style="font-size:10.5px;color:var(--graphite-500)">Hallazgos</span></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="eyebrow" style="margin-bottom:10px">DOCUMENTACIÓN PENDIENTE</div>
+          ${
+            (p.consolidatedMissingDocs || []).length
+              ? `<ul style="margin:0;padding-left:16px;font-size:12px;color:var(--graphite-700)">${p.consolidatedMissingDocs.map((m) => `<li style="margin-bottom:6px">${escapeHtml(m.doc)}</li>`).join('')}</ul>`
+              : `<p style="margin:0;font-size:12px;color:var(--graphite-500)">Sin documentos críticos pendientes.</p>`
+          }
+        </div>
+
+        <div class="card">
+          <div class="eyebrow" style="margin-bottom:10px">RECOMENDACIONES</div>
+          <ol style="margin:0;padding-left:18px;font-size:12px;color:var(--graphite-700)">
+            ${(act.recommendations || []).map((r) => `<li style="margin-bottom:6px">${escapeHtml(r)}</li>`).join('')}
+          </ol>
+        </div>
+      </div>
+    </div>
+
+    <div class="dashed-note" style="margin-top:22px">${escapeHtml(p.disclaimer)}</div>
+  `;
+}
+
+/* B4: /panel/propiedades & DETALLE DE PASAPORTE */
+function renderPropiedadesPage() {
+  const body =
+    userProperties.length === 0
+      ? `
+      <div class="empty-dashed">
+        <div style="font-size:22px;color:var(--graphite-400)">⌂</div>
+        <h3>Aún no hay propiedades</h3>
+        <p>Cada inmueble que evalúes quedará registrado aquí con sus documentos e historial.</p>
+        <button type="button" class="btn btn-primary" onclick="startFreshWizard()">Evaluar una propiedad</button>
+      </div>`
+      : `
+      <div class="grid-2" style="gap:14px">
+        ${userProperties
+          .map(
+            (p) => `
+          <div class="card card-hover" style="cursor:pointer" onclick="openPropertyDetail('${escapeHtml(p.id)}')">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+              <span class="kpi-icon">⌂</span>
+              ${statusPillHtml(p.overallStatus, p.overallStatusShort)}
+            </div>
+            <h2 style="font-family:var(--font-heading);font-size:16px;font-weight:500;margin:0 0 4px">${escapeHtml(p.property.address)}</h2>
+            <div style="font-size:12.5px;color:var(--graphite-500);margin-bottom:14px">${escapeHtml(p.property.communeName)} · ${escapeHtml(p.property.propertyType)}</div>
+            <div style="padding-top:12px;border-top:1px solid var(--border);display:flex;justify-content:space-between;font-size:11.5px;color:var(--graphite-500)">
+              <span>${(p.activityResults || []).length} evaluación(es) · ${(p.documents || []).length} doc(s)</span>
+              <span style="font-family:var(--font-mono);font-size:10px">ACTUALIZADA ${(p.updatedAt || '').slice(0, 10)}</span>
+            </div>
+          </div>`
+          )
+          .join('')}
+      </div>`;
+
+  return `
+    <div class="page-header">
+      <div>
+        <div class="eyebrow">MIS PROPIEDADES</div>
+        <h1 class="h-panel">Inmuebles analizados.</h1>
+        <p class="page-header-desc">Gestiona las propiedades registradas en tu cuenta y accede a su expediente documental.</p>
+      </div>
+      <button type="button" class="btn btn-primary" onclick="startFreshWizard()">+ Nueva evaluación</button>
+    </div>
+    ${body}
+  `;
+}
+
+function openPropertyDetail(id) {
+  selectedPropertyId = id;
+  currentPanelPage = 'propiedad_detalle';
+  renderCurrentPanelPage();
+}
+
+function renderPropiedadDetallePage() {
+  const p = userProperties.find((x) => x.id === selectedPropertyId) || userProperties[0];
+  if (!p) return renderPropiedadesPage();
+
+  const shareUrl = `${window.location.origin}/informe/${encodeURIComponent(p.slug)}`;
+
+  return `
+    <div style="margin-bottom:14px">
+      <button type="button" class="btn btn-ghost" style="padding:0 8px" onclick="openWorkspace('propiedades')">← Volver a propiedades</button>
+    </div>
+
+    <div class="card-lg" style="margin-bottom:18px;display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:14px">
+      <div>
+        <span style="font-family:var(--font-mono);font-size:10px;padding:3px 8px;border:1px solid var(--border);border-radius:6px">${escapeHtml(p.brokerCode)}</span>
+        <h1 class="h-panel" style="margin:8px 0 4px">${escapeHtml(p.property.address)}</h1>
+        <div style="font-size:13px;color:var(--graphite-500)">${escapeHtml(p.property.communeName)} · ${escapeHtml(p.property.region)}</div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="btn btn-outline" onclick="evaluateAnotherActivityOn('${escapeHtml(p.id)}')">+ Evaluar otro giro</button>
+        <button type="button" class="btn btn-primary" onclick="downloadPassportPdf('${escapeHtml(p.id)}')">↓ Descargar expediente PDF</button>
+      </div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:1.6fr 1fr;gap:18px" class="resp-split">
+      <div style="display:flex;flex-direction:column;gap:16px">
+        <div class="card">
+          <h2 style="font-family:var(--font-heading);font-size:15.5px;font-weight:500;margin:0 0 12px">Evaluaciones de la propiedad</h2>
+          ${(p.activityResults || [])
             .map(
               (a) => `
-            <div style="border:1px solid var(--border-light);border-radius:13px;padding:13px;background:var(--surface-50)">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px">
-                <strong>${escapeHtml(a.activityName)}</strong>
-                <span class="status-badge status-${escapeHtml(a.status)}" style="font-size:10.5px;padding:2px 8px">${escapeHtml(a.statusShort || a.status)}</span>
+            <div style="display:flex;justify-content:space-between;align-items:center;padding:11px 0;border-bottom:1px solid var(--border);cursor:pointer" onclick="openEvaluationDetail('${escapeHtml(p.id)}')">
+              <div>
+                <strong style="font-size:13px">${escapeHtml(a.activityName)}</strong>
+                <div style="font-size:11.5px;color:var(--graphite-500)">${escapeHtml(a.categoryName)} · ${(a.findings || []).length} hallazgos</div>
               </div>
-              <div style="font-size:12.5px;color:var(--ink-700)">${escapeHtml(a.summary)}</div>
+              ${statusPillHtml(a.status, a.statusShort)}
             </div>`
             )
             .join('')}
         </div>
 
-        <h3 style="font-size:15.5px;margin:0 0 10px">Estado de los documentos del inmueble</h3>
-        <div class="table-wrap" style="margin-bottom:16px">
-          <table class="clean-table">
-            <thead>
-              <tr><th>Documento</th><th>Estado actual</th><th>Qué hacer / Referencia</th></tr>
-            </thead>
-            <tbody>${docsRows}</tbody>
-          </table>
+        <div class="card">
+          <h2 style="font-family:var(--font-heading);font-size:15.5px;font-weight:500;margin:0 0 12px">Documentación del expediente</h2>
+          ${
+            (p.documents || []).length
+              ? p.documents
+                  .map(
+                    (d) => `<div style="padding:9px 0;border-bottom:1px solid var(--border);font-size:12.5px"><strong>${escapeHtml(d.name)}</strong> <span style="color:var(--graphite-500)">(${escapeHtml(d.type)})</span></div>`
+                  )
+                  .join('')
+              : `<div class="dashed-note">Aún no se han adjuntado archivos a este pasaporte comercial.</div>`
+          }
         </div>
 
-        <div style="background:var(--gold-50);border:1.5px solid #ead884;padding:16px;border-radius:14px;margin-bottom:18px">
-          <div class="label-with-help" style="margin-bottom:10px">
-            <span>¿Te entregaron un documento nuevo? Actualízalo aquí sin empezar de cero:</span>
-            <button type="button" class="help-q" data-help-title="Actualización rápida" data-help="Cuando el dueño te mande el CIP o la Recepción Definitiva, cambia su estado aquí y presiona 'Actualizar ficha'. El diagnóstico se recalculará al instante.">?</button>
+        <div class="card">
+          <h2 style="font-family:var(--font-heading);font-size:15.5px;font-weight:500;margin:0 0 12px">Historial del pasaporte</h2>
+          <div style="border-left:1px solid var(--border);padding-left:14px">
+            ${(p.revisionHistory || [])
+              .map(
+                (h) => `
+              <div style="margin-bottom:12px">
+                <div style="font-size:12.5px;font-weight:500">${escapeHtml(h.action || h.version)}</div>
+                <div style="font-size:12px;color:var(--graphite-500)">${escapeHtml(h.note)}</div>
+                <div style="font-family:var(--font-mono);font-size:10px;color:var(--graphite-400)">${escapeHtml((h.date || '').slice(0, 16).replace('T', ' '))}</div>
+              </div>`
+              )
+              .join('')}
           </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-            <select id="upd-cip" class="form-control" style="width:auto;flex:1;min-width:210px">
-              <option value="no_aportado" ${p.property.cipStatus === 'no_aportado' ? 'selected' : ''}>CIP todavía pendiente</option>
-              <option value="permitido_cip" ${p.property.cipStatus === 'permitido_cip' ? 'selected' : ''}>CIP confirma uso permitido</option>
-              <option value="condicionado_cip" ${p.property.cipStatus === 'condicionado_cip' ? 'selected' : ''}>CIP permite con condiciones</option>
-              <option value="prohibido_cip" ${p.property.cipStatus === 'prohibido_cip' ? 'selected' : ''}>CIP prohíbe este uso</option>
-            </select>
-            <input id="upd-cip-num" class="form-control" style="width:170px" placeholder="N° CIP (opcional)" value="${escapeHtml(p.property.cipNumber || '')}" />
-            <select id="upd-rec" class="form-control" style="width:auto;flex:1;min-width:210px">
-              <option value="no_comprobada" ${p.property.recepcionStatus === 'no_comprobada' ? 'selected' : ''}>Recepción pendiente</option>
-              <option value="comprobada_comercial" ${p.property.recepcionStatus === 'comprobada_comercial' ? 'selected' : ''}>Recibido como Local Comercial</option>
-              <option value="comprobada_otro_destino" ${p.property.recepcionStatus === 'comprobada_otro_destino' ? 'selected' : ''}>Recibido como Casa / Oficina</option>
-            </select>
-            <button type="button" class="btn btn-primary btn-sm" onclick="updateSavedPassportDocs('${escapeHtml(p.id)}')">
-              Actualizar ficha
-            </button>
+        </div>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:14px">
+        <div class="card">
+          <div class="eyebrow" style="margin-bottom:10px">IDENTIFICACIÓN</div>
+          <div style="font-size:12.5px;line-height:1.85">
+            <div><strong>Tipo:</strong> ${escapeHtml(p.property.propertyType)}</div>
+            <div><strong>Superficie:</strong> ${escapeHtml(p.property.areaM2)} m²</div>
+            <div><strong>Pisos:</strong> ${escapeHtml(p.property.floors || 1)}</div>
+            <div><strong>Recepción DOM:</strong> ${escapeHtml(p.property.hasFinalReception)}</div>
           </div>
         </div>
 
-        <h3 style="font-size:15px;margin:0 0 6px">Historial de cambios de esta propiedad</h3>
-        <ul style="margin:0;padding-left:18px;font-size:12.8px;color:var(--ink-700)">${historyHtml}</ul>
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+            <span class="eyebrow">ENLACE COMPARTIDO</span>
+            <span style="font-size:11px;color:var(--graphite-600)">${p.shared ? 'Activo' : 'Privado'}</span>
+          </div>
+          <input class="input" readonly value="${escapeHtml(shareUrl)}" style="font-size:11.5px;margin-bottom:10px" />
+          <div style="display:flex;gap:8px">
+            <button type="button" class="btn btn-outline" style="flex:1" onclick="copyText('${escapeHtml(shareUrl)}')">Copiar enlace</button>
+            <button type="button" class="btn btn-ghost" onclick="togglePassportShare('${escapeHtml(p.id)}')">${p.shared ? 'Revocar' : 'Activar'}</button>
+          </div>
+        </div>
       </div>
     </div>
   `;
 }
 
-function selectSavedPassport(id) {
-  selectedPassportId = id;
-  renderPassportsWorkspace();
+function evaluateAnotherActivityOn(propId) {
+  wizard = createInitialWizardState();
+  wizard.mode = 'existing';
+  selectExistingPropertyInWizard(propId);
+  wizard.step = 2;
+  openWorkspace('nueva');
 }
 
-function deleteSavedPassport(id) {
-  if (!window.confirm('¿Quieres quitar este local de tus propiedades guardadas?')) return;
-  savedPassports = savedPassports.filter((p) => p.id !== id);
-  selectedPassportId = savedPassports[0]?.id || null;
-  persistPassports();
-  renderPassportsWorkspace();
-  showToast('Local eliminado de tu dispositivo.');
+function togglePassportShare(propId) {
+  const p = userProperties.find((x) => x.id === propId);
+  if (!p) return;
+  p.shared = !p.shared;
+  saveUserWorkspaceData();
+  renderCurrentPanelPage();
+  showToast(p.shared ? 'Enlace compartido activado.' : 'Enlace compartido revocado.');
 }
 
-async function updateSavedPassportDocs(id) {
-  const target = savedPassports.find((p) => p.id === id);
-  if (!target) return;
+function copyText(txt) {
+  if (navigator.clipboard?.writeText) navigator.clipboard.writeText(txt);
+  showToast('Enlace copiado al portapapeles.');
+}
 
-  const patch = {
-    cipStatus: document.getElementById('upd-cip').value,
-    cipNumber: document.getElementById('upd-cip-num').value.trim(),
-    recepcionStatus: document.getElementById('upd-rec').value,
-    note: 'Documentos municipales actualizados en la ficha del local.'
-  };
+/* B5: /panel/pasaportes */
+function renderPasaportesPage() {
+  const body =
+    userProperties.length === 0
+      ? `
+      <div class="empty-dashed">
+        <div style="font-size:22px;color:var(--graphite-400)">❐</div>
+        <h3>Sin pasaportes todavía</h3>
+        <p>Al evaluar un inmueble se genera automáticamente su Pasaporte Comercial reutilizable.</p>
+        <button type="button" class="btn btn-primary" onclick="startFreshWizard()">Crear el primero</button>
+      </div>`
+      : `
+      <div class="grid-3" style="gap:14px">
+        ${userProperties
+          .map(
+            (p) => `
+          <div class="card card-hover" style="cursor:pointer" onclick="openPropertyDetail('${escapeHtml(p.id)}')">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+              <span style="font-family:var(--font-mono);font-size:10px;padding:3px 8px;border:1px solid var(--border);border-radius:6px">${escapeHtml(p.brokerCode)}</span>
+              <span style="font-size:11px;color:var(--graphite-500)">${p.shared ? '● Compartido' : '🔒 Privado'}</span>
+            </div>
+            <h2 style="font-family:var(--font-heading);font-size:15.5px;font-weight:500;margin:0 0 4px">${escapeHtml(p.property.address)}</h2>
+            <div style="font-size:12px;color:var(--graphite-500);margin-bottom:14px">${escapeHtml(p.property.communeName)}</div>
+            <div style="padding-top:10px;border-top:1px solid var(--border);display:flex;justify-content:space-between;font-size:11px;color:var(--graphite-500)">
+              <span>${(p.activityResults || []).length} giro(s) · ${(p.documents || []).length} doc(s)</span>
+              <span>${(p.updatedAt || '').slice(0, 10)}</span>
+            </div>
+          </div>`
+          )
+          .join('')}
+      </div>`;
 
-  try {
-    const res = await fetch('/api/passports/recalculate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ passport: target, patch })
-    });
-    const out = await res.json();
-    if (!out.ok) throw new Error(out.error || 'No se pudo actualizar.');
+  return `
+    <div class="page-header">
+      <div>
+        <div class="eyebrow">PASAPORTES COMERCIALES</div>
+        <h1 class="h-panel">Expedientes digitales por inmueble.</h1>
+        <p class="page-header-desc">Reutiliza antecedentes, documentos y evaluaciones sin investigar la misma propiedad desde cero.</p>
+      </div>
+      <button type="button" class="btn btn-primary" onclick="startFreshWizard()">+ Nueva evaluación</button>
+    </div>
+    ${body}
+  `;
+}
 
-    const idx = savedPassports.findIndex((p) => p.id === id);
-    if (idx >= 0) savedPassports[idx] = out.passport;
-    persistPassports();
-    renderPassportsWorkspace();
-    showToast('Ficha del local actualizada correctamente.');
-  } catch (err) {
-    showToast(err.message);
+/* B6: /panel/comparador */
+function renderComparadorPage() {
+  const allActs = [];
+  BOOT.categories.forEach((c) => c.activities.forEach((a) => allActs.push({ ...a, catName: c.name })));
+
+  const checklistHtml =
+    userProperties.length === 0
+      ? `<div style="padding:18px;text-align:center;font-size:12px;color:var(--graphite-500)">Registra al menos dos propiedades en "Nueva evaluación" para compararlas aquí.</div>`
+      : userProperties
+          .map((p) => {
+            const checked = comparatorSelectedIds.has(p.id);
+            return `
+              <label style="display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;cursor:pointer;font-size:12.5px">
+                <input type="checkbox" ${checked ? 'checked' : ''} onchange="toggleComparatorProp('${escapeHtml(p.id)}', this.checked)" style="accent-color:var(--graphite-900)" />
+                <span><strong>${escapeHtml(p.property.address)}</strong> · <span style="color:var(--graphite-500)">${escapeHtml(p.property.communeName)}</span></span>
+              </label>`;
+          })
+          .join('');
+
+  const matrixHtml = latestComparisonResult
+    ? `
+      <div class="table-card" style="margin-top:20px">
+        <div class="table-scroll">
+          <table class="data-table" style="min-width:900px">
+            <thead>
+              <tr>
+                <th>DIRECCIÓN</th>
+                <th>COMUNA</th>
+                <th>SUPERFICIE</th>
+                <th>ANTECEDENTES</th>
+                <th>COMPATIBILIDAD</th>
+                <th>RESTRICCIONES</th>
+                <th>DOCS. PENDIENTES</th>
+                <th>REQUISITOS</th>
+                <th>NIVEL DE INFORMACIÓN</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${latestComparisonResult.rows
+                .map(
+                  (r) => `
+                <tr>
+                  <td><strong>${escapeHtml(r.address)}</strong></td>
+                  <td>${escapeHtml(r.communeName)}</td>
+                  <td>${r.areaM2 ? `${escapeHtml(r.areaM2)} m²` : '—'}</td>
+                  <td style="font-size:11.5px;color:var(--graphite-600)">${escapeHtml(r.antecedents)}</td>
+                  <td>${statusPillHtml(r.overallStatus, r.overallStatusShort)}</td>
+                  <td>${r.restrictionsCount} (${escapeHtml(r.restrictionsSummary)})</td>
+                  <td>${r.missingDocsCount}</td>
+                  <td>${r.requirementsCount}</td>
+                  <td>${escapeHtml(r.infoLevel)}</td>
+                </tr>`
+                )
+                .join('')}
+            </tbody>
+          </table>
+        </div>
+        <div style="background:var(--muted);padding:11px 16px;font-size:11.5px;color:var(--graphite-500);border-top:1px solid var(--border)">
+          Sin puntuaciones arbitrarias ni ganador inventado: la matriz contrasta antecedentes verificables bajo la actividad "${escapeHtml(latestComparisonResult.activityName)}".
+        </div>
+      </div>`
+    : '';
+
+  const savedHtml =
+    savedComparisons.length > 0
+      ? `
+      <div class="table-card" style="margin-top:20px">
+        <div style="padding:13px 18px;border-bottom:1px solid var(--border);font-weight:500">Comparaciones guardadas</div>
+        ${savedComparisons
+          .map(
+            (c) => `
+          <div style="padding:12px 18px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;font-size:12.5px">
+            <span><strong>${escapeHtml(c.activityName)}</strong> · ${c.count} ubicaciones</span>
+            <span style="font-family:var(--font-mono);font-size:10px;color:var(--graphite-500)">GUARDADA · ${escapeHtml(c.date)}</span>
+          </div>`
+          )
+          .join('')}
+      </div>`
+      : '';
+
+  return `
+    <div class="page-header">
+      <div>
+        <div class="eyebrow">COMPARADOR</div>
+        <h1 class="h-panel">Compara hasta diez ubicaciones.</h1>
+        <p class="page-header-desc">Selecciona una actividad y las propiedades que quieras contrastar. La tabla muestra antecedentes verificables, sin puntuaciones arbitrarias.</p>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="grid-2" style="gap:18px">
+        <div>
+          <label class="field">
+            <span class="field-label">Actividad comercial ${qTip('Todas las ubicaciones seleccionadas se evaluarán bajo este mismo giro.')}</span>
+            <select class="select" onchange="comparatorActivityId=this.value">
+              ${allActs
+                .map(
+                  (a) =>
+                    `<option value="${escapeHtml(a.id)}" ${comparatorActivityId === a.id ? 'selected' : ''}>${escapeHtml(a.name)} (${escapeHtml(a.catName)})</option>`
+                )
+                .join('')}
+            </select>
+          </label>
+          <p style="font-size:11.5px;color:var(--graphite-500);margin:0">Selecciona entre 2 y 10 inmuebles registrados en tu espacio de trabajo.</p>
+        </div>
+
+        <div>
+          <div class="field-label">Propiedades (${comparatorSelectedIds.size}/10)</div>
+          <div style="max-height:190px;overflow-y:auto;border:1px solid var(--border);border-radius:10px;padding:6px">
+            ${checklistHtml}
+          </div>
+        </div>
+      </div>
+
+      <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border);display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="btn btn-primary" onclick="executeComparison()">✦ Comparar</button>
+        ${
+          latestComparisonResult
+            ? `<button type="button" class="btn btn-outline" onclick="saveCurrentComparison()">Guardar comparación</button>`
+            : ''
+        }
+      </div>
+    </div>
+
+    ${matrixHtml}
+    ${savedHtml}
+  `;
+}
+
+function toggleComparatorProp(id, checked) {
+  if (checked) {
+    if (comparatorSelectedIds.size >= 10) {
+      showToast('Máximo 10 propiedades por comparación.');
+      renderCurrentPanelPage();
+      return;
+    }
+    comparatorSelectedIds.add(id);
+  } else {
+    comparatorSelectedIds.delete(id);
   }
+  renderCurrentPanelPage();
 }
 
-async function openPrintablePdf(passportId) {
-  const target = savedPassports.find((p) => p.id === passportId);
-  if (!target) return;
-
-  const win = window.open('', '_blank');
-  if (!win) {
-    showToast('Permite abrir ventanas emergentes para ver e imprimir tu informe PDF.');
+async function executeComparison() {
+  const chosen = userProperties.filter((p) => comparatorSelectedIds.has(p.id));
+  if (chosen.length < 2) {
+    showToast('Selecciona al menos 2 propiedades para comparar.');
     return;
   }
-  win.document.write('<p style="font-family:sans-serif;padding:24px">Preparando tu informe PDF...</p>');
+  const locations = chosen.map((p) => ({
+    ...p.property,
+    id: p.id,
+    documents: p.documents
+  }));
 
+  const res = await fetch('/api/comparisons', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ activityId: comparatorActivityId, locations })
+  });
+  const out = await res.json();
+  if (!out.ok) {
+    showToast(out.error || 'No se pudo comparar.');
+    return;
+  }
+  latestComparisonResult = out.comparison;
+  renderCurrentPanelPage();
+}
+
+function saveCurrentComparison() {
+  if (!latestComparisonResult) return;
+  savedComparisons.unshift({
+    id: `cmp_${Date.now()}`,
+    activityName: latestComparisonResult.activityName,
+    count: latestComparisonResult.totalEvaluated,
+    date: new Date().toISOString().slice(0, 10)
+  });
+  saveUserWorkspaceData();
+  renderCurrentPanelPage();
+  showToast('Comparación guardada.');
+}
+
+/* B7: /panel/informes */
+function renderInformesPage() {
+  const body =
+    emittedReports.length === 0
+      ? `
+      <div class="empty-dashed">
+        <div style="font-size:22px;color:var(--graphite-400)">▤</div>
+        <h3>Aún no has generado informes</h3>
+        <p>Los informes se generan automáticamente al completar una evaluación y aplican tu configuración de marca blanca.</p>
+      </div>`
+      : `
+      <div class="table-card">
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr><th>INFORME</th><th>TIPO</th><th>CÓDIGO</th><th>EMISIÓN</th><th style="text-align:right">ACCIONES</th></tr>
+            </thead>
+            <tbody>
+              ${emittedReports
+                .map(
+                  (r, i) => `
+                <tr>
+                  <td><strong>${escapeHtml(r.title)}</strong><div style="font-size:11px;color:var(--graphite-500)">${escapeHtml(r.brand)}</div></td>
+                  <td><span style="font-size:11px;padding:2px 9px;border-radius:999px;background:var(--secondary)">${escapeHtml(r.type)}</span></td>
+                  <td style="font-family:var(--font-mono);font-size:11px">${escapeHtml(r.code)}</td>
+                  <td>${escapeHtml(r.date)}</td>
+                  <td style="text-align:right">
+                    <button type="button" class="btn btn-outline" style="height:28px;padding:0 10px;font-size:11.5px" onclick="downloadPassportPdf('${escapeHtml(r.passportId)}')">PDF</button>
+                    <button type="button" class="btn btn-ghost" style="height:28px;padding:0 8px" onclick="deleteReportItem(${i})">×</button>
+                  </td>
+                </tr>`
+                )
+                .join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>`;
+
+  return `
+    <div class="page-header">
+      <div>
+        <div class="eyebrow">INFORMES</div>
+        <h1 class="h-panel">Informes emitidos.</h1>
+        <p class="page-header-desc">Todos los informes generados desde tu cuenta. Puedes descargarlos nuevamente en PDF o eliminarlos del historial.</p>
+      </div>
+    </div>
+    ${body}
+  `;
+}
+
+function deleteReportItem(idx) {
+  emittedReports.splice(idx, 1);
+  saveUserWorkspaceData();
+  renderCurrentPanelPage();
+}
+
+async function downloadPassportPdf(passportId) {
+  const target = userProperties.find((p) => p.id === passportId) || userProperties[0];
+  if (!target) return;
+  const win = window.open('', '_blank');
+  if (!win) {
+    showToast('Habilita las ventanas emergentes para abrir el informe PDF.');
+    return;
+  }
+  win.document.write('<p style="font-family:sans-serif;padding:24px">Preparando informe...</p>');
   try {
     const res = await fetch('/api/report-html', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ passport: target, whiteLabel: whiteLabelConfig })
+      body: JSON.stringify({ passport: target, whiteLabel })
     });
     const out = await res.json();
     if (!out.ok) throw new Error(out.error);
     win.document.open();
     win.document.write(out.html);
     win.document.close();
-  } catch (err) {
+  } catch {
     win.close();
-    showToast('No pudimos abrir el informe en este momento.');
+    showToast('No se pudo generar el informe.');
   }
 }
 
-/* =========================================================
-   STEP 3: COMPARATOR (2 TO 10 REAL LOCATIONS)
-   ========================================================= */
-function populateComparatorControls() {
-  const sel = document.getElementById('cmp-activity');
-  const opts = [];
-  BOOT.categories.forEach((c) => {
-    c.activities.forEach((a) => {
-      opts.push(`<option value="${escapeHtml(a.id)}">${escapeHtml(a.name)} (${escapeHtml(c.name)})</option>`);
-    });
-  });
-  sel.innerHTML = opts.join('');
-  renderComparatorRows();
+/* B8: /panel/suscripcion */
+function renderSuscripcionPage() {
+  const used = userProperties.length;
+  return `
+    <div class="page-header">
+      <div>
+        <div class="eyebrow">MI SUSCRIPCIÓN</div>
+        <h1 class="h-panel">Plan contratado y capacidad.</h1>
+      </div>
+    </div>
+
+    <div class="card-lg" style="background:var(--graphite-900);border-color:var(--graphite-900);color:#fff;margin-bottom:22px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:20px">
+      <div>
+        <div class="eyebrow" style="color:rgba(255,255,255,0.5)">PLAN ACTUAL</div>
+        <h2 style="font-family:var(--font-heading);font-weight:400;font-size:22px;margin:6px 0 4px">${escapeHtml(currentUser?.planName || 'Sin plan activo')}</h2>
+        <div style="font-size:12.5px;color:rgba(255,255,255,0.65)">Selecciona un plan comercial para habilitar cupos mensuales y validación asistida.</div>
+      </div>
+      <div style="min-width:240px">
+        <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:6px">
+          <span>Propiedades registradas</span><strong>${used}</strong>
+        </div>
+        <div style="height:6px;border-radius:999px;background:rgba(255,255,255,0.14);overflow:hidden">
+          <div style="height:100%;width:${Math.min(100, used * 10)}%;background:#fff"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid-3">
+      ${BOOT.pricingPlans.map((p) => renderPlanCardHtml(p)).join('')}
+    </div>
+  `;
 }
 
-function renderComparatorRows() {
-  const box = document.getElementById('cmp-editable-rows');
-  if (!box || !BOOT) return;
+async function selectSubscriptionPlan(planName) {
+  if (currentUser && authToken) {
+    try {
+      const r = await fetch('/api/auth/profile', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
+        body: JSON.stringify({ planName: `${planName} (Solicitado)` })
+      });
+      const out = await r.json();
+      if (out.ok) {
+        currentUser = out.user;
+        localStorage.setItem(KEYS.USER, JSON.stringify(currentUser));
+      }
+    } catch {}
+  }
+  openWorkspace('suscripcion');
+  showToast(`Solicitud registrada para ${planName}.`);
+}
 
-  try {
-    localStorage.setItem(STORAGE_KEYS.COMPARATOR, JSON.stringify(comparatorRows));
-  } catch (_) {}
+/* B9: /panel/configuracion */
+function renderConfiguracionPage() {
+  return `
+    <div class="page-header">
+      <div>
+        <div class="eyebrow">CONFIGURACIÓN</div>
+        <h1 class="h-panel">Cuenta y marca de los informes.</h1>
+      </div>
+    </div>
 
-  box.innerHTML =
-    comparatorRows
-      .map(
-        (loc, i) => `
-        <div class="cmp-row-card">
-          <strong style="font-size:12.5px;color:var(--ink-700)">#${i + 1}</strong>
-          <input
-            class="form-control"
-            placeholder="Dirección del local #${i + 1}"
-            value="${escapeHtml(loc.address)}"
-            oninput="comparatorRows[${i}].address=this.value"
-          />
-          <select class="form-control" onchange="comparatorRows[${i}].communeId=this.value">
-            ${BOOT.communes
-              .map(
-                (c) =>
-                  `<option value="${escapeHtml(c.id)}" ${c.id === loc.communeId ? 'selected' : ''}>${escapeHtml(c.name)}</option>`
-              )
+    <div style="display:grid;grid-template-columns:1fr 2fr;gap:18px;margin-bottom:18px" class="resp-split">
+      <div class="card">
+        <div class="eyebrow" style="margin-bottom:10px">CUENTA</div>
+        <div style="font-family:var(--font-heading);font-size:17px;font-weight:500">${escapeHtml(currentUser?.name || 'Sesión local')}</div>
+        <div style="font-size:12.5px;color:var(--graphite-500);margin:3px 0 12px">${escapeHtml(currentUser?.email || 'Inicia sesión para sincronizar tu cuenta')}</div>
+        <span style="display:inline-block;font-size:11px;padding:3px 10px;border-radius:999px;background:var(--secondary);margin-bottom:18px">${escapeHtml(currentUser?.accountType || 'Usuario individual')}</span>
+
+        ${
+          currentUser
+            ? `
+            <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:8px" onclick="logoutSession()">Cerrar sesión</button>
+            <button type="button" class="btn btn-danger-outline" style="width:100%" onclick="deleteMyAccountPermanent()">Eliminar mi cuenta</button>`
+            : `<button type="button" class="btn btn-primary" style="width:100%" onclick="openAuthShell('login')">Iniciar sesión / Crear cuenta</button>`
+        }
+      </div>
+
+      <form class="card" onsubmit="saveProfileForm(event)">
+        <h2 style="font-family:var(--font-heading);font-size:16px;font-weight:500;margin:0 0 14px">Perfil</h2>
+        <label class="field">
+          <span class="field-label">Nombre completo</span>
+          <input id="cfg-name" class="input" value="${escapeHtml(currentUser?.name || '')}" placeholder="Tu nombre completo" />
+        </label>
+        <div class="grid-2" style="gap:14px">
+          <label class="field">
+            <span class="field-label">Teléfono</span>
+            <input id="cfg-phone" class="input" value="${escapeHtml(currentUser?.phone || '')}" placeholder="+56 9 ..." />
+          </label>
+          <label class="field">
+            <span class="field-label">Empresa</span>
+            <input id="cfg-company" class="input" value="${escapeHtml(currentUser?.company || '')}" placeholder="Corredora o empresa" />
+          </label>
+        </div>
+        <label class="field">
+          <span class="field-label">Tipo de cuenta</span>
+          <select id="cfg-type" class="select">
+            ${['Usuario individual', 'Corredor', 'Inmobiliaria']
+              .map((t) => `<option value="${t}" ${currentUser?.accountType === t ? 'selected' : ''}>${t}</option>`)
               .join('')}
           </select>
-          <select class="form-control" onchange="comparatorRows[${i}].cipStatus=this.value">
-            <option value="no_aportado" ${loc.cipStatus === 'no_aportado' ? 'selected' : ''}>Sin CIP aún</option>
-            <option value="permitido_cip" ${loc.cipStatus === 'permitido_cip' ? 'selected' : ''}>CIP permite uso</option>
-            <option value="condicionado_cip" ${loc.cipStatus === 'condicionado_cip' ? 'selected' : ''}>CIP con condiciones</option>
-            <option value="prohibido_cip" ${loc.cipStatus === 'prohibido_cip' ? 'selected' : ''}>CIP prohíbe uso</option>
-          </select>
-          <input
-            type="number"
-            class="form-control"
-            placeholder="m²"
-            value="${escapeHtml(loc.areaM2)}"
-            oninput="comparatorRows[${i}].areaM2=this.value"
-          />
-          <input
-            type="number"
-            class="form-control"
-            placeholder="Arriendo UF"
-            value="${escapeHtml(loc.monthlyRentUf)}"
-            oninput="comparatorRows[${i}].monthlyRentUf=this.value"
-          />
-          <input
-            type="number"
-            class="form-control"
-            placeholder="Arreglos UF"
-            value="${escapeHtml(loc.estimatedCapexUf)}"
-            oninput="comparatorRows[${i}].estimatedCapexUf=this.value"
-          />
-          <button
-            type="button"
-            class="btn btn-outline btn-sm"
-            title="Quitar fila"
-            onclick="removeComparatorRow(${i})"
-            ${comparatorRows.length <= 2 ? 'disabled' : ''}
-          >×</button>
-        </div>`
-      )
-      .join('') +
-    `<div style="font-size:12px;color:var(--ink-500);margin-top:6px">Columnas: Dirección · Comuna · Estado del CIP · Tamaño m² · Arriendo mensual en UF · Inversión inicial estimada en UF.</div>`;
+        </label>
+        <div style="text-align:right">
+          <button type="submit" class="btn btn-primary">Guardar perfil</button>
+        </div>
+      </form>
+    </div>
+
+    <form class="card" onsubmit="saveWhiteLabelForm(event)">
+      <h2 style="font-family:var(--font-heading);font-size:16px;font-weight:500;margin:0 0 4px">Marca blanca para informes</h2>
+      <p style="font-size:12.5px;color:var(--graphite-500);margin:0 0 16px">Personaliza los informes PDF emitidos para tus clientes con los datos de tu corredora o inmobiliaria.</p>
+
+      <div class="grid-2" style="gap:14px">
+        <label class="field">
+          <span class="field-label">Nombre comercial</span>
+          <input id="wl-agency" class="input" value="${escapeHtml(whiteLabel.agencyName)}" placeholder="Nombre de tu corredora o inmobiliaria" />
+        </label>
+        <label class="field">
+          <span class="field-label">Persona de contacto</span>
+          <input id="wl-broker" class="input" value="${escapeHtml(whiteLabel.brokerName)}" placeholder="Nombre del ejecutivo o corredor" />
+        </label>
+        <label class="field">
+          <span class="field-label">Correo de contacto</span>
+          <input id="wl-email" type="email" class="input" value="${escapeHtml(whiteLabel.brokerEmail)}" placeholder="contacto@empresa.cl" />
+        </label>
+        <label class="field">
+          <span class="field-label">Teléfono de contacto</span>
+          <input id="wl-phone" class="input" value="${escapeHtml(whiteLabel.brokerPhone)}" placeholder="+56 9 ..." />
+        </label>
+      </div>
+
+      <label class="field">
+        <span class="field-label">Sitio web</span>
+        <input id="wl-web" class="input" value="${escapeHtml(whiteLabel.website)}" placeholder="https://..." />
+      </label>
+
+      <label class="field">
+        <span class="field-label">Texto del pie de informe</span>
+        <input id="wl-footer" class="input" value="${escapeHtml(whiteLabel.footerNote)}" placeholder="Nota corporativa al pie de cada PDF..." />
+      </label>
+
+      <div style="text-align:right">
+        <button type="submit" class="btn btn-primary">Guardar marca blanca</button>
+      </div>
+    </form>
+  `;
 }
 
-function addComparatorRow() {
-  if (comparatorRows.length >= 10) {
-    showToast('Puedes comparar hasta un máximo de 10 locales a la vez.');
+async function saveProfileForm(e) {
+  e.preventDefault();
+  if (!currentUser || !authToken) {
+    showToast('Inicia sesión para guardar tu perfil de cuenta.');
     return;
   }
-  comparatorRows.push(createEmptyComparatorRow(comparatorRows.length + 1));
-  renderComparatorRows();
-}
-
-function removeComparatorRow(idx) {
-  if (comparatorRows.length <= 2) return;
-  comparatorRows.splice(idx, 1);
-  renderComparatorRows();
-}
-
-function importSavedToComparator() {
-  if (savedPassports.length === 0) {
-    showToast('Primero revisa y guarda locales en el Paso 1 para traerlos aquí.');
-    return;
-  }
-  comparatorRows = savedPassports.slice(0, 10).map((p, idx) => ({
-    label: `Opción ${idx + 1}`,
-    address: p.property.address,
-    communeId: p.property.communeId,
-    cipStatus: p.property.cipStatus,
-    recepcionStatus: p.property.recepcionStatus,
-    areaM2: p.property.areaM2 || '',
-    monthlyRentUf: p.property.monthlyRentUf || '',
-    estimatedCapexUf: p.property.estimatedCapexUf || ''
-  }));
-  while (comparatorRows.length < 2) {
-    comparatorRows.push(createEmptyComparatorRow(comparatorRows.length + 1));
-  }
-  renderComparatorRows();
-  showToast('Tus locales guardados se cargaron en la tabla comparativa.');
-}
-
-async function runComparisonNow() {
-  try {
-    localStorage.setItem(STORAGE_KEYS.COMPARATOR, JSON.stringify(comparatorRows));
-  } catch (_) {}
-
-  const filled = comparatorRows.filter((r) => String(r.address || '').trim().length >= 3);
-  if (filled.length < 2) {
-    showToast('Escribe la dirección de al menos 2 locales reales para compararlos.');
-    return;
-  }
-
-  const activityId = document.getElementById('cmp-activity').value || 'cafeteria';
-  const targetOpenings = Number(document.getElementById('cmp-openings').value) || 3;
-  const wNormTotal = Number(document.getElementById('cmp-w-norm').value) || 65;
-  const wCostTotal = Number(document.getElementById('cmp-w-cost').value) || 35;
-
-  const payload = {
-    projectTitle: `Comparación de ${filled.length} locales candidatos`,
-    targetOpenings,
-    activityIds: [activityId],
-    weights: {
-      normativa: Math.round(wNormTotal * 0.6),
-      documentacion: Math.round(wNormTotal * 0.4),
-      riesgoTecnico: Math.round(wCostTotal * 0.5),
-      costoComercial: Math.round(wCostTotal * 0.5)
-    },
-    locations: filled
+  const patch = {
+    name: document.getElementById('cfg-name').value.trim(),
+    phone: document.getElementById('cfg-phone').value.trim(),
+    company: document.getElementById('cfg-company').value.trim(),
+    accountType: document.getElementById('cfg-type').value
   };
-
-  const res = await fetch('/api/comparisons', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload)
+  const r = await fetch('/api/auth/profile', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
+    body: JSON.stringify(patch)
   });
-  const out = await res.json();
-  if (!out.ok) {
-    showToast(out.error || 'No se pudo realizar la comparación.');
-    return;
+  const out = await r.json();
+  if (out.ok) {
+    currentUser = out.user;
+    localStorage.setItem(KEYS.USER, JSON.stringify(currentUser));
+    renderAuthChrome();
+    showToast('Perfil actualizado.');
   }
-  renderComparisonResult(out.comparison);
-  showToast(`Comparación lista: ${out.comparison.totalEvaluated} locales ordenados por conveniencia.`);
 }
 
-function renderComparisonResult(cmp) {
-  const box = document.getElementById('comparison-results-box');
-  const shortlistHtml = (cmp.recommendedShortlist || [])
-    .map(
-      (s) => `
-      <div class="card tilt-3d" data-tilt style="border:2px solid var(--gold-600);background:var(--gold-50)">
-        <span class="price-badge">Recomendado #${s.rank}</span>
-        <h3 style="margin:4px 0">${escapeHtml(s.address)}</h3>
-        <div style="font-size:13.5px;color:var(--ink-700)">${escapeHtml(s.communeName)} · Puntaje total: <strong>${s.weightedScore}/100</strong></div>
-        <div style="font-size:12.5px;color:var(--ink-500);margin-top:4px">${escapeHtml(s.overallStatusLabel)}</div>
-      </div>`
-    )
-    .join('');
+function saveWhiteLabelForm(e) {
+  e.preventDefault();
+  whiteLabel = {
+    ...whiteLabel,
+    agencyName: document.getElementById('wl-agency').value.trim(),
+    brokerName: document.getElementById('wl-broker').value.trim(),
+    brokerEmail: document.getElementById('wl-email').value.trim(),
+    brokerPhone: document.getElementById('wl-phone').value.trim(),
+    website: document.getElementById('wl-web').value.trim(),
+    footerNote: document.getElementById('wl-footer').value.trim()
+  };
+  saveUserWorkspaceData();
+  showToast('Configuración de marca blanca guardada.');
+}
 
-  const rowsHtml = (cmp.ranking || [])
-    .map(
-      (r) => `
-      <tr style="${r.recommendedForOpening ? 'background:var(--gold-50)' : ''}">
-        <td><strong>#${r.rank}</strong> ${r.recommendedForOpening ? '<span class="price-badge" style="margin:0">Prioridad</span>' : ''}</td>
-        <td>
-          <strong>${escapeHtml(r.address)}</strong><br>
-          <span style="font-size:12px;color:var(--ink-500)">${escapeHtml(r.communeName)}${r.areaM2 ? ` · ${r.areaM2} m²` : ''}</span>
-        </td>
-        <td><span class="status-badge status-${escapeHtml(r.overallStatus)}" style="font-size:11px">${escapeHtml(r.overallStatusLabel)}</span></td>
-        <td><strong style="font-size:17px">${r.weightedScore}</strong><span style="color:var(--ink-500);font-size:11.5px">/100</span></td>
-        <td>
-          <strong>${r.monthlyRentUf ? `${r.monthlyRentUf} UF/mes` : 'Sin dato UF'}</strong><br>
-          <span style="font-size:11.5px;color:var(--ink-500)">Arreglos: ${r.estimatedCapexUf || 0} UF · Año 1: ${r.firstYearInvestmentUf || 0} UF</span>
-        </td>
-        <td style="font-size:12.3px">
-          <strong>${r.missingDocsCount} documento(s) por pedir</strong><br>
-          <span style="color:var(--ink-500)">${r.keyRisks[0] ? escapeHtml(r.keyRisks[0].title) : 'Sin bloqueo crítico informado'}</span>
-        </td>
-      </tr>`
-    )
-    .join('');
+async function deleteMyAccountPermanent() {
+  if (!currentUser || !authToken) return;
+  if (!window.confirm(`¿Confirmas eliminar permanentemente tu cuenta (${currentUser.email}) y todos tus expedientes?`)) {
+    return;
+  }
+  await fetch('/api/auth/delete-account', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${authToken}` }
+  });
+  const scope = getStorageScope();
+  localStorage.removeItem(KEYS.PROPERTIES + scope);
+  localStorage.removeItem(KEYS.REPORTS + scope);
+  localStorage.removeItem(KEYS.COMPARISONS + scope);
+  localStorage.removeItem(KEYS.WHITELABEL + scope);
+  logoutSession();
+  showToast('Tu cuenta fue eliminada permanentemente.');
+}
 
-  box.innerHTML = `
-    ${shortlistHtml ? `<div class="grid-3" style="margin-bottom:20px">${shortlistHtml}</div>` : ''}
-    <div class="card">
-      <h3 style="margin-top:0">${escapeHtml(cmp.projectTitle)}</h3>
-      <div class="table-wrap">
-        <table class="clean-table">
-          <thead>
-            <tr>
-              <th>Posición</th>
-              <th>Dirección y Comuna</th>
-              <th>Estado actual</th>
-              <th>Puntaje</th>
-              <th>Costo estimado (UF)</th>
-              <th>Documentos faltantes y principal cuidado</th>
-            </tr>
-          </thead>
-          <tbody>${rowsHtml}</tbody>
+/* C1: /admin — PANEL ADMINISTRATIVO */
+function renderAdminPage() {
+  const allActs = [];
+  BOOT.categories.forEach((c) => c.activities.forEach((a) => allActs.push({ ...a, catName: c.name })));
+
+  return `
+    <div class="page-header">
+      <div>
+        <div class="eyebrow">PANEL ADMINISTRATIVO</div>
+        <h1 class="h-panel">Gobernanza normativa y catálogo.</h1>
+        <p class="page-header-desc">Control de actividades habilitadas, fuentes oficiales vigentes y reglas estructuradas de evaluación.</p>
+      </div>
+    </div>
+
+    <div class="grid-4" style="margin-bottom:20px">
+      <div class="kpi-card"><div class="eyebrow">COMUNAS</div><div class="kpi-number">${BOOT.communes.length}</div><div class="kpi-sub">Habilitadas RM</div></div>
+      <div class="kpi-card"><div class="eyebrow">ACTIVIDADES</div><div class="kpi-number">${allActs.length}</div><div class="kpi-sub">Giros estructurados</div></div>
+      <div class="kpi-card"><div class="eyebrow">FUENTES</div><div class="kpi-number">${BOOT.sources.length}</div><div class="kpi-sub">Instrumentos oficiales</div></div>
+      <div class="kpi-card"><div class="eyebrow">REGLAS</div><div class="kpi-number">${BOOT.rules.length}</div><div class="kpi-sub">Reglas activas</div></div>
+    </div>
+
+    <div class="table-card" style="margin-bottom:20px">
+      <div style="padding:14px 18px;border-bottom:1px solid var(--border);font-weight:500">Fuentes normativas (${BOOT.sources.length})</div>
+      <div class="table-scroll">
+        <table class="data-table">
+          <thead><tr><th>FUENTE</th><th>ORGANISMO</th><th>ALCANCE</th><th>ESTADO</th></tr></thead>
+          <tbody>
+            ${BOOT.sources
+              .map(
+                (s) => `
+              <tr>
+                <td><strong>${escapeHtml(s.title)}</strong><div><a href="${escapeHtml(s.referenceUrl)}" target="_blank" rel="noopener" style="font-size:11px;color:var(--graphite-500)">Abrir enlace oficial ↗</a></div></td>
+                <td>${escapeHtml(s.authority)}</td>
+                <td>${escapeHtml(s.commune)}</td>
+                <td><span class="status-pill st-FAVORABLE">${escapeHtml(s.status)}</span></td>
+              </tr>`
+              )
+              .join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="table-card">
+      <div style="padding:14px 18px;border-bottom:1px solid var(--border);font-weight:500">Reglas estructuradas de evaluación (${BOOT.rules.length})</div>
+      <div class="table-scroll">
+        <table class="data-table">
+          <thead><tr><th>REGLA</th><th>CONDICIÓN</th><th>TIPO</th><th>FUENTE</th></tr></thead>
+          <tbody>
+            ${BOOT.rules
+              .map(
+                (r) => `
+              <tr>
+                <td><strong>${escapeHtml(r.title)}</strong></td>
+                <td style="font-family:var(--font-mono);font-size:11px">${escapeHtml(r.expression)}</td>
+                <td>${escapeHtml(r.type)}</td>
+                <td>${escapeHtml(r.source)}</td>
+              </tr>`
+              )
+              .join('')}
+          </tbody>
         </table>
       </div>
     </div>
   `;
-  bind3DTiltEffects();
 }
 
 /* =========================================================
-   STEP 4: WHITE LABEL / CUSTOM REPORT HEADER
-   ========================================================= */
-function populateWhiteLabelForm() {
-  document.getElementById('wl-name').value = whiteLabelConfig.agencyName || '';
-  document.getElementById('wl-broker').value = whiteLabelConfig.brokerName || '';
-  document.getElementById('wl-phone').value = whiteLabelConfig.brokerPhone || '';
-  document.getElementById('wl-email').value = whiteLabelConfig.brokerEmail || '';
-  document.getElementById('wl-footer').value = whiteLabelConfig.footerNote || '';
-  updateWhiteLabelPreview();
-}
-
-function updateWhiteLabelPreview() {
-  const agEl = document.getElementById('preview-wl-agency');
-  const ctEl = document.getElementById('preview-wl-contact');
-  if (!agEl || !ctEl) return;
-  agEl.textContent = whiteLabelConfig.agencyName.trim() || 'LOCALCHECK';
-  const parts = [
-    whiteLabelConfig.brokerName.trim(),
-    whiteLabelConfig.brokerPhone.trim(),
-    whiteLabelConfig.brokerEmail.trim()
-  ].filter(Boolean);
-  ctEl.textContent = parts.length
-    ? `Contacto comercial: ${parts.join(' · ')}`
-    : 'Completa tus datos a la izquierda para mostrarlos en cada PDF.';
-}
-
-function saveWhiteLabelLocal(event) {
-  event.preventDefault();
-  whiteLabelConfig = {
-    agencyName: document.getElementById('wl-name').value.trim(),
-    brokerName: document.getElementById('wl-broker').value.trim(),
-    brokerPhone: document.getElementById('wl-phone').value.trim(),
-    brokerEmail: document.getElementById('wl-email').value.trim(),
-    footerNote: document.getElementById('wl-footer').value.trim()
-  };
-  try {
-    localStorage.setItem(STORAGE_KEYS.WHITELABEL, JSON.stringify(whiteLabelConfig));
-  } catch (_) {}
-  updateWhiteLabelPreview();
-  showToast('Tus datos comerciales quedaron listos para los próximos informes PDF.');
-}
-
-function clearAllLocalData() {
-  if (!window.confirm('¿Confirmas borrar todos los locales guardados y tus datos de contacto de este navegador?')) {
-    return;
-  }
-  savedPassports = [];
-  selectedPassportId = null;
-  whiteLabelConfig = { agencyName: '', brokerName: '', brokerPhone: '', brokerEmail: '', footerNote: '' };
-  comparatorRows = [createEmptyComparatorRow(1), createEmptyComparatorRow(2)];
-  try {
-    localStorage.removeItem(STORAGE_KEYS.PASSPORTS);
-    localStorage.removeItem(STORAGE_KEYS.WHITELABEL);
-    localStorage.removeItem(STORAGE_KEYS.COMPARATOR);
-  } catch (_) {}
-  updatePassportCounters();
-  populateWhiteLabelForm();
-  renderPassportsWorkspace();
-  renderComparatorRows();
-  showToast('Todos tus datos locales fueron eliminados.');
-}
-
-/* =========================================================
-   GLOBAL EVENT LISTENERS
+   SUBTLE (?) TOOLTIP LISTENER
    ========================================================= */
 document.addEventListener('click', (e) => {
-  const helpBtn = e.target.closest('.help-q');
-  if (helpBtn) {
+  const qBtn = e.target.closest('.q-tip');
+  const pop = document.getElementById('q-popover');
+  if (!pop) return;
+  if (qBtn) {
     e.preventDefault();
     e.stopPropagation();
-    openFloatingHelp(helpBtn);
+    const txt = qBtn.getAttribute('data-q') || '';
+    pop.textContent = txt;
+    pop.classList.add('open');
+    const r = qBtn.getBoundingClientRect();
+    const w = pop.offsetWidth || 280;
+    const left = Math.max(12, Math.min(window.innerWidth - w - 12, r.left + r.width / 2 - w / 2));
+    const top = r.bottom + 8 + 100 > window.innerHeight ? Math.max(12, r.top - 90) : r.bottom + 8;
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.top = `${Math.round(top)}px`;
     return;
   }
-  if (!e.target.closest('#help-floating-bubble')) {
-    closeFloatingHelp();
-  }
+  pop.classList.remove('open');
 });
-
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') {
-    closeFloatingHelp();
-    toggleDrawer(false);
-  }
-});
-
-window.addEventListener('scroll', () => {
-  if (activeHelpBtn) closeFloatingHelp();
-}, { passive: true });
 
 window.addEventListener('DOMContentLoaded', () => {
-  loadBootstrap().catch((err) => {
+  initApp().catch((err) => {
     console.error(err);
-    showToast('No pudimos cargar la guía inicial. Recarga la página.');
+    showToast('Error iniciando aplicación.');
   });
 });

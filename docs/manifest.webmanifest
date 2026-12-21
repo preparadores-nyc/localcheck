@@ -1,11 +1,11 @@
 {
-  "name": "LOCALCHECK — Revisa tu local antes de arrendar",
+  "name": "LOCALCHECK — Pasaporte de Factibilidad Comercial",
   "short_name": "LOCALCHECK",
-  "description": "Revisa documentos, requisitos y permisos de un local comercial en palabras simples antes de firmar.",
+  "description": "Evalúa propiedades, identifica restricciones normativas y organiza el pasaporte comercial de cada inmueble en Chile.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0B0B0A",
-  "theme_color": "#0B0B0A",
+  "background_color": "#FFFFFF",
+  "theme_color": "#18181B",
   "lang": "es-CL",
   "icons": [
     {

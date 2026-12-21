@@ -1,16 +1,19 @@
 # LOCALCHECK — Pasaporte de Factibilidad Comercial
 
-Plataforma web y aplicación móvil (**Android** e **iPhone**) para revisar documentos, uso comercial y condiciones de un local antes de arrendar o comprar en Chile (**Providencia, Las Condes, Santiago, Ñuñoa y Vitacura**).
+Plataforma web y aplicación móvil (**Android** e **iPhone**) para evaluar la factibilidad comercial de inmuebles, gestionar pasaportes comerciales reutilizables y comparar hasta diez ubicaciones en Chile (**Providencia, Las Condes, Santiago, Ñuñoa y Vitacura**).
 
 - **Producción pública (Railway HTTPS):** https://localcheck-production.up.railway.app
 - **Repositorio oficial:** https://github.com/preparadores-nyc/localcheck
 
-## Características principales
-- **Diseño Corporativo 3D Full-Width:** Identidad oficial LOCALCHECK (Amarillo Arquitectónico `#FFD000`, Negro Obsidiana `#0B0B0A` y Marfil Minimalista `#F7F6F1`) con tarjetas interactivas 3D, banner panorámico oficial, logo redondo y logo cuadrado de aplicación.
-- **Menú lateral ordenado de 3 líneas + Ayudas `(?)` de aprendizaje:** Cada opción de menú, sección, concepto y campo de entrada incorpora un botón `(?)` que explica en palabras sencillas qué significa y dónde conseguir cada documento municipal o sanitario, sin tecnicismos ni referencias internas.
-- **Cero datos ficticios:** El sitio público y la app inician limpios (sin propiedades inventadas ni nombres de demostración). Cada usuario guarda sus propios locales revisados de forma privada en su dispositivo, puede actualizar documentos, personalizar el encabezado de sus informes PDF y comparar entre 2 y 10 ubicaciones reales.
+## Arquitectura y Diseño
+- **Estética Editorial Blanco y Gris Grafito:** Fondo blanco puro (`#FFFFFF`), superficies y acentos en gris grafito (`#18181B` / `#27272A`), bordes finos de `1px` (`#E4E4E7`), tipografía `Inter Tight` + `Inter` + `JetBrains Mono`.
+- **Identidad de Marca Oficial:** Uso exclusivo del **logo redondo** como emblema principal de interfaz e informes, y del **logo cuadrado** para el ícono nativo de la aplicación móvil y PWA.
+- **Organización Completa (Sitio Público + Espacio de Trabajo `/panel`):**
+  - **Sitio público:** Inicio, Cómo funciona (6 etapas), Soluciones, Precios y Preguntas frecuentes.
+  - **Espacio de trabajo:** Resumen con métricas, Asistente de **Nueva evaluación en 6 etapas** (`Dirección` → `Actividad` [17 giros en 4 categorías] → `Inmueble` → `Documentos` → `Evaluación` → `Resultado`), Mis propiedades, Pasaportes comerciales, Comparador verificable de hasta 10 ubicaciones, Informes PDF con marca blanca, Mi suscripción y Configuración.
+- **Autenticación y Visor en Tiempo Real VS Code:** Soporte para Google OAuth, Sign in with Apple, acceso por correo y eliminación permanente de cuenta, integrado en `visor-studio` (`http://127.0.0.1:5170/` · puerto `:5176`).
 
-## Desarrollo local
+## Ejecución local
 ```bash
 npm install
 npm test
