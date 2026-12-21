@@ -57,52 +57,116 @@ const CHILE_REGIONS = [
   'Región de Magallanes'
 ];
 
+const PRMS_PORTAL = 'https://www.observatoriourbano.cl/instrumentos-de-planificacion-territorial/';
+const MINVU_IPT_PORTAL = 'https://www.minvu.gob.cl/elementos-tecnicos/instrumentos-de-planificacion-territorial/';
+
+function buildRmCommune(id, name, sector, lat, lng, customPrcPortal, customDomPortal) {
+  return {
+    id,
+    name,
+    sector,
+    region: 'Región Metropolitana',
+    center: { lat, lng },
+    prcInstrument: `Plan Regulador Comunal de ${name} / PRMS (Ordenanza Local vigente)`,
+    prcPortal: customPrcPortal || PRMS_PORTAL,
+    domPortal: customDomPortal || MINVU_IPT_PORTAL
+  };
+}
+
+// Todas las 52 comunas de Santiago y la Región Metropolitana (32 Provincia de Santiago + 20 Gran Santiago / RM)
 const COMMUNES = [
-  {
-    id: 'providencia',
-    name: 'Providencia',
-    region: 'Región Metropolitana',
-    center: { lat: -33.4288, lng: -70.611 },
-    prcInstrument: 'Plan Regulador Comunal de Providencia (Ordenanza Local vigente)',
-    prcPortal: 'https://www.providencia.cl/provi/municipalidad/servicios/plan-regulador-comunal/plan-regulador-comunal-providencia',
-    domPortal: 'https://www.providencia.cl/provi/site/edic/base/port/direccion_de_obras.html'
-  },
-  {
-    id: 'las_condes',
-    name: 'Las Condes',
-    region: 'Región Metropolitana',
-    center: { lat: -33.4145, lng: -70.5835 },
-    prcInstrument: 'Plan Regulador Comunal de Las Condes (Ordenanza Local vigente)',
-    prcPortal: 'https://www.lascondes.cl/tramites/obras-municipales/otras-informaciones/',
-    domPortal: 'https://www.lascondes.cl/tramites/obras-municipales/'
-  },
-  {
-    id: 'santiago',
-    name: 'Santiago',
-    region: 'Región Metropolitana',
-    center: { lat: -33.4417, lng: -70.6506 },
-    prcInstrument: 'Plan Regulador Comunal de Santiago y normas de conservación histórica',
-    prcPortal: 'https://www.munistgo.cl/plan-regulador/',
-    domPortal: 'https://www.munistgo.cl/direccion-de-obras-municipales/'
-  },
-  {
-    id: 'nunoa',
-    name: 'Ñuñoa',
-    region: 'Región Metropolitana',
-    center: { lat: -33.4542, lng: -70.5975 },
-    prcInstrument: 'Plan Regulador Comunal de Ñuñoa (Ordenanza Local vigente)',
-    prcPortal: 'https://www.nunoa.cl/plan-regulador-comunal/',
-    domPortal: 'https://www.nunoa.cl/direccion-de-obras-municipales/'
-  },
-  {
-    id: 'vitacura',
-    name: 'Vitacura',
-    region: 'Región Metropolitana',
-    center: { lat: -33.3905, lng: -70.588 },
-    prcInstrument: 'Plan Regulador Comunal de Vitacura (Ordenanza Local vigente)',
-    prcPortal: 'https://vitacura.cl/municipalidad/planificacion-urbana/visor-interactivo-prcv/',
-    domPortal: 'https://vitacura.cl/tramites-y-servicios/direccion-de-obras-municipales/'
-  }
+  buildRmCommune('alhue', 'Alhué', 'RM Poniente', -34.0333, -71.1000),
+  buildRmCommune('buin', 'Buin', 'RM Sur', -33.7327, -70.7429),
+  buildRmCommune('calera_de_tango', 'Calera de Tango', 'RM Sur', -33.6289, -70.7736),
+  buildRmCommune('cerrillos', 'Cerrillos', 'Poniente', -33.4969, -70.7108),
+  buildRmCommune('cerro_navia', 'Cerro Navia', 'Poniente', -33.4219, -70.7351),
+  buildRmCommune('colina', 'Colina', 'Norte', -33.2025, -70.6749),
+  buildRmCommune('conchali', 'Conchalí', 'Norte', -33.3849, -70.6745),
+  buildRmCommune('curacavi', 'Curacaví', 'RM Poniente', -33.4046, -71.1327),
+  buildRmCommune('el_bosque', 'El Bosque', 'Sur', -33.5621, -70.6762),
+  buildRmCommune('el_monte', 'El Monte', 'RM Poniente', -33.6797, -70.9854),
+  buildRmCommune('estacion_central', 'Estación Central', 'Centro y Poniente', -33.4610, -70.6991),
+  buildRmCommune('huechuraba', 'Huechuraba', 'Norte', -33.3746, -70.6352),
+  buildRmCommune('independencia', 'Independencia', 'Norte', -33.4167, -70.6656),
+  buildRmCommune('isla_de_maipo', 'Isla de Maipo', 'RM Poniente', -33.7539, -70.8965),
+  buildRmCommune('la_cisterna', 'La Cisterna', 'Sur', -33.5284, -70.6634),
+  buildRmCommune('la_florida', 'La Florida', 'Sur Oriente', -33.5227, -70.5983),
+  buildRmCommune('la_granja', 'La Granja', 'Sur', -33.5364, -70.6258),
+  buildRmCommune('la_pintana', 'La Pintana', 'Sur', -33.5833, -70.6344),
+  buildRmCommune('la_reina', 'La Reina', 'Oriente', -33.4439, -70.5422),
+  buildRmCommune('lampa', 'Lampa', 'Norte', -33.2869, -70.8758),
+  buildRmCommune(
+    'las_condes',
+    'Las Condes',
+    'Oriente',
+    -33.4145,
+    -70.5835,
+    'https://www.lascondes.cl/tramites/obras-municipales/otras-informaciones/',
+    'https://www.lascondes.cl/tramites/obras-municipales/'
+  ),
+  buildRmCommune('lo_barnechea', 'Lo Barnechea', 'Oriente', -33.3504, -70.5170),
+  buildRmCommune('lo_espejo', 'Lo Espejo', 'Sur', -33.5236, -70.6914),
+  buildRmCommune('lo_prado', 'Lo Prado', 'Poniente', -33.4446, -70.7254),
+  buildRmCommune('macul', 'Macul', 'Sur Oriente', -33.4883, -70.5986),
+  buildRmCommune('maipu', 'Maipú', 'Poniente', -33.5106, -70.7573),
+  buildRmCommune('maria_pinto', 'María Pinto', 'RM Poniente', -33.5167, -71.1167),
+  buildRmCommune('melipilla', 'Melipilla', 'RM Poniente', -33.6891, -71.2158),
+  buildRmCommune(
+    'nunoa',
+    'Ñuñoa',
+    'Oriente',
+    -33.4542,
+    -70.5975,
+    'https://www.nunoa.cl/plan-regulador-comunal/',
+    'https://www.nunoa.cl/direccion-de-obras-municipales/'
+  ),
+  buildRmCommune('padre_hurtado', 'Padre Hurtado', 'Poniente', -33.5750, -70.8167),
+  buildRmCommune('paine', 'Paine', 'RM Sur', -33.8091, -70.7414),
+  buildRmCommune('pedro_aguirre_cerda', 'Pedro Aguirre Cerda', 'Sur', -33.4876, -70.6752),
+  buildRmCommune('penaflor', 'Peñaflor', 'RM Poniente', -33.6063, -70.8765),
+  buildRmCommune('penalolen', 'Peñalolén', 'Sur Oriente', -33.4864, -70.5487),
+  buildRmCommune('pirque', 'Pirque', 'Sur Oriente', -33.6333, -70.5764),
+  buildRmCommune(
+    'providencia',
+    'Providencia',
+    'Oriente',
+    -33.4288,
+    -70.6110,
+    'https://www.providencia.cl/provi/municipalidad/servicios/plan-regulador-comunal/plan-regulador-comunal-providencia',
+    'https://www.providencia.cl/provi/site/edic/base/port/direccion_de_obras.html'
+  ),
+  buildRmCommune('pudahuel', 'Pudahuel', 'Poniente', -33.4430, -70.7495),
+  buildRmCommune('puente_alto', 'Puente Alto', 'Sur Oriente', -33.6117, -70.5758),
+  buildRmCommune('quilicura', 'Quilicura', 'Norte', -33.3614, -70.7294),
+  buildRmCommune('quinta_normal', 'Quinta Normal', 'Centro y Poniente', -33.4286, -70.6997),
+  buildRmCommune('recoleta', 'Recoleta', 'Norte', -33.4063, -70.6407),
+  buildRmCommune('renca', 'Renca', 'Norte', -33.4062, -70.7286),
+  buildRmCommune('san_bernardo', 'San Bernardo', 'Sur', -33.5922, -70.6996),
+  buildRmCommune('san_joaquin', 'San Joaquín', 'Sur', -33.4914, -70.6290),
+  buildRmCommune('san_jose_de_maipo', 'San José de Maipo', 'Sur Oriente', -33.6406, -70.3519),
+  buildRmCommune('san_miguel', 'San Miguel', 'Sur', -33.4963, -70.6517),
+  buildRmCommune('san_pedro', 'San Pedro', 'RM Poniente', -33.8950, -71.4567),
+  buildRmCommune('san_ramon', 'San Ramón', 'Sur', -33.5419, -70.6425),
+  buildRmCommune(
+    'santiago',
+    'Santiago',
+    'Centro y Poniente',
+    -33.4417,
+    -70.6506,
+    'https://www.munistgo.cl/plan-regulador/',
+    'https://www.munistgo.cl/direccion-de-obras-municipales/'
+  ),
+  buildRmCommune('talagante', 'Talagante', 'RM Poniente', -33.6638, -70.9273),
+  buildRmCommune('tiltil', 'Tiltil', 'Norte', -33.0842, -70.9272),
+  buildRmCommune(
+    'vitacura',
+    'Vitacura',
+    'Oriente',
+    -33.3905,
+    -70.5880,
+    'https://vitacura.cl/municipalidad/planificacion-urbana/visor-interactivo-prcv/',
+    'https://vitacura.cl/tramites-y-servicios/direccion-de-obras-municipales/'
+  )
 ];
 
 // 4 Categories · 17 Commercial Activities (matching Base44 reference 1:1)
@@ -394,12 +458,12 @@ const OFFICIAL_SOURCES = [
   },
   {
     id: 'src-prc-rm-3',
-    authority: 'Municipalidades de Santiago, Ñuñoa y Vitacura',
-    title: 'Portales oficiales de Planes Reguladores Comunales y Direcciones de Obras (Santiago, Ñuñoa, Vitacura)',
-    commune: 'Santiago · Ñuñoa · Vitacura',
+    authority: 'MINVU / Municipalidades Región Metropolitana',
+    title: 'Plan Regulador Metropolitano de Santiago (PRMS) y Planes Reguladores Comunales de las 52 comunas de la RM',
+    commune: '52 comunas RM',
     status: 'Vigente',
     checkedAt: '2026-12-21',
-    referenceUrl: 'https://www.munistgo.cl/plan-regulador/'
+    referenceUrl: 'https://www.observatoriourbano.cl/instrumentos-de-planificacion-territorial/'
   }
 ];
 
@@ -408,7 +472,7 @@ const STRUCTURED_RULES = [
     id: 'rule-01',
     title: 'Verificación obligatoria de uso de suelo mediante CIP',
     expression: 'cip_document missing -> informacion_insuficiente',
-    commune: 'Todas (5 comunas)',
+    commune: 'Todas (52 comunas RM)',
     activity: 'Todas',
     type: 'Requisito',
     source: 'OGUC Art. 1.4.4 / D.L. 3.063 Art. 26',
@@ -418,7 +482,7 @@ const STRUCTURED_RULES = [
     id: 'rule-02',
     title: 'Incompatibilidad por prohibición expresa en CIP o PRC',
     expression: 'cip_status equals prohibido_cip -> incompatibilidad',
-    commune: 'Todas (5 comunas)',
+    commune: 'Todas (52 comunas RM)',
     activity: 'Todas',
     type: 'Restricción',
     source: 'D.L. 3.063 Art. 26',
@@ -428,7 +492,7 @@ const STRUCTURED_RULES = [
     id: 'rule-03',
     title: 'Exigencia de Cambio de Destino en inmuebles no comerciales',
     expression: 'property_type in [Casa, Oficina] or is_commercial_unit equals no -> condicionado',
-    commune: 'Todas (5 comunas)',
+    commune: 'Todas (52 comunas RM)',
     activity: 'Comercio / Gastronomía / Salud',
     type: 'Requisito',
     source: 'OGUC Art. 5.1.4',
@@ -438,7 +502,7 @@ const STRUCTURED_RULES = [
     id: 'rule-04',
     title: 'Recepción Definitiva Municipal acreditada',
     expression: 'has_final_reception not_equals si -> condicionado / doc_pendiente',
-    commune: 'Todas (5 comunas)',
+    commune: 'Todas (52 comunas RM)',
     activity: 'Todas',
     type: 'Requisito',
     source: 'OGUC Art. 5.2.6 / D.L. 3.063',
@@ -448,7 +512,7 @@ const STRUCTURED_RULES = [
     id: 'rule-05',
     title: 'Restricción por Reglamento de Copropiedad Inmobiliaria',
     expression: 'copropiedad_status equals prohibe_giro -> incompatibilidad',
-    commune: 'Todas (5 comunas)',
+    commune: 'Todas (52 comunas RM)',
     activity: 'Todas',
     type: 'Restricción',
     source: 'Ley N° 21.442 Arts. 8 y 15',
@@ -468,7 +532,7 @@ const STRUCTURED_RULES = [
     id: 'rule-07',
     title: 'Factibilidad de extracción de vapores y grasas en cocina caliente',
     expression: 'activity.requiresExtractionDuct and duct_status equals no_factible -> incompatibilidad',
-    commune: 'Todas (5 comunas)',
+    commune: 'Todas (52 comunas RM)',
     activity: 'Restaurante / Comida al paso / Panadería',
     type: 'Restricción',
     source: 'D.S. N° 977/1996 MINSAL Art. 35',

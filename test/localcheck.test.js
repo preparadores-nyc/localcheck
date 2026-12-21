@@ -48,14 +48,15 @@ test('17-Activity Normative Engine evaluates all 4 states cleanly without fake s
   assert.equal(inc.overallStatus, 'INCOMPATIBLE');
 
   const ins = runFeasibilityEvaluation({
-    communeId: 'nunoa',
-    street: 'Av. Irarrázaval',
-    streetNumber: '3000',
+    communeId: 'puente_alto',
+    street: 'Av. Concha y Toro',
+    streetNumber: '1500',
     activityIds: ['minimarket'],
     cipStatus: 'no_aportado',
     hasFinalReception: 'por_confirmar'
   });
   assert.equal(ins.overallStatus, 'INSUFICIENTE');
+  assert.equal(ins.property.communeName, 'Puente Alto');
 });
 
 test('Comparator contrasts up to 10 locations without arbitrary scores', () => {
@@ -72,7 +73,7 @@ test('Comparator contrasts up to 10 locations without arbitrary scores', () => {
   assert.equal(cmp.rows[2].overallStatus, 'INCOMPATIBLE');
 });
 
-test('HTTP Server: bootstrap (5 communes, 17 activities, 8 sources, 9 rules), Auth lifecycle, PDF & Round/Square logos only', async () => {
+test('HTTP Server: bootstrap (52 Santiago RM communes, 17 activities, 8 sources, 9 rules), Auth lifecycle, PDF & Round/Square logos only', async () => {
   const { app } = createApp();
   const server = app.listen(0, '127.0.0.1');
   await new Promise((resolve) => server.once('listening', resolve));
@@ -82,7 +83,7 @@ test('HTTP Server: bootstrap (5 communes, 17 activities, 8 sources, 9 rules), Au
   try {
     const bRes = await fetch(`${base}/api/bootstrap`);
     const bJson = await bRes.json();
-    assert.equal(bJson.communes.length, 5);
+    assert.equal(bJson.communes.length, 52);
     assert.equal(bJson.activitiesCount, 17);
     assert.equal(bJson.sources.length, 8);
     assert.equal(bJson.rules.length, 9);

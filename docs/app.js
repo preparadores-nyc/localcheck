@@ -2112,7 +2112,7 @@ const HERO_3D_STAGES = [
   {
     label: 'CAPA 01 · PREDIO Y COMUNA',
     accent: '#3B82F6',
-    note: 'Identificación de dirección y comuna activa (Providencia, Las Condes, Santiago, Ñuñoa o Vitacura) sin inferencias inventadas.'
+    note: 'Identificación de dirección en cualquiera de las 52 comunas de Santiago y la Región Metropolitana sin inferencias inventadas.'
   },
   {
     label: 'CAPA 02 · ACTIVIDAD COMERCIAL',
@@ -2356,28 +2356,71 @@ function initHero3DScene() {
 function renderIsoCommunesChart() {
   const stage = document.getElementById('iso-communes-stage');
   if (!stage || !BOOT) return;
-  const palettes = [
-    { top: '#2563eb', bot: '#18181b', side: '#1e3a8a', cap: '#60a5fa', h: 148, rules: 'PRC + 17 giros + OGUC' },
-    { top: '#0d9488', bot: '#18181b', side: '#115e59', cap: '#5eead4', h: 142, rules: 'PRC + 17 giros + OGUC' },
-    { top: '#4f46e5', bot: '#18181b', side: '#312e81', cap: '#818cf8', h: 136, rules: 'PRC + 17 giros + Patrimonio' },
-    { top: '#0284c7', bot: '#18181b', side: '#0c4a6e', cap: '#38bdf8', h: 126, rules: 'PRC + 17 giros + OGUC' },
-    { top: '#3f3f46', bot: '#111113', side: '#18181b', cap: '#a1a1aa', h: 120, rules: 'PRC + 17 giros + OGUC' }
+
+  const sectorGroups = [
+    {
+      label: 'Oriente & Sur-Or.',
+      defaultId: 'providencia',
+      sectors: ['Oriente', 'Sur Oriente'],
+      top: '#2563eb',
+      bot: '#18181b',
+      side: '#1e3a8a',
+      cap: '#60a5fa'
+    },
+    {
+      label: 'Centro & Poniente',
+      defaultId: 'santiago',
+      sectors: ['Centro y Poniente', 'Poniente'],
+      top: '#0d9488',
+      bot: '#18181b',
+      side: '#115e59',
+      cap: '#5eead4'
+    },
+    {
+      label: 'Sector Sur',
+      defaultId: 'san_miguel',
+      sectors: ['Sur', 'RM Sur'],
+      top: '#4f46e5',
+      bot: '#18181b',
+      side: '#312e81',
+      cap: '#818cf8'
+    },
+    {
+      label: 'Sector Norte',
+      defaultId: 'huechuraba',
+      sectors: ['Norte'],
+      top: '#0284c7',
+      bot: '#18181b',
+      side: '#0c4a6e',
+      cap: '#38bdf8'
+    },
+    {
+      label: 'RM Poniente',
+      defaultId: 'melipilla',
+      sectors: ['RM Poniente'],
+      top: '#3f3f46',
+      bot: '#111113',
+      side: '#18181b',
+      cap: '#a1a1aa'
+    }
   ];
 
-  stage.innerHTML = BOOT.communes
-    .map((c, idx) => {
-      const p = palettes[idx % palettes.length];
+  stage.innerHTML = sectorGroups
+    .map((g) => {
+      const list = BOOT.communes.filter((c) => g.sectors.includes(c.sector));
+      const namesPreview = list.map((c) => c.name).join(', ');
+      const h = Math.max(92, Math.min(156, 70 + list.length * 7));
       return `
         <div class="iso-col"
-             onmouseenter="setIsoHoverDetail('${escapeHtml(c.name)} · ${escapeHtml(p.rules)} · Cobertura comercial activa')"
-             onclick="wizard = createInitialWizardState(); wizard.communeId='${escapeHtml(c.id)}'; openWorkspace('nueva')">
-          <span class="iso-val">17</span>
-          <div class="iso-pillar-wrap" style="--bar-h:${p.h}px;--c-top:${p.top};--c-bot:${p.bot};--c-side:${p.side};--c-cap:${p.cap}">
+             onmouseenter="setIsoHoverDetail('${escapeHtml(g.label)} (${list.length} comunas): ${escapeHtml(namesPreview)}')"
+             onclick="wizard = createInitialWizardState(); wizard.communeId='${escapeHtml(g.defaultId)}'; openWorkspace('nueva')">
+          <span class="iso-val">${list.length}</span>
+          <div class="iso-pillar-wrap" style="--bar-h:${h}px;--c-top:${g.top};--c-bot:${g.bot};--c-side:${g.side};--c-cap:${g.cap}">
             <div class="iso-face iso-front"></div>
             <div class="iso-face iso-side"></div>
             <div class="iso-face iso-top"></div>
           </div>
-          <span class="iso-lbl">${escapeHtml(c.name)}</span>
+          <span class="iso-lbl">${escapeHtml(g.label)}</span>
         </div>`;
     })
     .join('');
