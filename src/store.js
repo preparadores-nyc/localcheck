@@ -274,12 +274,13 @@ function buildPassportFromEvaluation(evalResult, extra = {}) {
 }
 
 function createSeedDatabase() {
+  const production = process.env.NODE_ENV === 'production';
   const categoryStates = {};
   for (const cat of CATEGORIES) {
     categoryStates[cat.id] = Boolean(cat.verified);
   }
 
-  const seedInputs = [
+  const seedInputs = production ? [] : [
     {
       id: 'pas_providencia_2155',
       slug: 'providencia-nueva-providencia-2155',
@@ -438,7 +439,19 @@ function createSeedDatabase() {
 
   return {
     createdAt: new Date().toISOString(),
-    whiteLabel: {
+    whiteLabel: production ? {
+      enabled: false,
+      agencyName: 'LOCALCHECK',
+      agencyInitials: 'LC',
+      agencyRut: '',
+      primaryColor: '#11110F',
+      accentColor: '#FFD21A',
+      brokerName: '',
+      brokerRole: '',
+      brokerEmail: '',
+      brokerPhone: '',
+      footerNote: ''
+    } : {
       enabled: true,
       agencyName: 'Andina Propiedades Comerciales',
       agencyInitials: 'AP',
@@ -454,7 +467,7 @@ function createSeedDatabase() {
     categoryStates,
     sources: OFFICIAL_SOURCES,
     passports,
-    evaluationsLog: passports.map((p) => ({
+    evaluationsLog: production ? [] : passports.map((p) => ({
       id: makeId('ev'),
       passportId: p.id,
       address: p.property.address,
@@ -467,13 +480,22 @@ function createSeedDatabase() {
       correctionNote: '',
       createdAt: p.createdAt
     })),
-    comparisons: [
+    comparisons: production ? [] : [
       {
         id: 'cmp_franquicia_10_locales',
         ...sampleComparison
       }
     ],
-    pilotMetrics: {
+    pilotMetrics: production ? {
+      ...PILOT_GOALS,
+      brokersContacted: 0,
+      brokersTrial: 0,
+      payingClients: 0,
+      propertiesEvaluated: 0,
+      reportsCorrected: 0,
+      avgGenerationMs: 0,
+      leads: []
+    } : {
       ...PILOT_GOALS,
       brokersContacted: 18,
       brokersTrial: 6,
@@ -511,7 +533,7 @@ function createSeedDatabase() {
         }
       ]
     },
-    users: [
+    users: production ? [] : [
       {
         id: 'usr_piloto_corredor',
         name: 'Corredor Piloto LOCALCHECK',
@@ -552,13 +574,17 @@ class LocalCheckStore {
   }
 
   getPresetTenLocations() {
-    return DEFAULT_TEN_LOCATIONS_PRESET;
+    return process.env.NODE_ENV === 'production' ? [] : DEFAULT_TEN_LOCATIONS_PRESET;
   }
 
   createEvaluationAndOptionalPassport(payload) {
     const evalResult = runFeasibilityEvaluation(payload, {
       categoryStateMap: this.db.categoryStates
     });
+
+    if (process.env.NODE_ENV === 'production' && payload.savePassport === false) {
+      return { evaluation: evalResult, passport: null };
+    }
 
     let passport = null;
     if (payload.savePassport !== false) {
