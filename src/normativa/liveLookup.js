@@ -173,7 +173,8 @@ async function queryUrbanContextOverpass(lat, lng) {
 
 async function lookupLivePropertyContext({ street, streetNumber, commune, usePlaywright = false }) {
   const cleanAddress = [street, streetNumber].map((s) => String(s || '').trim()).filter(Boolean).join(' ');
-  const fullQuery = `${cleanAddress}, ${commune.name}, Región Metropolitana, Chile`;
+  const regionName = commune.region || 'Chile';
+  const fullQuery = `${cleanAddress}, ${commune.name}, ${regionName}, Chile`;
   const nowIso = new Date().toISOString();
 
   const nomUrl = `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=1&countrycodes=cl&q=${encodeURIComponent(fullQuery)}`;

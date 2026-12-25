@@ -9,6 +9,23 @@ const ORDERS_FILE = process.env.LOCALCHECK_ORDERS_PATH || path.join(DATA_DIR, 'l
 
 const ENTREPRENEUR_SERVICES = [
   {
+    id: 'carpeta_patente_50k',
+    name: 'Recolección y Revisión Profesional de Carpeta de Patente Municipal',
+    shortName: 'Carpeta de Patente ($50.000)',
+    priceClp: 50000,
+    priceFormatted: '$50.000',
+    badge: 'ESCALÓN 2 · $50.000',
+    category: 'Carpeta Municipal',
+    plainSummary:
+      'Te entregamos la lista exacta 1 a 1 de documentos para tu patente en cualquiera de las 346 comunas de Chile. Subes lo que ya tienes, auditamos si califica o tiene observaciones, recolectamos lo que falta y te dejamos la carpeta sin errores.',
+    includes: [
+      'Checklist 1 a 1 verificada con fuentes oficiales actualizadas todos los días',
+      'Revisión de los documentos que ya subiste (te decimos si cumplen, califican o qué falta)',
+      'Recolección guiada de certificados faltantes (CIP, recepción, vigencias, formularios)',
+      'Carpeta final ordenada y validada para ingresar a la municipalidad sin rechazos'
+    ]
+  },
+  {
     id: 'inicio_actividades_100k',
     name: 'Paquete Emprende Completo — Inicio de Actividades SII + Propuesta Tributaria Inteligente',
     shortName: 'Inicio de Actividades SII ($100.000)',
@@ -202,6 +219,19 @@ function buildCrossSellRecommendations({ passport, primaryActivity, commune }) {
       recommended: true
     });
   }
+
+  // Escalón 2: Recolección y Revisión de Carpeta de Patente ($50.000)
+  offers.push({
+    id: 'carpeta_patente_50k',
+    title: `Recolección y Revisión de Carpeta de Patente en ${commune.name}`,
+    badge: 'ESCALÓN 2 · $50.000',
+    priceFormatted: '$50.000',
+    plainReason: `Sube los documentos que ya tienes para "${primaryActivity.name}" en ${commune.name}. Auditamos si cada papel cumple, si calificas y recolectamos los certificados que te faltan para que no te rechacen la patente.`,
+    actionType: 'open_carpeta',
+    serviceId: 'carpeta_patente_50k',
+    actionLabel: 'Armar y revisar mi carpeta ($50.000) →',
+    recommended: true
+  });
 
   // Paquete estrella $100.000 Inicio de Actividades SII
   offers.push({

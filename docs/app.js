@@ -99,6 +99,49 @@ let emprendeState = {
   lastOrder: null
 };
 
+let carpetaState = {
+  region: 'Región Metropolitana',
+  communeId: 'providencia',
+  address: '',
+  patentTypeId: 'comercial',
+  activityId: 'cafeteria',
+  customRubro: '',
+  applicantType: 'persona_natural',
+  occupancyType: 'arriendo',
+  loading: false,
+  folderData: null,
+  uploadedByReq: {}, // reqId -> audit result
+  qualificationSummary: null,
+  lastOrder: null,
+  applicantName: '',
+  applicantEmail: '',
+  submitting: false
+};
+
+function renderGroupedCommuneOptions(selectedId) {
+  if (!BOOT || !BOOT.regionsCommunes) {
+    return (BOOT?.communes || [])
+      .map((c) => `<option value="${escapeHtml(c.id)}" ${c.id === selectedId ? 'selected' : ''}>${escapeHtml(c.name)}</option>`)
+      .join('');
+  }
+  const ordered = [...BOOT.regionsCommunes].sort((a, b) => {
+    if (a.region === 'Región Metropolitana') return -1;
+    if (b.region === 'Región Metropolitana') return 1;
+    return 0;
+  });
+  return ordered
+    .map((reg) => {
+      const commList = BOOT.communes.filter((c) => c.region === reg.region);
+      return `<optgroup label="${escapeHtml(reg.region)} (${commList.length})">${commList
+        .map(
+          (c) =>
+            `<option value="${escapeHtml(c.id)}" ${c.id === selectedId ? 'selected' : ''}>${escapeHtml(c.name)}</option>`
+        )
+        .join('')}</optgroup>`;
+    })
+    .join('');
+}
+
 function escapeHtml(v) {
   return String(v ?? '')
     .replace(/&/g, '&amp;')
@@ -429,9 +472,7 @@ function logoutSession() {
 function renderPublicShellData() {
   const qCommune = document.getElementById('quick-commune');
   if (qCommune && BOOT) {
-    qCommune.innerHTML = BOOT.communes
-      .map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`)
-      .join('');
+    qCommune.innerHTML = renderGroupedCommuneOptions('providencia');
   }
 
   const grid = document.getElementById('pub-pricing-grid');
@@ -470,10 +511,26 @@ function renderPlanCardHtml(p) {
 function startFromQuickBar(e) {
   e.preventDefault();
   const addr = document.getElementById('quick-address').value.trim();
-  const comm = document.getElementById('quick-commune').value;
+  const commId = document.getElementById('quick-commune').value;
+  const commObj = BOOT?.communes?.find((c) => c.id === commId);
+  if (!addr) {
+    // Si aún no arrienda local, ir directo a Carpeta de Patente solo con comuna
+    if (commObj) {
+      carpetaState.region = commObj.region;
+      carpetaState.communeId = commObj.id;
+    }
+    carpetaState.address = '';
+    carpetaState.occupancyType = 'sin_local_aun';
+    openWorkspace('carpeta');
+    loadPatentFolderRequirements();
+    return;
+  }
   wizard = createInitialWizardState();
-  if (addr) wizard.street = addr;
-  if (comm) wizard.communeId = comm;
+  wizard.street = addr;
+  if (commObj) {
+    wizard.communeId = commObj.id;
+    wizard.region = commObj.region;
+  }
   openWorkspace('nueva');
 }
 
@@ -495,8 +552,14 @@ function renderCurrentPanelPage() {
     case 'nueva':
       root.innerHTML = renderNuevaEvaluacionWizard();
       break;
+    case 'carpeta':
+      root.innerHTML = renderCarpetaPatentePage();
+      break;
     case 'emprende':
       root.innerHTML = renderEmprendePage();
+      break;
+    case 'permisos':
+      root.innerHTML = renderPermisosPage();
       break;
     case 'resultado':
       root.innerHTML = renderResultadoPage();
@@ -652,11 +715,59 @@ function renderResumenPage() {
   return `
     <div class="page-header">
       <div>
-        <div class="eyebrow">RESUMEN</div>
+        <div class="eyebrow">INICIO · TU VIAJE EN PIRÁMIDE</div>
         <h1 class="h-panel">Hola, ${escapeHtml(firstName)}.</h1>
-        <p class="page-header-desc">Estado de tus evaluaciones, propiedades y pasaportes comerciales.</p>
+        <p class="page-header-desc">Avanza escalón por escalón desde evaluar tu local hasta armar tu carpeta de patente, iniciar actividades en el SII y abrir legalmente en cualquiera de las 346 comunas de Chile.</p>
       </div>
-      <button type="button" class="btn btn-primary" onclick="startFreshWizard()">+ Nueva evaluación</button>
+      <button type="button" class="btn btn-primary" onclick="startFreshWizard()">+ Evaluar un local</button>
+    </div>
+
+    <!-- PIRÁMIDE INTERACTIVA DE 4 ESCALONES (DE MENOR A MAYOR) -->
+    <div class="card-lg" style="margin-bottom:20px;background:var(--muted)">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:6px">
+        <div>
+          <div class="eyebrow" style="color:var(--cobalt)">RUTA GUIADA EN PIRÁMIDE</div>
+          <strong style="font-family:var(--font-heading);font-size:16.5px">Elige tu escalón actual y sube paso a paso</strong>
+        </div>
+        <span class="status-pill st-FAVORABLE">346 comunas · Fuentes verificadas a diario</span>
+      </div>
+      <div class="pyramid-stack">
+        <button type="button" class="pyramid-tier tier-top" style="--tier-w:72%;--tier-c:var(--emerald-bright)" onclick="openWorkspace('permisos')">
+          <div>
+            <span class="pyramid-step-badge">ESCALÓN 4 · CIMA</span>
+            <strong style="display:block;font-size:15px;margin-top:4px;color:#fff">Patentes, SEREMI, SEC y Apertura</strong>
+            <span style="font-size:12px;color:rgba(255,255,255,0.72)">Tramitación final de patente municipal, permisos sanitarios, boleta electrónica y marca INAPI.</span>
+          </div>
+          <span class="btn btn-white" style="height:32px;padding:0 12px;font-size:12px">Entrar →</span>
+        </button>
+
+        <button type="button" class="pyramid-tier" style="--tier-w:82%;--tier-c:var(--indigo)" onclick="openWorkspace('emprende')">
+          <div>
+            <span class="pyramid-step-badge" style="background:var(--indigo-soft);color:var(--indigo)">ESCALÓN 3</span>
+            <strong style="display:block;font-size:14.5px;margin-top:4px">Inicio de Actividades SII y Clave Tributaria</strong>
+            <span style="font-size:12px;color:var(--graphite-500)">Autollenado desde tus archivos, recomendación de categoría SII y trámite guiado.</span>
+          </div>
+          <span class="btn btn-outline" style="height:32px;padding:0 12px;font-size:12px">Entrar →</span>
+        </button>
+
+        <button type="button" class="pyramid-tier" style="--tier-w:91%;--tier-c:var(--emerald)" onclick="openWorkspace('carpeta')">
+          <div>
+            <span class="pyramid-step-badge" style="background:var(--emerald-soft);color:#065f46">ESCALÓN 2</span>
+            <strong style="display:block;font-size:14.5px;margin-top:4px">Carpeta de Requisitos para Patente (1 a 1)</strong>
+            <span style="font-size:12px;color:var(--graphite-500)">Ingresa tu comuna o dirección + patente: revisa los requisitos exactos, sube lo que tienes y verifica si calificas.</span>
+          </div>
+          <span class="btn btn-outline" style="height:32px;padding:0 12px;font-size:12px">Armar carpeta →</span>
+        </button>
+
+        <button type="button" class="pyramid-tier" style="--tier-w:100%;--tier-c:var(--cobalt)" onclick="startFreshWizard()">
+          <div>
+            <span class="pyramid-step-badge" style="background:var(--cobalt-soft);color:var(--cobalt)">ESCALÓN 1 · BASE</span>
+            <strong style="display:block;font-size:14.5px;margin-top:4px">Evaluar Factibilidad del Local + Pasaporte Comercial</strong>
+            <span style="font-size:12px;color:var(--graphite-500)">Revisa si tu negocio se puede instalar en una dirección antes de firmar arriendo.</span>
+          </div>
+          <span class="btn btn-primary" style="height:32px;padding:0 12px;font-size:12px">Empezar →</span>
+        </button>
+      </div>
     </div>
 
     <div class="grid-4" style="margin-bottom:18px">
@@ -865,14 +976,9 @@ function renderWizardStep1() {
       </label>
 
       <label class="field">
-        <span class="field-label">Comuna (las 52 comunas de Santiago y RM) ${qTip('Están incluidas todas las comunas de Santiago y la Región Metropolitana.')}</span>
-        <select class="select" onchange="wizard.communeId=this.value">
-          ${BOOT.communes
-            .map(
-              (c) =>
-                `<option value="${escapeHtml(c.id)}" ${c.id === wizard.communeId ? 'selected' : ''}>${escapeHtml(c.name)}</option>`
-            )
-            .join('')}
+        <span class="field-label">Comuna (las 346 comunas de Chile) ${qTip('Están incluidas todas las 346 comunas de las 16 regiones de Chile, agrupadas por región.')}</span>
+        <select class="select" onchange="wizard.communeId=this.value;const cc=BOOT.communes.find(x=>x.id===this.value);if(cc)wizard.region=cc.region;">
+          ${renderGroupedCommuneOptions(wizard.communeId)}
         </select>
       </label>
     </div>
@@ -2317,6 +2423,18 @@ function handleCrossSellAction(actionType, serviceId, activityName, address, com
     openWorkspace('comparador');
     return;
   }
+  if (actionType === 'open_carpeta') {
+    const commObj = BOOT?.communes?.find((c) => c.id === communeId);
+    if (commObj) {
+      carpetaState.region = commObj.region;
+      carpetaState.communeId = commObj.id;
+    }
+    if (address) carpetaState.address = address;
+    if (activityName) carpetaState.customRubro = activityName;
+    openWorkspace('carpeta');
+    loadPatentFolderRequirements();
+    return;
+  }
   if (activityName) emprendeState.businessIdea = activityName;
   if (address) emprendeState.address = address;
   if (communeId) emprendeState.communeId = communeId;
@@ -2535,9 +2653,9 @@ function renderEmprendePage() {
         </label>
 
         <label class="field">
-          <span class="field-label">Comuna donde funcionará el negocio</span>
+          <span class="field-label">Comuna donde funcionará el negocio (346 comunas de Chile)</span>
           <select class="select" onchange="emprendeState.communeId=this.value">
-            ${BOOT.communes.map((c) => `<option value="${escapeHtml(c.id)}" ${c.id === emprendeState.communeId ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}
+            ${renderGroupedCommuneOptions(emprendeState.communeId)}
           </select>
         </label>
 
@@ -2641,6 +2759,428 @@ function renderEmprendePage() {
             </ul>
           </div>
           <button type="button" class="btn btn-outline" style="width:100%" onclick="requestQuickComplementService('${escapeHtml(s.id)}', emprendeState.businessIdea || '${escapeHtml(s.shortName)}', emprendeState.address, emprendeState.communeId)">
+            Solicitar ${escapeHtml(s.shortName)} (${escapeHtml(s.priceFormatted)}) →
+          </button>
+        </div>`
+        )
+        .join('')}
+    </div>
+  `;
+}
+
+/* =========================================================
+   ESCALÓN 2: CONSTRUCCIÓN Y REVISIÓN DE CARPETA DE PATENTE ($50.000)
+   (346 comunas de Chile · 1 a 1 con fuentes oficiales actualizadas a diario)
+   ========================================================= */
+async function loadPatentFolderRequirements() {
+  carpetaState.loading = true;
+  renderCurrentPanelPage();
+  try {
+    const res = await fetch('/api/patent-folder/requirements', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        communeId: carpetaState.communeId,
+        address: carpetaState.address,
+        patentTypeId: carpetaState.patentTypeId,
+        activityId: carpetaState.customRubro.trim().length >= 3 ? 'rubro_personalizado' : carpetaState.activityId,
+        customRubro: carpetaState.customRubro,
+        applicantType: carpetaState.applicantType,
+        occupancyType: carpetaState.address.trim().length >= 3 ? carpetaState.occupancyType : 'sin_local_aun'
+      })
+    });
+    const out = await res.json();
+    if (!out.ok) throw new Error(out.error || 'No se pudo generar la lista.');
+    carpetaState.folderData = out;
+    carpetaState.uploadedByReq = {};
+    carpetaState.qualificationSummary = null;
+    showToast(`Lista 1 a 1 generada: ${out.totalRequirements} requisitos oficiales para ${out.commune.name}.`);
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    carpetaState.loading = false;
+    renderCurrentPanelPage();
+  }
+}
+
+async function handleCarpetaDocUpload(reqId, ev) {
+  const file = ev.target.files?.[0];
+  if (!file || !carpetaState.folderData) return;
+  showToast(`Auditando "${file.name}" contra los requisitos oficiales…`);
+  try {
+    const contentBase64 = await new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || '').slice(0, 2600000));
+      reader.onerror = () => resolve('');
+      reader.readAsDataURL(file);
+    });
+    const res = await fetch('/api/patent-folder/audit-document', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        requirementId: reqId,
+        communeId: carpetaState.communeId,
+        fileName: file.name,
+        mimeType: file.type,
+        contentBase64,
+        requirements: carpetaState.folderData.requirements,
+        uploadedByReq: carpetaState.uploadedByReq
+      })
+    });
+    const out = await res.json();
+    if (!out.ok) throw new Error(out.error || 'No se pudo revisar el archivo.');
+    carpetaState.uploadedByReq[reqId] = out;
+    if (out.qualificationSummary) carpetaState.qualificationSummary = out.qualificationSummary;
+    showToast(out.verdictLabel);
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    renderCurrentPanelPage();
+  }
+}
+
+async function triggerDailySourcesRefresh() {
+  showToast('Verificando portales y normas oficiales de Chile en vivo…');
+  try {
+    const res = await fetch('/api/normativa/sync-daily', { method: 'POST' });
+    const out = await res.json();
+    if (out.ok && out.dailySync) {
+      BOOT.dailySync = out.dailySync;
+      if (carpetaState.folderData) {
+        carpetaState.folderData.dailyVerification = {
+          lastVerifiedAt: out.dailySync.lastRunAt,
+          cadenceHours: out.dailySync.cadenceHours,
+          totalOfficialSources: out.dailySync.totalSources,
+          confirmedReachableCount: out.dailySync.confirmedReachableCount
+        };
+      }
+      showToast(`Fuentes oficiales verificadas hoy (${out.dailySync.confirmedReachableCount}/${out.dailySync.totalSources} activas).`);
+      renderCurrentPanelPage();
+    }
+  } catch {
+    showToast('No se pudo actualizar en este instante.');
+  }
+}
+
+async function contractCarpeta50kService() {
+  const fd = carpetaState.folderData;
+  if (!fd) {
+    showToast('Primero genera tu lista 1 a 1 de requisitos arriba.');
+    return;
+  }
+  const name = carpetaState.applicantName.trim() || currentUser?.name || '';
+  const email = carpetaState.applicantEmail.trim() || currentUser?.email || '';
+  if (!name || !email) {
+    showToast('Ingresa tu nombre y correo para enviarte el enlace de pago ($50.000) y seguimiento.');
+    return;
+  }
+  carpetaState.submitting = true;
+  renderCurrentPanelPage();
+  try {
+    const uploadedDocs = Object.values(carpetaState.uploadedByReq).map((u) => ({
+      requirementId: u.requirementId,
+      fileName: u.fileName,
+      status: u.status,
+      verdictLabel: u.verdictLabel
+    }));
+    const res = await fetch('/api/services/orders', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(authToken ? { Authorization: `Bearer ${authToken}` } : {})
+      },
+      body: JSON.stringify({
+        serviceId: 'carpeta_patente_50k',
+        priceClp: 50000,
+        priceFormatted: '$50.000',
+        acceptedProposal: true,
+        applicantName: name,
+        applicantEmail: email,
+        businessIdea: `${fd.patentType.name} — ${fd.activity.name}`,
+        communeName: `${fd.commune.name} (${fd.commune.region})`,
+        address: fd.address || 'Aún sin local arrendado',
+        uploadedDocs
+      })
+    });
+    const out = await res.json();
+    if (!out.ok) throw new Error(out.error || 'No se pudo registrar el servicio.');
+    carpetaState.lastOrder = out.order;
+    showToast(`¡Servicio de Carpeta de Patente registrado (${out.order.code}) por $50.000!`);
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    carpetaState.submitting = false;
+    renderCurrentPanelPage();
+  }
+}
+
+function renderCarpetaPatentePage() {
+  if (currentUser) {
+    if (!carpetaState.applicantName) carpetaState.applicantName = currentUser.name || '';
+    if (!carpetaState.applicantEmail) carpetaState.applicantEmail = currentUser.email || '';
+  }
+  const regionCommunes = BOOT.communes.filter((c) => c.region === carpetaState.region);
+  if (!regionCommunes.some((c) => c.id === carpetaState.communeId) && regionCommunes[0]) {
+    carpetaState.communeId = regionCommunes[0].id;
+  }
+
+  const patentTypes = BOOT.patentTypes || [];
+  const allActs = BOOT.categories.flatMap((c) => c.activities.map((a) => ({ ...a, catName: c.name })));
+  const fd = carpetaState.folderData;
+  const sync = BOOT.dailySync || {};
+  const qual = carpetaState.qualificationSummary;
+
+  const lastCheckedStr = (fd?.dailyVerification?.lastVerifiedAt || sync.lastRunAt || new Date().toISOString()).slice(0, 10);
+
+  return `
+    <div class="page-header">
+      <div>
+        <div class="eyebrow" style="color:var(--emerald)">ESCALÓN 2 · PRECISIÓN 1 A 1 EN LAS 346 COMUNAS DE CHILE</div>
+        <h1 class="h-panel">Construcción y Revisión de Carpeta de Patente Municipal.</h1>
+        <p class="page-header-desc">Ingresa tu comuna (aunque aún no arriendes local) y la patente que buscas. Te entregamos la lista exacta 1 a 1 con fuentes oficiales verificadas todos los días, puedes subir lo que ya tienes y te decimos al instante si calificas y qué te falta.</p>
+      </div>
+      <button type="button" class="btn btn-outline" onclick="triggerDailySourcesRefresh()">↻ Verificar fuentes hoy (${escapeHtml(lastCheckedStr)})</button>
+    </div>
+
+    ${
+      carpetaState.lastOrder
+        ? `
+      <div class="card" style="margin-bottom:18px;border-color:rgba(16,185,129,0.5);background:var(--emerald-soft)">
+        <div class="eyebrow" style="color:#065f46">SERVICIO SOLICITADO · ${escapeHtml(carpetaState.lastOrder.code)}</div>
+        <strong style="font-size:15px;display:block;margin:4px 0;color:#064e3b">Recolección y Revisión de Carpeta de Patente (${escapeHtml(carpetaState.lastOrder.priceFormatted)})</strong>
+        <p style="font-size:12.5px;color:#065f46;margin:0 0 10px">Recibimos tus antecedentes y archivos cargados. Te enviaremos el enlace de pago y comenzaremos a auditar y recolectar lo que falta para que tu carpeta no tenga rechazos municipales.</p>
+        <button type="button" class="btn btn-primary" onclick="openWorkspace('emprende')">Subir al Escalón 3: Inicio de Actividades →</button>
+      </div>`
+        : ''
+    }
+
+    <!-- CONFIGURADOR DE COMUNA + PATENTE + RUBRO -->
+    <div class="card-lg" style="margin-bottom:20px">
+      <div class="grid-2" style="gap:14px">
+        <label class="field">
+          <span class="field-label">Región (16 regiones de Chile) ${qTip('Cobertura nacional completa en las 16 regiones y 346 comunas de Chile.')}</span>
+          <select class="select" onchange="carpetaState.region=this.value;const first=BOOT.communes.find(c=>c.region===this.value);if(first)carpetaState.communeId=first.id;renderCurrentPanelPage();">
+            ${BOOT.regions.map((r) => `<option value="${escapeHtml(r)}" ${r === carpetaState.region ? 'selected' : ''}>${escapeHtml(r)}</option>`).join('')}
+          </select>
+        </label>
+
+        <label class="field">
+          <span class="field-label">Comuna ${qTip('Selecciona cualquiera de las 346 comunas de Chile donde pedirás la patente.')}</span>
+          <select class="select" onchange="carpetaState.communeId=this.value">
+            ${regionCommunes.map((c) => `<option value="${escapeHtml(c.id)}" ${c.id === carpetaState.communeId ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}
+          </select>
+        </label>
+
+        <label class="field">
+          <span class="field-label">Dirección del local (opcional si aún no arriendas) ${qTip('Si todavía no tienes un local arrendado, déjalo vacío: igual te entregamos la lista exacta 1 a 1 para tu comuna.')}</span>
+          <input class="input" type="text" placeholder="Ej: Av. Providencia 1234 (o déjalo vacío)" value="${escapeHtml(carpetaState.address)}" oninput="carpetaState.address=this.value" />
+        </label>
+
+        <label class="field">
+          <span class="field-label">Patente municipal que necesitas ${qTip('Elige el tipo exacto de patente según la Ley de Rentas Municipales (D.L. 3.063), Alcoholes (19.925) o MEF (19.749).')}</span>
+          <select class="select" onchange="carpetaState.patentTypeId=this.value">
+            ${patentTypes.map((pt) => `<option value="${escapeHtml(pt.id)}" ${pt.id === carpetaState.patentTypeId ? 'selected' : ''}>${escapeHtml(pt.name)}</option>`).join('')}
+          </select>
+        </label>
+
+        <label class="field">
+          <span class="field-label">Rubro o actividad comercial ${qTip('Selecciona el rubro principal o escríbelo con tus palabras en el campo de al lado.')}</span>
+          <select class="select" onchange="carpetaState.activityId=this.value;carpetaState.customRubro='';">
+            ${allActs.map((a) => `<option value="${escapeHtml(a.id)}" ${a.id === carpetaState.activityId ? 'selected' : ''}>${escapeHtml(a.name)} (${escapeHtml(a.catName)})</option>`).join('')}
+          </select>
+        </label>
+
+        <label class="field">
+          <span class="field-label">O escribe cualquier rubro específico (opcional)</span>
+          <input class="input" type="text" placeholder="Ej: Pizzería, clínica dental, taller mecánico, botillería..." value="${escapeHtml(carpetaState.customRubro)}" oninput="carpetaState.customRubro=this.value" />
+        </label>
+
+        <label class="field">
+          <span class="field-label">¿Quién solicita la patente?</span>
+          <select class="select" onchange="carpetaState.applicantType=this.value">
+            <option value="persona_natural" ${carpetaState.applicantType === 'persona_natural' ? 'selected' : ''}>Persona Natural (mi RUT personal)</option>
+            <option value="sociedad" ${carpetaState.applicantType === 'sociedad' ? 'selected' : ''}>Empresa / Sociedad (SpA, EIRL, Ltda.)</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span class="field-label">Situación del inmueble</span>
+          <select class="select" onchange="carpetaState.occupancyType=this.value">
+            <option value="arriendo" ${carpetaState.occupancyType === 'arriendo' ? 'selected' : ''}>Local arrendado</option>
+            <option value="sin_local_aun" ${carpetaState.occupancyType === 'sin_local_aun' ? 'selected' : ''}>Aún no arriendo local</option>
+            <option value="propio" ${carpetaState.occupancyType === 'propio' ? 'selected' : ''}>Inmueble propio</option>
+            <option value="comodato" ${carpetaState.occupancyType === 'comodato' ? 'selected' : ''}>Prestado / Comodato / Autorización familiar</option>
+          </select>
+        </label>
+      </div>
+
+      <button type="button" class="btn btn-primary btn-lg" ${carpetaState.loading ? 'disabled' : ''} onclick="loadPatentFolderRequirements()">
+        ${carpetaState.loading ? 'Consultando requisitos oficiales…' : 'Generar lista exacta 1 a 1 de requisitos →'}
+      </button>
+    </div>
+
+    ${
+      fd
+        ? `
+      <!-- PANEL EN VIVO DE CALIFICACIÓN Y AVANCE DE LA CARPETA -->
+      <div class="card-lg" style="margin-bottom:20px;border-color:${qual?.overallCode === 'NO_CALIFICA' ? '#fda4af' : qual?.overallCode === 'CALIFICA_LISTA' ? '#6ee7b7' : 'rgba(37,99,235,0.32)'}">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:14px;margin-bottom:14px">
+          <div>
+            <div class="eyebrow" style="color:var(--cobalt)">CARPETA 1 A 1 · ${escapeHtml(fd.commune.name.toUpperCase())} (${escapeHtml(fd.commune.region.toUpperCase())})</div>
+            <h2 style="font-family:var(--font-heading);font-size:20px;font-weight:500;margin:4px 0">${escapeHtml(fd.patentType.name)} — ${escapeHtml(fd.activity.name)}</h2>
+            <div style="font-size:12.5px;color:var(--graphite-500)">
+              ${fd.address ? `Dirección: <strong>${escapeHtml(fd.address)}</strong> · ` : '<em>Sin dirección arrendada aún — guía preventiva exacta</em> · '}
+              Código SII: <strong>${escapeHtml(fd.activity.siiCode)}</strong> · Normativa verificada: <strong>${escapeHtml(lastCheckedStr)}</strong>
+            </div>
+          </div>
+          <span class="status-pill ${qual?.overallCode === 'NO_CALIFICA' ? 'st-INCOMPATIBLE' : qual?.overallCode === 'CALIFICA_LISTA' ? 'st-FAVORABLE' : 'st-CONDICIONADO'}">
+            ${escapeHtml(qual ? qual.overallLabel : `0/${fd.totalRequirements} documentos cargados`)}
+          </span>
+        </div>
+
+        <div class="wizard-progress-rail" style="height:6px;margin-bottom:10px">
+          <div class="wizard-progress-fill" style="width:${qual ? qual.completionPct : 0}%"></div>
+        </div>
+        <p style="font-size:12.5px;color:var(--graphite-600);margin:0 0 12px">
+          ${escapeHtml(qual ? qual.plainExplanation : `Sube los archivos que ya tengas en cada fila de abajo: el sistema auditará automáticamente si cumplen, si calificas o qué te falta para tramitar sin rechazos en ${fd.commune.name}.`)}
+        </p>
+
+        <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:11.5px">
+          <a href="${escapeHtml(fd.commune.rentasPortal)}" target="_blank" rel="noopener" style="color:var(--cobalt);text-decoration:underline">Portal Rentas / Patentes ${escapeHtml(fd.commune.name)} ↗</a>
+          <a href="${escapeHtml(fd.commune.domPortal)}" target="_blank" rel="noopener" style="color:var(--cobalt);text-decoration:underline">Dirección de Obras (DOM) ↗</a>
+          <a href="${escapeHtml(fd.commune.seremiPortal)}" target="_blank" rel="noopener" style="color:var(--emerald);text-decoration:underline">SEREMI de Salud ${escapeHtml(fd.commune.region)} ↗</a>
+        </div>
+      </div>
+
+      <!-- LISTA 1 A 1 CON SUBIDA Y AUDITORÍA POR DOCUMENTO -->
+      <div style="margin-bottom:22px">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+          <strong style="font-family:var(--font-heading);font-size:16px">Requisitos obligatorios 1 a 1 (${fd.totalRequirements})</strong>
+          <span class="eyebrow">SUBE LO QUE YA TENGAS PARA REVISIÓN</span>
+        </div>
+
+        ${fd.requirements
+          .map((r, idx) => {
+            const up = carpetaState.uploadedByReq[r.id];
+            const cardCls = up ? `st-${up.status}` : '';
+            return `
+            <div class="req-audit-card ${cardCls}">
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap">
+                <div style="flex:1;min-width:240px">
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:5px">
+                    <span class="eyebrow" style="color:var(--cobalt)">#${String(idx + 1).padStart(2, '0')} · ${escapeHtml(r.category)}</span>
+                    ${
+                      up
+                        ? `<span class="status-pill ${up.status === 'APROBADO' ? 'st-FAVORABLE' : up.status === 'NO_CALIFICA' ? 'st-INCOMPATIBLE' : 'st-CONDICIONADO'}">${escapeHtml(up.verdictLabel)}</span>`
+                        : `<span class="status-pill st-INSUFICIENTE">Pendiente</span>`
+                    }
+                  </div>
+                  <strong style="font-size:14px;display:block;margin-bottom:4px">${escapeHtml(r.title)}</strong>
+                  <p style="font-size:12.5px;color:var(--graphite-600);margin:0 0 6px">${escapeHtml(r.plainWhatIsIt)}</p>
+                  <div style="font-size:11.5px;color:var(--graphite-500);line-height:1.6">
+                    <div><strong>Dónde se obtiene:</strong> ${escapeHtml(r.whereToGet)} · <strong>Vigencia:</strong> ${escapeHtml(r.validity)}</div>
+                    <div><strong>Fuente legal confirmada:</strong> <a href="${escapeHtml(r.sourceUrl)}" target="_blank" rel="noopener" style="color:var(--cobalt);text-decoration:underline">${escapeHtml(r.legalSource)} ↗</a></div>
+                    <div style="color:#92400e"><strong>⚠ Ojo para evitar rechazo:</strong> ${escapeHtml(r.rejectionTrap)}</div>
+                  </div>
+                  ${
+                    up
+                      ? `<div style="margin-top:8px;padding:8px 11px;border-radius:8px;background:#fff;border:1px solid var(--border);font-size:12px">
+                          <strong>Archivo revisado (${escapeHtml(up.fileName)}):</strong> ${escapeHtml(up.plainVerdict)}
+                        </div>`
+                      : ''
+                  }
+                </div>
+
+                <label class="btn ${up ? 'btn-outline' : 'btn-primary'}" style="cursor:pointer;flex-shrink:0">
+                  <span>${up ? '↻ Reemplazar archivo' : '↑ Subir y revisar'}</span>
+                  <input type="file" accept=".pdf,.png,.jpg,.jpeg,.txt,.doc,.docx" style="display:none" onchange="handleCarpetaDocUpload('${escapeHtml(r.id)}', event)" />
+                </label>
+              </div>
+            </div>`;
+          })
+          .join('')}
+      </div>
+
+      <!-- SERVICIO DE RECOLECCIÓN Y REVISIÓN DE CARPETA ($50.000) -->
+      <div class="card-lg" style="background:linear-gradient(145deg,#111318 0%,#1e293b 100%);color:#fff;border-color:#334155">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:14px;margin-bottom:14px">
+          <div>
+            <span style="font-family:var(--font-mono);font-size:9.5px;letter-spacing:0.16em;padding:4px 10px;border-radius:999px;background:rgba(16,185,129,0.2);color:#6ee7b7">SERVICIO ESPECIALISTA · ESCALÓN 2</span>
+            <h2 style="font-family:var(--font-heading);font-size:22px;font-weight:400;margin:8px 0 4px;color:#fff">Recolección y Revisión Completa de tu Carpeta de Patente</h2>
+            <p style="font-size:13px;color:rgba(255,255,255,0.75);margin:0;max-width:650px">
+              Revisamos 1 a 1 los documentos que ya subiste, recolectamos y tramitamos los certificados que te faltan en ${escapeHtml(fd.commune.name)} y te entregamos tu carpeta completa y calificada para que la municipalidad no te la rechace.
+            </p>
+          </div>
+          <div style="text-align:right">
+            <div style="font-family:var(--font-mono);font-size:10px;color:#93c5fd">VALOR PAGO ÚNICO</div>
+            <div style="font-family:var(--font-heading);font-size:34px;font-weight:500;color:#fff;line-height:1.1">$50.000</div>
+          </div>
+        </div>
+
+        <div class="grid-2" style="gap:12px;margin-bottom:14px">
+          <label class="field" style="margin:0">
+            <span class="field-label" style="color:rgba(255,255,255,0.75)">Tu nombre completo</span>
+            <input class="input" type="text" placeholder="Ej: Marcelo Sepúlveda" value="${escapeHtml(carpetaState.applicantName)}" oninput="carpetaState.applicantName=this.value" />
+          </label>
+          <label class="field" style="margin:0">
+            <span class="field-label" style="color:rgba(255,255,255,0.75)">Correo para seguimiento y envío de carpeta</span>
+            <input class="input" type="email" placeholder="tu@correo.cl" value="${escapeHtml(carpetaState.applicantEmail)}" oninput="carpetaState.applicantEmail=this.value" />
+          </label>
+        </div>
+
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+          <button type="button" class="btn btn-white btn-lg" ${carpetaState.submitting ? 'disabled' : ''} onclick="contractCarpeta50kService()">
+            ${carpetaState.submitting ? 'Registrando solicitud…' : 'Contratar Recolección y Revisión ($50.000) →'}
+          </button>
+          <button type="button" class="btn btn-dark-ghost btn-lg" onclick="openWorkspace('emprende')">
+            Siguiente escalón: Inicio de Actividades →
+          </button>
+        </div>
+      </div>`
+        : `
+      <div class="empty-dashed">
+        <div style="font-size:22px;color:var(--emerald)">📋</div>
+        <h3>Selecciona tu comuna y tipo de patente arriba</h3>
+        <p>En segundos te mostraremos la lista 1 a 1 exacta con fuentes oficiales verificadas hoy para cualquiera de las 346 comunas de Chile.</p>
+      </div>`
+    }
+  `;
+}
+
+/* =========================================================
+   ESCALÓN 4 (CIMA DE LA PIRÁMIDE): PATENTES, PERMISOS Y APERTURA
+   ========================================================= */
+function renderPermisosPage() {
+  const services = (BOOT.entrepreneurServices || []).filter(
+    (s) => s.id !== 'carpeta_patente_50k' && s.id !== 'inicio_actividades_100k'
+  );
+  return `
+    <div class="page-header">
+      <div>
+        <div class="eyebrow" style="color:var(--emerald)">ESCALÓN 4 · CIMA DE LA PIRÁMIDE</div>
+        <h1 class="h-panel">Tramitación Integral de Patentes, Permisos y Apertura.</h1>
+        <p class="page-header-desc">Una vez validado tu local, tu carpeta de documentos y tu Inicio de Actividades SII, aquí dejas operando tu negocio legalmente en cualquiera de las 346 comunas de Chile.</p>
+      </div>
+      <button type="button" class="btn btn-outline" onclick="openWorkspace('carpeta')">← Volver a Carpeta de Patente</button>
+    </div>
+
+    <div class="grid-2" style="gap:16px">
+      ${services
+        .map(
+          (s) => `
+        <div class="card-lg card-hover" style="display:flex;flex-direction:column;justify-content:space-between">
+          <div>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px">
+              <span class="eyebrow" style="color:var(--cobalt)">${escapeHtml(s.badge)}</span>
+              <strong style="font-family:var(--font-heading);font-size:19px">${escapeHtml(s.priceFormatted)}</strong>
+            </div>
+            <h3 style="font-family:var(--font-heading);font-size:16.5px;font-weight:500;margin:0 0 6px">${escapeHtml(s.name)}</h3>
+            <p style="font-size:12.5px;color:var(--graphite-600);margin:0 0 12px">${escapeHtml(s.plainSummary)}</p>
+            <ul style="margin:0 0 16px;padding-left:16px;font-size:12px;color:var(--graphite-600)">
+              ${s.includes.map((i) => `<li style="margin-bottom:5px">${escapeHtml(i)}</li>`).join('')}
+            </ul>
+          </div>
+          <button type="button" class="btn btn-primary" style="width:100%" onclick="requestQuickComplementService('${escapeHtml(s.id)}', '${escapeHtml(s.shortName)}', carpetaState.address || emprendeState.address, carpetaState.communeId || emprendeState.communeId)">
             Solicitar ${escapeHtml(s.shortName)} (${escapeHtml(s.priceFormatted)}) →
           </button>
         </div>`
@@ -2931,47 +3471,47 @@ function renderIsoCommunesChart() {
   const stage = document.getElementById('iso-communes-stage');
   if (!stage || !BOOT) return;
 
-  const sectorGroups = [
+  const macroGroups = [
     {
-      label: 'Oriente & Sur-Or.',
-      defaultId: 'providencia',
-      sectors: ['Oriente', 'Sur Oriente'],
-      top: '#2563eb',
-      bot: '#18181b',
-      side: '#1e3a8a',
-      cap: '#60a5fa'
-    },
-    {
-      label: 'Centro & Poniente',
-      defaultId: 'santiago',
-      sectors: ['Centro y Poniente', 'Poniente'],
-      top: '#0d9488',
-      bot: '#18181b',
-      side: '#115e59',
-      cap: '#5eead4'
-    },
-    {
-      label: 'Sector Sur',
-      defaultId: 'san_miguel',
-      sectors: ['Sur', 'RM Sur'],
-      top: '#4f46e5',
-      bot: '#18181b',
-      side: '#312e81',
-      cap: '#818cf8'
-    },
-    {
-      label: 'Sector Norte',
-      defaultId: 'huechuraba',
-      sectors: ['Norte'],
+      label: 'Norte',
+      defaultId: 'antofagasta',
+      zones: ['Norte Grande', 'Norte Chico'],
       top: '#0284c7',
       bot: '#18181b',
       side: '#0c4a6e',
       cap: '#38bdf8'
     },
     {
-      label: 'RM Poniente',
-      defaultId: 'melipilla',
-      sectors: ['RM Poniente'],
+      label: 'Reg. Metrop.',
+      defaultId: 'providencia',
+      zones: ['Región Metropolitana'],
+      top: '#2563eb',
+      bot: '#18181b',
+      side: '#1e3a8a',
+      cap: '#60a5fa'
+    },
+    {
+      label: 'Zona Central',
+      defaultId: 'vina_del_mar',
+      zones: ['Zona Central'],
+      top: '#0d9488',
+      bot: '#18181b',
+      side: '#115e59',
+      cap: '#5eead4'
+    },
+    {
+      label: 'Zona Sur',
+      defaultId: 'concepcion',
+      zones: ['Zona Sur'],
+      top: '#4f46e5',
+      bot: '#18181b',
+      side: '#312e81',
+      cap: '#818cf8'
+    },
+    {
+      label: 'Zona Austral',
+      defaultId: 'punta_arenas',
+      zones: ['Zona Austral'],
       top: '#3f3f46',
       bot: '#111113',
       side: '#18181b',
@@ -2979,15 +3519,15 @@ function renderIsoCommunesChart() {
     }
   ];
 
-  stage.innerHTML = sectorGroups
+  stage.innerHTML = macroGroups
     .map((g) => {
-      const list = BOOT.communes.filter((c) => g.sectors.includes(c.sector));
-      const namesPreview = list.map((c) => c.name).join(', ');
-      const h = Math.max(92, Math.min(156, 70 + list.length * 7));
+      const list = BOOT.communes.filter((c) => g.zones.includes(c.macroZona));
+      const regs = Array.from(new Set(list.map((c) => c.region.replace('Región de ', '').replace('Región del ', '')))).join(', ');
+      const h = Math.max(82, Math.min(156, 65 + Math.round(list.length * 0.72)));
       return `
         <div class="iso-col"
-             onmouseenter="setIsoHoverDetail('${escapeHtml(g.label)} (${list.length} comunas): ${escapeHtml(namesPreview)}')"
-             onclick="wizard = createInitialWizardState(); wizard.communeId='${escapeHtml(g.defaultId)}'; openWorkspace('nueva')">
+             onmouseenter="setIsoHoverDetail('${escapeHtml(g.label)} (${list.length} comunas): ${escapeHtml(regs)}')"
+             onclick="carpetaState.communeId='${escapeHtml(g.defaultId)}';const cc=BOOT.communes.find(x=>x.id==='${escapeHtml(g.defaultId)}');if(cc)carpetaState.region=cc.region;openWorkspace('carpeta');loadPatentFolderRequirements();">
           <span class="iso-val">${list.length}</span>
           <div class="iso-pillar-wrap" style="--bar-h:${h}px;--c-top:${g.top};--c-bot:${g.bot};--c-side:${g.side};--c-cap:${g.cap}">
             <div class="iso-face iso-front"></div>

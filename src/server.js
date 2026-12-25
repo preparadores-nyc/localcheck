@@ -8,6 +8,7 @@ const {
   LEGAL_DISCLAIMER,
   EVALUATION_STATES,
   CHILE_REGIONS,
+  CHILE_REGIONS_COMMUNES,
   COMMUNES,
   CATEGORIES,
   PRICING_PLANS,
@@ -17,6 +18,17 @@ const {
 const { findCommune } = require('./normativa/engine');
 const { lookupLivePropertyContext } = require('./normativa/liveLookup');
 const { parseChileanDocument } = require('./normativa/autofill');
+const {
+  PATENT_TYPES,
+  buildPatentFolderRequirements,
+  auditPatentFolderDocument,
+  summarizeFolderQualification
+} = require('./normativa/patentFolder');
+const {
+  readDailySyncState,
+  runDailyNormativeSync,
+  startDailyNormativeScheduler
+} = require('./normativa/dailySourceSync');
 const {
   ENTREPRENEUR_SERVICES,
   generateStartupTaxProposal,
@@ -87,6 +99,8 @@ function createApp() {
   const app = express();
   const store = new LocalCheckStore();
   const docsDir = path.resolve(__dirname, '..', 'docs');
+
+  startDailyNormativeScheduler();
 
   app.disable('x-powered-by');
   app.use(express.json({ limit: '4mb' }));
@@ -262,14 +276,73 @@ function createApp() {
       disclaimer: LEGAL_DISCLAIMER,
       states: EVALUATION_STATES,
       regions: CHILE_REGIONS,
+      regionsCommunes: CHILE_REGIONS_COMMUNES,
       communes: COMMUNES,
       categories: CATEGORIES,
       activitiesCount: getAllActivities().length,
+      patentTypes: PATENT_TYPES,
       pricingPlans: PRICING_PLANS,
       entrepreneurServices: ENTREPRENEUR_SERVICES,
+      dailySync: readDailySyncState(),
       sources: store.sources,
       rules: store.rules
     });
+  });
+
+  app.get('/api/normativa/daily-status', (_req, res) => {
+    return res.json({ ok: true, dailySync: readDailySyncState() });
+  });
+
+  app.post('/api/normativa/sync-daily', async (_req, res) => {
+    try {
+      const snapshot = await runDailyNormativeSync();
+      return res.json({ ok: true, dailySync: snapshot });
+    } catch {
+      return res.status(500).json({ ok: false, error: 'No se pudo ejecutar la verificación diaria ahora.' });
+    }
+  });
+
+  app.post('/api/patent-folder/requirements', (req, res) => {
+    try {
+      const body = req.body || {};
+      const commune = findCommune(body.communeId || body.commune || 'providencia');
+      const activity = resolveAnyActivity(body.activityId || 'cafeteria', body.customRubro || '');
+      const folder = buildPatentFolderRequirements({
+        commune,
+        patentTypeId: body.patentTypeId || 'comercial',
+        activity,
+        applicantType: body.applicantType || 'persona_natural',
+        occupancyType: body.occupancyType || (String(body.address || '').trim() ? 'arriendo' : 'sin_local_aun'),
+        address: body.address || ''
+      });
+      return res.json(folder);
+    } catch {
+      return res.status(400).json({ ok: false, error: 'No se pudo generar la carpeta de requisitos.' });
+    }
+  });
+
+  app.post('/api/patent-folder/audit-document', (req, res) => {
+    try {
+      const body = req.body || {};
+      const commune = findCommune(body.communeId || body.commune || 'providencia');
+      const audit = auditPatentFolderDocument({
+        requirementId: body.requirementId || 'auto',
+        commune,
+        fileName: body.fileName || 'documento',
+        mimeType: body.mimeType || '',
+        textContent: body.textContent || '',
+        contentBase64: body.contentBase64 || ''
+      });
+      const summary = Array.isArray(body.requirements)
+        ? summarizeFolderQualification(body.requirements, {
+            ...(body.uploadedByReq || {}),
+            [audit.requirementId]: audit
+          })
+        : null;
+      return res.json({ ...audit, qualificationSummary: summary });
+    } catch {
+      return res.status(400).json({ ok: false, error: 'No se pudo revisar el archivo subido.' });
+    }
   });
 
   app.get('/api/rubros/resolve', (req, res) => {

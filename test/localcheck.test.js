@@ -93,7 +93,7 @@ test('Comparator contrasts up to 10 locations without arbitrary scores', () => {
   assert.equal(cmp.rows[2].overallStatus, 'INCOMPATIBLE');
 });
 
-test('HTTP Server: bootstrap (52 Santiago RM communes, 17 activities, 8 sources, 9 rules), Auth lifecycle, PDF & Round/Square logos only', async () => {
+test('HTTP Server: bootstrap (346 Chile communes, 16 regions, patent folder $50k, daily sync), Auth lifecycle, PDF & Round/Square logos only', async () => {
   const { app } = createApp();
   const server = app.listen(0, '127.0.0.1');
   await new Promise((resolve) => server.once('listening', resolve));
@@ -103,12 +103,58 @@ test('HTTP Server: bootstrap (52 Santiago RM communes, 17 activities, 8 sources,
   try {
     const bRes = await fetch(`${base}/api/bootstrap`);
     const bJson = await bRes.json();
-    assert.equal(bJson.communes.length, 52);
+    assert.equal(bJson.communes.length, 346);
+    assert.equal(bJson.regionsCommunes.length, 16);
     assert.ok(bJson.activitiesCount >= 30);
+    assert.equal(bJson.patentTypes.length, 6);
     assert.equal(bJson.sources.length, 8);
     assert.equal(bJson.rules.length, 9);
     assert.equal(bJson.pricingPlans.length, 5);
-    assert.ok(Array.isArray(bJson.entrepreneurServices) && bJson.entrepreneurServices.length >= 6);
+    assert.ok(Array.isArray(bJson.entrepreneurServices) && bJson.entrepreneurServices.some((s) => s.id === 'carpeta_patente_50k' && s.priceClp === 50000));
+
+    // Test 1-to-1 Patent Folder Requirements (any commune in Chile, even without address yet!)
+    const pfRes = await fetch(`${base}/api/patent-folder/requirements`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        communeId: 'concepcion',
+        address: '',
+        patentTypeId: 'alcoholes',
+        customRubro: 'Restobar con cocina y tragos',
+        applicantType: 'sociedad'
+      })
+    });
+    const pfJson = await pfRes.json();
+    assert.equal(pfJson.ok, true);
+    assert.equal(pfJson.commune.name, 'Concepción');
+    assert.equal(pfJson.withoutLocalYet, true);
+    assert.equal(pfJson.serviceOffer.priceClp, 50000);
+    assert.ok(pfJson.requirements.some((r) => r.id === 'req_alcohol_antecedentes'));
+    assert.ok(pfJson.requirements.some((r) => r.id === 'req_escritura'));
+
+    // Test Patent Folder Document Auditor (flags prohibido_cip as NO_CALIFICA)
+    const audRes = await fetch(`${base}/api/patent-folder/audit-document`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        requirementId: 'req_cip',
+        communeId: 'concepcion',
+        fileName: 'CIP_Concepcion.txt',
+        textContent: 'Certificado de Informaciones Previas. Comuna de Concepción. Uso prohibido para expendio de alcoholes.',
+        requirements: pfJson.requirements,
+        uploadedByReq: {}
+      })
+    });
+    const audJson = await audRes.json();
+    assert.equal(audJson.ok, true);
+    assert.equal(audJson.status, 'NO_CALIFICA');
+    assert.equal(audJson.qualificationSummary.overallCode, 'NO_CALIFICA');
+
+    // Test Daily Normative Sync status endpoint
+    const dsRes = await fetch(`${base}/api/normativa/daily-status`);
+    const dsJson = await dsRes.json();
+    assert.equal(dsJson.ok, true);
+    assert.ok(dsJson.dailySync.totalSources >= 10);
 
     // Test free-text rubro resolver
     const rubRes = await fetch(`${base}/api/rubros/resolve?q=${encodeURIComponent('Taller mecánico y lubricentro')}`);

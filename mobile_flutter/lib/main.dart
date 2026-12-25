@@ -119,6 +119,17 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell>
   Map<String, dynamic>? _user;
   Map<String, dynamic> _authConfig = {};
   GoogleSignIn? _googleSignIn;
+  List<Map<String, String>> _liveCommunes = List<Map<String, String>>.from(_communesList);
+
+  // Carpeta de Patente ($50.000) state
+  String _carpetaCommuneId = 'providencia';
+  final TextEditingController _carpetaAddrCtrl = TextEditingController();
+  final TextEditingController _carpetaRubroCtrl = TextEditingController();
+  String _carpetaPatentType = 'comercial';
+  String _carpetaApplicantType = 'persona_natural';
+  bool _carpetaLoading = false;
+  Map<String, dynamic>? _carpetaData;
+  String? _carpetaOrderCode;
 
   // Workspace data (scoped per user/device, zero fictitious data)
   List<Map<String, dynamic>> _properties = [];
@@ -186,6 +197,8 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell>
     _empIdeaCtrl.dispose();
     _empRutCtrl.dispose();
     _empEmailCtrl.dispose();
+    _carpetaAddrCtrl.dispose();
+    _carpetaRubroCtrl.dispose();
     _areaCtrl.dispose();
     _pubAreaCtrl.dispose();
     _obsCtrl.dispose();
@@ -214,6 +227,21 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell>
           .timeout(const Duration(seconds: 4));
       if (cfgRes.statusCode == 200) {
         _authConfig = jsonDecode(cfgRes.body) as Map<String, dynamic>;
+      }
+      final bootRes = await http
+          .get(Uri.parse('$_resolvedApi/api/bootstrap'))
+          .timeout(const Duration(seconds: 5));
+      if (bootRes.statusCode == 200) {
+        final b = jsonDecode(bootRes.body) as Map<String, dynamic>;
+        final rawC = b['communes'];
+        if (rawC is List && rawC.isNotEmpty) {
+          _liveCommunes = rawC
+              .map((c) => {
+                    'id': c['id'].toString(),
+                    'name': '${c['name']} (${c['region'].toString().replaceFirst('Región de ', '').replaceFirst('Región del ', '')})',
+                  })
+              .toList();
+        }
       }
     } catch (_) {}
 
@@ -811,9 +839,10 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell>
      ========================================================= */
   Widget _buildBase44Drawer() {
     final navItems = [
-      (0, Icons.dashboard_outlined, 'Resumen'),
-      (1, Icons.add_circle_outline, 'Evaluar un local'),
-      (8, Icons.auto_awesome_outlined, 'Emprende (\$100.000)'),
+      (0, Icons.dashboard_outlined, 'Inicio · Mi Ruta'),
+      (1, Icons.add_circle_outline, '1. Evaluar un local'),
+      (9, Icons.fact_check_outlined, '2. Carpeta de Patente'),
+      (8, Icons.auto_awesome_outlined, '3. Inicio de Actividades'),
       (2, Icons.apartment_outlined, 'Mis propiedades'),
       (3, Icons.folder_open_outlined, 'Pasaportes comerciales'),
       (4, Icons.compare_arrows_outlined, 'Comparador'),
@@ -976,6 +1005,8 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell>
         return _buildConfiguracion();
       case 8:
         return _buildEmprendePage(isIOS);
+      case 9:
+        return _buildCarpetaPatentePage(isIOS);
       default:
         return _buildResumen();
     }
@@ -1039,6 +1070,27 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell>
         const SizedBox(height: 14),
         // 3D Isometric Architectural Hero Card (70% energy on Home)
         _buildExecutive3DHeroCard(),
+        const SizedBox(height: 14),
+        // Viaje Guiado en Pirámide (de menor a mayor escalón, sin precios en navegación)
+        _card(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _eyebrow('TU VIAJE EN PIRÁMIDE · 346 COMUNAS DE CHILE'),
+              const SizedBox(height: 6),
+              const Text('Avanza escalón por escalón', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500)),
+              const SizedBox(height: 10),
+              _pyramidRow('ESCALÓN 3', 'Inicio de Actividades SII', 'Categoría SII, autollenado y Clave SII', kIndigo, () => setState(() => _pageIndex = 8)),
+              const SizedBox(height: 8),
+              _pyramidRow('ESCALÓN 2', 'Carpeta de Patente (1 a 1)', 'Lista oficial por comuna y auditoría de archivos', kEmerald, () => setState(() => _pageIndex = 9)),
+              const SizedBox(height: 8),
+              _pyramidRow('ESCALÓN 1 · BASE', 'Evaluar un local', 'Chequeo de dirección y Pasaporte Comercial', kCobalt, () => setState(() {
+                _wizStep = 1;
+                _pageIndex = 1;
+              })),
+            ],
+          ),
+        ),
         const SizedBox(height: 14),
         GridView.count(
           crossAxisCount: 2,
@@ -1147,9 +1199,9 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell>
 
   Widget _buildExecutive3DHeroCard() {
     const layers = [
-      ('CAPA 01 · 52 COMUNAS RM', 'Todas las comunas de Santiago y RM · consulta en línea'),
-      ('CAPA 02 · TODOS LOS RUBROS', 'Cualquier giro de Chile con código SII y permisos'),
-      ('CAPA 03 · EMPRENDE \$100.000', 'Inicio de Actividades SII + Clave SII + Patentes'),
+      ('CAPA 01 · 346 COMUNAS CHILE', 'Las 16 regiones y 346 comunas · fuentes verificadas a diario'),
+      ('CAPA 02 · CARPETA 1 A 1', 'Requisitos exactos de patente + revisión de tus archivos'),
+      ('CAPA 03 · TODOS LOS RUBROS', 'Inicio de Actividades SII + Patentes + Permisos'),
     ];
     final current = layers[_heroLayerIdx % layers.length];
 
@@ -1233,6 +1285,38 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell>
               current.$2,
               style: const TextStyle(fontSize: 11.5, color: Colors.white70),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _pyramidRow(String badge, String title, String sub, Color accent, VoidCallback onTap) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: kMutedBg,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: accent.withValues(alpha: 0.35)),
+        ),
+        child: Row(
+          children: [
+            Container(width: 4, height: 34, decoration: BoxDecoration(color: accent, borderRadius: BorderRadius.circular(4))),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(badge, style: TextStyle(fontFamily: 'monospace', fontSize: 9, letterSpacing: 1.2, color: accent, fontWeight: FontWeight.w600)),
+                  Text(title, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: kGraphite900)),
+                  Text(sub, style: const TextStyle(fontSize: 11, color: kGraphite500)),
+                ],
+              ),
+            ),
+            const Icon(Icons.arrow_forward_ios_rounded, size: 13, color: kGraphite500),
           ],
         ),
       ),
@@ -1450,8 +1534,8 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell>
                   DropdownButtonFormField<String>(
                     initialValue: _communeId,
                     isExpanded: true,
-                    items: _communesList
-                        .map((c) => DropdownMenuItem(value: c['id'], child: Text(c['name']!, style: const TextStyle(fontSize: 13))))
+                    items: _liveCommunes
+                        .map((c) => DropdownMenuItem(value: c['id'], child: Text(c['name']!, style: const TextStyle(fontSize: 13), overflow: TextOverflow.ellipsis)))
                         .toList(),
                     onChanged: (v) => setState(() => _communeId = v ?? 'providencia'),
                   ),
@@ -2517,6 +2601,214 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell>
             ],
           ),
         ),
+      ],
+    );
+  }
+
+  /* PAGE 9: ESCALÓN 2 — CARPETA DE PATENTE (1 A 1 EN 346 COMUNAS DE CHILE · $50.000) */
+  Widget _buildCarpetaPatentePage(bool isIOS) {
+    final reqs = (_carpetaData?['requirements'] as List?) ?? [];
+
+    return ListView(
+      padding: const EdgeInsets.all(18),
+      children: [
+        _eyebrow('ESCALÓN 2 · 346 COMUNAS DE CHILE'),
+        const SizedBox(height: 4),
+        const Text(
+          'Carpeta de Patente (1 a 1)',
+          style: TextStyle(fontSize: 24, fontWeight: FontWeight.w300, letterSpacing: -0.7),
+        ),
+        const SizedBox(height: 4),
+        const Text(
+          'Ingresa tu comuna (aunque aún no arriendes local) y el tipo de patente. Obtén la lista 1 a 1 con fuentes oficiales verificadas a diario.',
+          style: TextStyle(fontSize: 12.5, color: kGraphite500),
+        ),
+        const SizedBox(height: 14),
+        if (_carpetaOrderCode != null) ...[
+          Container(
+            padding: const EdgeInsets.all(13),
+            decoration: BoxDecoration(
+              color: const Color(0xFFECFDF5),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0xFFA7F3D0)),
+            ),
+            child: Text(
+              '✓ Servicio de Recolección y Revisión registrado ($_carpetaOrderCode · \$50.000).',
+              style: const TextStyle(fontSize: 12.5, color: Color(0xFF065F46), fontWeight: FontWeight.w500),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
+        _card(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              DropdownButtonFormField<String>(
+                initialValue: _liveCommunes.any((c) => c['id'] == _carpetaCommuneId) ? _carpetaCommuneId : _liveCommunes.first['id'],
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Comuna (346 comunas de Chile)'),
+                items: _liveCommunes
+                    .map((c) => DropdownMenuItem(value: c['id'], child: Text(c['name']!, style: const TextStyle(fontSize: 12.5), overflow: TextOverflow.ellipsis)))
+                    .toList(),
+                onChanged: (v) => setState(() => _carpetaCommuneId = v ?? 'providencia'),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _carpetaAddrCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Dirección del local (opcional)',
+                  hintText: 'Déjalo vacío si aún no arriendas',
+                ),
+              ),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                initialValue: _carpetaPatentType,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Patente municipal que buscas'),
+                items: const [
+                  DropdownMenuItem(value: 'comercial', child: Text('Patente Comercial', style: TextStyle(fontSize: 12.5))),
+                  DropdownMenuItem(value: 'industrial', child: Text('Patente Industrial / Taller / Bodegaje', style: TextStyle(fontSize: 12.5))),
+                  DropdownMenuItem(value: 'profesional', child: Text('Patente Profesional', style: TextStyle(fontSize: 12.5))),
+                  DropdownMenuItem(value: 'alcoholes', child: Text('Patente de Alcoholes (Ley 19.925)', style: TextStyle(fontSize: 12.5))),
+                  DropdownMenuItem(value: 'mef', child: Text('Microempresa Familiar (Desde Casa)', style: TextStyle(fontSize: 12.5))),
+                  DropdownMenuItem(value: 'provisoria', child: Text('Patente Provisoria (1 año)', style: TextStyle(fontSize: 12.5))),
+                ],
+                onChanged: (v) => setState(() => _carpetaPatentType = v ?? 'comercial'),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _carpetaRubroCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Rubro o giro comercial',
+                  hintText: 'Ej: Cafetería, botillería, taller mecánico, peluquería...',
+                ),
+              ),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                initialValue: _carpetaApplicantType,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: '¿Quién solicita la patente?'),
+                items: const [
+                  DropdownMenuItem(value: 'persona_natural', child: Text('Persona Natural (RUT personal)', style: TextStyle(fontSize: 12.5))),
+                  DropdownMenuItem(value: 'sociedad', child: Text('Sociedad (SpA / EIRL / Ltda.)', style: TextStyle(fontSize: 12.5))),
+                ],
+                onChanged: (v) => setState(() => _carpetaApplicantType = v ?? 'persona_natural'),
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  style: FilledButton.styleFrom(backgroundColor: kGraphite900),
+                  onPressed: _carpetaLoading
+                      ? null
+                      : () async {
+                          setState(() => _carpetaLoading = true);
+                          try {
+                            final r = await http
+                                .post(
+                                  Uri.parse('$_resolvedApi/api/patent-folder/requirements'),
+                                  headers: {'Content-Type': 'application/json'},
+                                  body: jsonEncode({
+                                    'communeId': _carpetaCommuneId,
+                                    'address': _carpetaAddrCtrl.text.trim(),
+                                    'patentTypeId': _carpetaPatentType,
+                                    'customRubro': _carpetaRubroCtrl.text.trim().isNotEmpty ? _carpetaRubroCtrl.text.trim() : 'Cafetería',
+                                    'applicantType': _carpetaApplicantType,
+                                  }),
+                                )
+                                .timeout(const Duration(seconds: 8));
+                            final j = jsonDecode(r.body) as Map<String, dynamic>;
+                            if (j['ok'] == true) setState(() => _carpetaData = j);
+                          } catch (_) {
+                            _toast('No se pudo cargar la carpeta ahora.');
+                          } finally {
+                            if (mounted) setState(() => _carpetaLoading = false);
+                          }
+                        },
+                  child: Text(_carpetaLoading ? 'Consultando requisitos…' : 'Generar lista exacta 1 a 1 →', style: const TextStyle(fontSize: 12.5)),
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (_carpetaData != null) ...[
+          const SizedBox(height: 14),
+          Text(
+            'Requisitos oficiales (${reqs.length}) para ${_carpetaData!['commune']['name']}',
+            style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 8),
+          ...reqs.asMap().entries.map((e) {
+            final idx = e.key + 1;
+            final r = e.value as Map<String, dynamic>;
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: _card(
+                padding: const EdgeInsets.all(13),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _eyebrow('#${idx.toString().padLeft(2, '0')} · ${r['category']}'),
+                    const SizedBox(height: 4),
+                    Text(r['title'].toString(), style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 4),
+                    Text(r['plainWhatIsIt'].toString(), style: const TextStyle(fontSize: 12, color: kGraphite600)),
+                    const SizedBox(height: 4),
+                    Text('Fuente: ${r['legalSource']}', style: const TextStyle(fontSize: 11, color: kCobalt)),
+                  ],
+                ),
+              ),
+            );
+          }),
+          const SizedBox(height: 6),
+          _card(
+            color: kGraphite900,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('RECOLECCIÓN Y REVISIÓN DE CARPETA · \$50.000', style: TextStyle(fontFamily: 'monospace', fontSize: 9.5, letterSpacing: 1.4, color: Color(0xFF6EE7B7))),
+                const SizedBox(height: 6),
+                const Text('Auditamos lo que tienes y recolectamos lo que falta por \$50.000.', style: TextStyle(color: kWhite, fontSize: 14.5, fontWeight: FontWeight.w500)),
+                const SizedBox(height: 10),
+                if (!isIOS)
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
+                      style: FilledButton.styleFrom(backgroundColor: kWhite, foregroundColor: kGraphite900),
+                      onPressed: () async {
+                        try {
+                          final r = await http.post(
+                            Uri.parse('$_resolvedApi/api/services/orders'),
+                            headers: {'Content-Type': 'application/json'},
+                            body: jsonEncode({
+                              'serviceId': 'carpeta_patente_50k',
+                              'priceClp': 50000,
+                              'acceptedProposal': true,
+                              'businessIdea': '${_carpetaData!['patentType']['name']} — ${_carpetaData!['activity']['name']}',
+                              'communeName': _carpetaData!['commune']['name'],
+                              'address': _carpetaAddrCtrl.text.trim(),
+                              'applicantName': _user?['name'] ?? 'Emprendedor',
+                              'applicantEmail': _user?['email'] ?? '',
+                            }),
+                          );
+                          final j = jsonDecode(r.body) as Map<String, dynamic>;
+                          if (j['ok'] == true) {
+                            setState(() => _carpetaOrderCode = j['order']['code'].toString());
+                            _toast('Servicio de Carpeta registrado (${j['order']['code']}).');
+                          }
+                        } catch (_) {
+                          _toast('No se pudo registrar.');
+                        }
+                      },
+                      child: const Text('Contratar Recolección y Revisión (\$50.000) →', style: TextStyle(fontSize: 12.5)),
+                    ),
+                  )
+                else
+                  const Text('Completa la subida de archivos y contratación en localcheck.cl desde tu navegador web.', style: TextStyle(color: Colors.white70, fontSize: 11.5)),
+              ],
+            ),
+          ),
+        ],
       ],
     );
   }
