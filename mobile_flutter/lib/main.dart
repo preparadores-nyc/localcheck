@@ -2219,7 +2219,8 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell>
   /* PAGE 6: MI SUSCRIPCIÓN (CUMPLIMIENTO iOS SIN COBROS EXTERNOS NO-IAP) */
   Widget _buildSuscripcion(bool isIOS) {
     final plans = [
-      ('Evaluación individual', '\$19.990', 'POR INFORME'),
+      ('Evaluación de Domicilio', '\$50.000', 'ESCALÓN 1 · APARTE'),
+      ('Evaluación de Carpeta', '\$50.000', 'ESCALÓN 2 · APARTE'),
       ('Corredor Pro', '\$49.990 mensual', 'MENSUAL'),
       ('Inmobiliaria', '\$119.990 mensual', 'MENSUAL'),
       ('Comparación avanzada', 'desde \$149.990', 'POR PROYECTO'),
@@ -2646,7 +2647,7 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell>
               border: Border.all(color: const Color(0xFFA7F3D0)),
             ),
             child: Text(
-              '✓ Servicio de Recolección y Revisión registrado ($_carpetaOrderCode · \$50.000).',
+              '✓ Evaluación de Carpeta registrada ($_carpetaOrderCode · \$50.000). La evaluación del domicilio es \$50.000 aparte.',
               style: const TextStyle(fontSize: 12.5, color: Color(0xFF065F46), fontWeight: FontWeight.w500),
             ),
           ),
@@ -2779,9 +2780,9 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('RECOLECCIÓN Y REVISIÓN DE CARPETA · \$50.000', style: TextStyle(fontFamily: 'monospace', fontSize: 9.5, letterSpacing: 1.4, color: Color(0xFF6EE7B7))),
+                const Text('SOLO EVALUACIÓN DE CARPETA · \$50.000', style: TextStyle(fontFamily: 'monospace', fontSize: 9.5, letterSpacing: 1.4, color: Color(0xFF6EE7B7))),
                 const SizedBox(height: 6),
-                const Text('Auditamos lo que tienes y recolectamos lo que falta por \$50.000.', style: TextStyle(color: kWhite, fontSize: 14.5, fontWeight: FontWeight.w500)),
+                const Text('Auditamos 1 a 1 tus documentos por \$50.000. Evaluación del domicilio: \$50.000 aparte.', style: TextStyle(color: kWhite, fontSize: 13.5, fontWeight: FontWeight.w500)),
                 const SizedBox(height: 10),
                 if (!isIOS)
                   SizedBox(
@@ -2813,7 +2814,7 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell>
                           _toast('No se pudo registrar.');
                         }
                       },
-                      child: const Text('Contratar Recolección y Revisión (\$50.000) →', style: TextStyle(fontSize: 12.5)),
+                      child: const Text('Contratar Evaluación de Carpeta (\$50.000) →', style: TextStyle(fontSize: 12.5)),
                     ),
                   )
                 else

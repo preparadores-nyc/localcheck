@@ -918,27 +918,43 @@ const STRUCTURED_RULES = [
 
 const PRICING_PLANS = [
   {
-    id: 'evaluacion_individual',
-    name: 'Evaluación individual',
-    tag: 'POR INFORME',
-    priceClp: 19990,
-    priceFormatted: '$19.990',
-    cadence: 'por informe',
+    id: 'evaluacion_domicilio_50k',
+    name: 'Evaluación de Domicilio / Local',
+    tag: 'ESCALÓN 1 · SERVICIO APARTE',
+    priceClp: 50000,
+    priceFormatted: '$50.000',
+    cadence: 'por domicilio',
     limitEvaluations: 1,
-    target: 'Emprendedores e inversionistas que evalúan un local específico.',
+    target: 'Emprendedores e inversionistas que quieren evaluar el domicilio donde instalarán su negocio.',
     features: [
-      'Evaluación estructurada de 1 propiedad y actividad comercial',
-      'Creación de Pasaporte Comercial digital del inmueble',
-      'Detalle de hallazgos, fuentes normativas y documentos pendientes',
-      'Descarga de informe preliminar en formato PDF'
+      'Evaluación completa de factibilidad del domicilio y actividad comercial',
+      'Consulta pública real del entorno y verificación de restricciones urbanísticas',
+      'Creación de Pasaporte Comercial digital reutilizable del inmueble',
+      'Informe PDF con diagnóstico en 4 estados (no incluye evaluación de carpeta)'
+    ]
+  },
+  {
+    id: 'carpeta_patente_50k',
+    name: 'Evaluación de Carpeta de Patente',
+    tag: 'ESCALÓN 2 · SERVICIO APARTE',
+    badge: '1 A 1',
+    highlighted: true,
+    priceClp: 50000,
+    priceFormatted: '$50.000',
+    cadence: 'por carpeta',
+    limitEvaluations: 1,
+    target: 'Quienes ya tienen documentos y quieren validar 1 a 1 si su carpeta califica para pedir patente.',
+    features: [
+      'Lista exacta 1 a 1 de requisitos para tu patente en cualquiera de las 346 comunas',
+      'Revisión y evaluación de los documentos que subas (si cumplen o tienen observaciones)',
+      'Dictamen claro de si calificas o no y detalle exacto de qué documentos te faltan',
+      'Servicio solo de evaluación de carpeta (evaluación de domicilio es $50.000 aparte)'
     ]
   },
   {
     id: 'corredor_pro',
     name: 'Corredor Pro',
     tag: 'MENSUAL',
-    badge: 'RECOMENDADO',
-    highlighted: true,
     priceClp: 49990,
     priceFormatted: '$49.990 mensual',
     cadence: 'mensual',
@@ -981,22 +997,6 @@ const PRICING_PLANS = [
       'Contraste verificable de restricciones y brechas documentales',
       'Sin puntuaciones arbitrarias ni ganadores inventados',
       'Informe comparativo exportable en PDF para comité de expansión'
-    ]
-  },
-  {
-    id: 'validacion_asistida',
-    name: 'Validación documental asistida',
-    tag: 'POR PROYECTO',
-    priceClp: 99990,
-    priceFormatted: 'desde $99.990',
-    cadence: 'por proyecto',
-    limitEvaluations: 1,
-    target: 'Operaciones que requieren revisión humana de certificados y planos.',
-    features: [
-      'Revisión especialista de CIP, Recepción Definitiva y planos DOM',
-      'Análisis de Reglamento de Copropiedad e implicancias técnicas',
-      'Orientación sobre solicitudes pendientes ante organismos públicos',
-      'Observación de revisión humana incorporada en el expediente'
     ]
   }
 ];

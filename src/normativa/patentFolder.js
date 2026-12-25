@@ -430,11 +430,11 @@ function buildPatentFolderRequirements({
     requirements,
     serviceOffer: {
       id: 'carpeta_patente_50k',
-      name: `Recolección y Revisión Profesional de Carpeta de ${pType.name} en ${commune.name}`,
+      name: `Evaluación de Carpeta de ${pType.name} en ${commune.name}`,
       priceClp: 50000,
       priceFormatted: '$50.000',
       plainSummary:
-        'Subes lo que ya tienes y nuestro sistema + equipo especialista audita cada documento 1 a 1, recolecta los certificados faltantes y te deja la carpeta aprobada y lista para presentar sin rechazos municipales.'
+        'Valor de $50.000 solo por la evaluación y revisión 1 a 1 de tu carpeta de documentos: subes lo que ya tienes y verificamos si cada papel está bien, si calificas y qué te falta. La evaluación del domicilio donde instalarás el negocio cuesta $50.000 aparte.'
     },
     dailyVerification: {
       lastVerifiedAt: syncState.lastRunAt || new Date().toISOString(),
@@ -548,7 +548,7 @@ function summarizeFolderQualification(requirements = [], uploadedByReq = {}) {
 
   let overallCode = 'INCOMPLETA';
   let overallLabel = `Carpeta incompleta (${uploaded}/${total} cargados)`;
-  let plainExplanation = `Aún te faltan ${missingTitles.length} requisito(s) clave para presentar tu solicitud sin rechazos. Puedes contratar nuestro servicio de Recolección y Revisión por $50.000 para completar y validar toda la carpeta por ti.`;
+  let plainExplanation = `Aún te faltan ${missingTitles.length} requisito(s) clave para presentar tu solicitud sin rechazos. Puedes contratar la Evaluación de Carpeta por $50.000 para auditar 1 a 1 tus documentos y ver exactamente qué completar (la evaluación del domicilio son $50.000 aparte).`;
 
   if (blocked > 0) {
     overallCode = 'NO_CALIFICA';

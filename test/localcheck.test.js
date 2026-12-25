@@ -113,6 +113,7 @@ test('HTTP Server: bootstrap (346 Chile communes, 16 regions, patent folder $50k
     assert.equal(bJson.rules.length, 9);
     assert.equal(bJson.pricingPlans.length, 5);
     assert.ok(Array.isArray(bJson.entrepreneurServices) && bJson.entrepreneurServices.some((s) => s.id === 'carpeta_patente_50k' && s.priceClp === 50000));
+    assert.ok(bJson.entrepreneurServices.some((s) => s.id === 'evaluacion_domicilio_50k' && s.priceClp === 50000));
 
     // Test 1-to-1 Patent Folder Requirements (any commune in Chile, even without address yet!)
     const pfRes = await fetch(`${base}/api/patent-folder/requirements`, {

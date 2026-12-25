@@ -9,20 +9,37 @@ const ORDERS_FILE = process.env.LOCALCHECK_ORDERS_PATH || path.join(DATA_DIR, 'l
 
 const ENTREPRENEUR_SERVICES = [
   {
-    id: 'carpeta_patente_50k',
-    name: 'Recolección y Revisión Profesional de Carpeta de Patente Municipal',
-    shortName: 'Carpeta de Patente ($50.000)',
+    id: 'evaluacion_domicilio_50k',
+    name: 'Evaluación de Domicilio Comercial (Factibilidad del Local)',
+    shortName: 'Evaluación de Domicilio ($50.000)',
     priceClp: 50000,
     priceFormatted: '$50.000',
-    badge: 'ESCALÓN 2 · $50.000',
-    category: 'Carpeta Municipal',
+    badge: 'ESCALÓN 1 · $50.000 APARTE',
+    category: 'Evaluación de Domicilio',
     plainSummary:
-      'Te entregamos la lista exacta 1 a 1 de documentos para tu patente en cualquiera de las 346 comunas de Chile. Subes lo que ya tienes, auditamos si califica o tiene observaciones, recolectamos lo que falta y te dejamos la carpeta sin errores.',
+      'Evaluación dedicada exclusivamente al domicilio donde quieres instalar tu negocio en cualquiera de las 346 comunas de Chile: analiza factibilidad del rubro, restricciones urbanísticas, entorno real y emite el Pasaporte Comercial. (Servicio aparte de la evaluación de carpeta).',
     includes: [
-      'Checklist 1 a 1 verificada con fuentes oficiales actualizadas todos los días',
-      'Revisión de los documentos que ya subiste (te decimos si cumplen, califican o qué falta)',
-      'Recolección guiada de certificados faltantes (CIP, recepción, vigencias, formularios)',
-      'Carpeta final ordenada y validada para ingresar a la municipalidad sin rechazos'
+      'Evaluación completa de factibilidad de tu rubro en el domicilio elegido',
+      'Revisión de zonificación, restricciones urbanísticas y permisos requeridos',
+      'Pasaporte Comercial digital del inmueble e informe PDF descargable',
+      'Valor independiente de $50.000 (evaluación de carpeta de patente se cobra aparte)'
+    ]
+  },
+  {
+    id: 'carpeta_patente_50k',
+    name: 'Evaluación de Carpeta de Patente Municipal (1 a 1)',
+    shortName: 'Evaluación de Carpeta ($50.000)',
+    priceClp: 50000,
+    priceFormatted: '$50.000',
+    badge: 'ESCALÓN 2 · $50.000 APARTE',
+    category: 'Evaluación de Carpeta',
+    plainSummary:
+      'Valor de $50.000 solo por la evaluación y revisión 1 a 1 de los documentos de tu carpeta de patente en cualquiera de las 346 comunas de Chile: subes lo que ya tienes y te decimos exactamente si está bien, si calificas o no y qué documentos te faltan. (La evaluación del domicilio son $50.000 aparte).',
+    includes: [
+      'Lista oficial 1 a 1 verificada con fuentes actualizadas todos los días',
+      'Evaluación y auditoría de cada documento que ya subiste a tu carpeta',
+      'Dictamen claro de si calificas o no y listado exacto de lo que te falta',
+      'Solo evaluación de carpeta ($50.000 aparte de la evaluación del domicilio)'
     ]
   },
   {
@@ -162,9 +179,9 @@ function buildCrossSellRecommendations({ passport, primaryActivity, commune }) {
   if (status === 'INCOMPATIBLE') {
     offers.push({
       id: 'buscar_otro_local',
-      title: `No te conviene pagar patente aquí — compara otras ubicaciones para "${primaryActivity.name}"`,
+      title: `No te conviene pagar patente aquí — evalúa otro domicilio para "${primaryActivity.name}"`,
       badge: 'CUIDA TU INVERSIÓN',
-      priceFormatted: '$19.990 c/u o Comparador $149.990',
+      priceFormatted: '$50.000 por domicilio o Comparador $149.990',
       plainReason: `Detectamos una restricción crítica en esta dirección de ${commune.name}. Antes de firmar arriendo o gastar en trámites, te ayudamos a evaluar otros locales compatibles para tu idea.`,
       actionType: 'open_comparador',
       actionLabel: 'Comparar otros locales →',
@@ -208,28 +225,28 @@ function buildCrossSellRecommendations({ passport, primaryActivity, commune }) {
     });
   } else {
     offers.push({
-      id: 'validacion_cip_dom',
-      title: `Validación documental y obtención guiada de CIP / Recepción en ${commune.name}`,
-      badge: 'PRIMER PASO SEGURO',
-      priceFormatted: '$99.990',
-      plainReason: `Antes de arrendar o tramitar la patente de "${primaryActivity.name}", revisamos los certificados oficiales del predio en la Municipalidad de ${commune.name} para darte luz verde segura.`,
+      id: 'evaluacion_domicilio_50k',
+      title: `Evaluación Profesional del Domicilio en ${commune.name}`,
+      badge: 'ESCALÓN 1 · $50.000 APARTE',
+      priceFormatted: '$50.000',
+      plainReason: `Antes de arrendar o tramitar la patente de "${primaryActivity.name}", evaluamos profesionalmente el domicilio y sus antecedentes en ${commune.name} para confirmar viabilidad ($50.000, aparte de la evaluación de carpeta).`,
       actionType: 'request_service',
-      serviceId: 'validacion_asistida',
-      actionLabel: 'Solicitar validación ($99.990) →',
+      serviceId: 'evaluacion_domicilio_50k',
+      actionLabel: 'Solicitar evaluación de domicilio ($50.000) →',
       recommended: true
     });
   }
 
-  // Escalón 2: Recolección y Revisión de Carpeta de Patente ($50.000)
+  // Escalón 2: Solo Evaluación de Carpeta de Patente ($50.000 aparte)
   offers.push({
     id: 'carpeta_patente_50k',
-    title: `Recolección y Revisión de Carpeta de Patente en ${commune.name}`,
-    badge: 'ESCALÓN 2 · $50.000',
+    title: `Evaluación de Carpeta de Patente en ${commune.name}`,
+    badge: 'ESCALÓN 2 · $50.000 APARTE',
     priceFormatted: '$50.000',
-    plainReason: `Sube los documentos que ya tienes para "${primaryActivity.name}" en ${commune.name}. Auditamos si cada papel cumple, si calificas y recolectamos los certificados que te faltan para que no te rechacen la patente.`,
+    plainReason: `Solo evaluación de carpeta ($50.000 aparte de la evaluación del domicilio): sube los documentos que ya tienes para "${primaryActivity.name}" en ${commune.name} y te decimos si cada papel está bien, si calificas y qué te falta.`,
     actionType: 'open_carpeta',
     serviceId: 'carpeta_patente_50k',
-    actionLabel: 'Armar y revisar mi carpeta ($50.000) →',
+    actionLabel: 'Evaluar mi carpeta ($50.000) →',
     recommended: true
   });
 

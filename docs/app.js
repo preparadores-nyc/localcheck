@@ -2914,7 +2914,7 @@ async function contractCarpeta50kService() {
     const out = await res.json();
     if (!out.ok) throw new Error(out.error || 'No se pudo registrar el servicio.');
     carpetaState.lastOrder = out.order;
-    showToast(`¡Servicio de Carpeta de Patente registrado (${out.order.code}) por $50.000!`);
+    showToast(`¡Evaluación de Carpeta registrada (${out.order.code}) por $50.000!`);
   } catch (err) {
     showToast(err.message);
   } finally {
@@ -2956,8 +2956,8 @@ function renderCarpetaPatentePage() {
         ? `
       <div class="card" style="margin-bottom:18px;border-color:rgba(16,185,129,0.5);background:var(--emerald-soft)">
         <div class="eyebrow" style="color:#065f46">SERVICIO SOLICITADO · ${escapeHtml(carpetaState.lastOrder.code)}</div>
-        <strong style="font-size:15px;display:block;margin:4px 0;color:#064e3b">Recolección y Revisión de Carpeta de Patente (${escapeHtml(carpetaState.lastOrder.priceFormatted)})</strong>
-        <p style="font-size:12.5px;color:#065f46;margin:0 0 10px">Recibimos tus antecedentes y archivos cargados. Te enviaremos el enlace de pago y comenzaremos a auditar y recolectar lo que falta para que tu carpeta no tenga rechazos municipales.</p>
+        <strong style="font-size:15px;display:block;margin:4px 0;color:#064e3b">Evaluación de Carpeta de Patente (${escapeHtml(carpetaState.lastOrder.priceFormatted)})</strong>
+        <p style="font-size:12.5px;color:#065f46;margin:0 0 10px">Recibimos tus antecedentes y archivos cargados para la evaluación 1 a 1 de tu carpeta. Te enviaremos el enlace de pago ($50.000). Si además necesitas evaluar el domicilio donde instalarás el negocio, corresponde a un servicio aparte de $50.000.</p>
         <button type="button" class="btn btn-primary" onclick="openWorkspace('emprende')">Subir al Escalón 3: Inicio de Actividades →</button>
       </div>`
         : ''
@@ -3110,19 +3110,20 @@ function renderCarpetaPatentePage() {
           .join('')}
       </div>
 
-      <!-- SERVICIO DE RECOLECCIÓN Y REVISIÓN DE CARPETA ($50.000) -->
+      <!-- SERVICIO DE EVALUACIÓN DE CARPETA ($50.000 — SOLO EVALUACIÓN DE CARPETA; DOMICILIO $50.000 APARTE) -->
       <div class="card-lg" style="background:linear-gradient(145deg,#111318 0%,#1e293b 100%);color:#fff;border-color:#334155">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:14px;margin-bottom:14px">
           <div>
-            <span style="font-family:var(--font-mono);font-size:9.5px;letter-spacing:0.16em;padding:4px 10px;border-radius:999px;background:rgba(16,185,129,0.2);color:#6ee7b7">SERVICIO ESPECIALISTA · ESCALÓN 2</span>
-            <h2 style="font-family:var(--font-heading);font-size:22px;font-weight:400;margin:8px 0 4px;color:#fff">Recolección y Revisión Completa de tu Carpeta de Patente</h2>
-            <p style="font-size:13px;color:rgba(255,255,255,0.75);margin:0;max-width:650px">
-              Revisamos 1 a 1 los documentos que ya subiste, recolectamos y tramitamos los certificados que te faltan en ${escapeHtml(fd.commune.name)} y te entregamos tu carpeta completa y calificada para que la municipalidad no te la rechace.
+            <span style="font-family:var(--font-mono);font-size:9.5px;letter-spacing:0.16em;padding:4px 10px;border-radius:999px;background:rgba(16,185,129,0.2);color:#6ee7b7">ESCALÓN 2 · SOLO EVALUACIÓN DE CARPETA</span>
+            <h2 style="font-family:var(--font-heading);font-size:22px;font-weight:400;margin:8px 0 4px;color:#fff">Evaluación Profesional de tu Carpeta de Patente</h2>
+            <p style="font-size:13px;color:rgba(255,255,255,0.75);margin:0;max-width:660px">
+              Este valor de <strong>$50.000 corresponde exclusivamente a la evaluación 1 a 1 de tu carpeta</strong> en ${escapeHtml(fd.commune.name)}: auditamos los documentos que subiste, te confirmamos si calificas o no y te entregamos el detalle exacto de qué corregir o completar. <em>La evaluación del domicilio donde pondrás el negocio es un servicio aparte de $50.000.</em>
             </p>
           </div>
           <div style="text-align:right">
-            <div style="font-family:var(--font-mono);font-size:10px;color:#93c5fd">VALOR PAGO ÚNICO</div>
+            <div style="font-family:var(--font-mono);font-size:10px;color:#93c5fd">SOLO EVALUACIÓN CARPETA</div>
             <div style="font-family:var(--font-heading);font-size:34px;font-weight:500;color:#fff;line-height:1.1">$50.000</div>
+            <div style="font-size:11px;color:rgba(255,255,255,0.6)">Evaluación domicilio: $50.000 aparte</div>
           </div>
         </div>
 
@@ -3132,17 +3133,17 @@ function renderCarpetaPatentePage() {
             <input class="input" type="text" placeholder="Ej: Marcelo Sepúlveda" value="${escapeHtml(carpetaState.applicantName)}" oninput="carpetaState.applicantName=this.value" />
           </label>
           <label class="field" style="margin:0">
-            <span class="field-label" style="color:rgba(255,255,255,0.75)">Correo para seguimiento y envío de carpeta</span>
+            <span class="field-label" style="color:rgba(255,255,255,0.75)">Correo para seguimiento y dictamen</span>
             <input class="input" type="email" placeholder="tu@correo.cl" value="${escapeHtml(carpetaState.applicantEmail)}" oninput="carpetaState.applicantEmail=this.value" />
           </label>
         </div>
 
         <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
           <button type="button" class="btn btn-white btn-lg" ${carpetaState.submitting ? 'disabled' : ''} onclick="contractCarpeta50kService()">
-            ${carpetaState.submitting ? 'Registrando solicitud…' : 'Contratar Recolección y Revisión ($50.000) →'}
+            ${carpetaState.submitting ? 'Registrando solicitud…' : 'Contratar Evaluación de Carpeta ($50.000) →'}
           </button>
-          <button type="button" class="btn btn-dark-ghost btn-lg" onclick="openWorkspace('emprende')">
-            Siguiente escalón: Inicio de Actividades →
+          <button type="button" class="btn btn-dark-ghost btn-lg" onclick="requestQuickComplementService('evaluacion_domicilio_50k', '${escapeHtml(fd.activity.name)}', '${escapeHtml(fd.address || '')}', '${escapeHtml(fd.commune.id)}')">
+            + Evaluar también el domicilio ($50.000 aparte)
           </button>
         </div>
       </div>`
@@ -3161,7 +3162,10 @@ function renderCarpetaPatentePage() {
    ========================================================= */
 function renderPermisosPage() {
   const services = (BOOT.entrepreneurServices || []).filter(
-    (s) => s.id !== 'carpeta_patente_50k' && s.id !== 'inicio_actividades_100k'
+    (s) =>
+      s.id !== 'evaluacion_domicilio_50k' &&
+      s.id !== 'carpeta_patente_50k' &&
+      s.id !== 'inicio_actividades_100k'
   );
   return `
     <div class="page-header">
