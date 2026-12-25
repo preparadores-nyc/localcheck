@@ -118,6 +118,11 @@ let carpetaState = {
   submitting: false
 };
 
+let glossaryState = {
+  query: '',
+  categoryId: 'todas'
+};
+
 function renderGroupedCommuneOptions(selectedId) {
   if (!BOOT || !BOOT.regionsCommunes) {
     return (BOOT?.communes || [])
@@ -481,6 +486,7 @@ function renderPublicShellData() {
   }
 
   renderIsoCommunesChart();
+  renderPublicGlossary();
   initHero3DScene();
   init3DInteractions();
 }
@@ -584,6 +590,9 @@ function renderCurrentPanelPage() {
       break;
     case 'configuracion':
       root.innerHTML = renderConfiguracionPage();
+      break;
+    case 'glosario':
+      root.innerHTML = renderPanelGlossaryPage();
       break;
     case 'admin':
       root.innerHTML = renderAdminPage();
@@ -3187,6 +3196,149 @@ function renderPermisosPage() {
         )
         .join('')}
     </div>
+  `;
+}
+
+/* =========================================================
+   GLOSARIO COMPLETO EN LENGUAJE SENCILLO (CON LUPA Y CATEGORÍAS)
+   ========================================================= */
+function normSearch(s) {
+  return String(s || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+function updateGlossarySearch(val, targetId) {
+  glossaryState.query = val;
+  rerenderGlossaryTargets(targetId);
+}
+
+function setGlossaryCategory(catId, targetId) {
+  glossaryState.categoryId = catId;
+  rerenderGlossaryTargets(targetId);
+}
+
+function rerenderGlossaryTargets(keepFocusId) {
+  const pub = document.getElementById('pub-glossary-root');
+  if (pub) pub.innerHTML = buildGlossaryInnerHtml('pub');
+  const pan = document.getElementById('panel-glossary-root');
+  if (pan) pan.innerHTML = buildGlossaryInnerHtml('panel');
+  if (keepFocusId) {
+    const inp = document.getElementById(keepFocusId);
+    if (inp) {
+      inp.focus();
+      const len = inp.value.length;
+      inp.setSelectionRange(len, len);
+    }
+  }
+}
+
+function renderPublicGlossary() {
+  const pub = document.getElementById('pub-glossary-root');
+  if (pub) pub.innerHTML = buildGlossaryInnerHtml('pub');
+}
+
+function buildGlossaryInnerHtml(ctx) {
+  const cats = BOOT?.glossary || [];
+  const q = normSearch(glossaryState.query.trim());
+  const inputId = `glossary-input-${ctx}`;
+
+  const pills = [
+    `<button type="button" class="btn btn-pill ${glossaryState.categoryId === 'todas' ? 'btn-primary' : 'btn-outline'}" style="height:32px;font-size:12px" onclick="setGlossaryCategory('todas','')">Todas las categorías (${BOOT?.glossaryCount || 43})</button>`,
+    ...cats.map(
+      (c) =>
+        `<button type="button" class="btn btn-pill ${glossaryState.categoryId === c.id ? 'btn-primary' : 'btn-outline'}" style="height:32px;font-size:12px" onclick="setGlossaryCategory('${escapeHtml(c.id)}','')">${escapeHtml(c.name)} (${c.terms.length})</button>`
+    )
+  ].join('');
+
+  let totalMatches = 0;
+  const sectionsHtml = cats
+    .filter((c) => glossaryState.categoryId === 'todas' || glossaryState.categoryId === c.id)
+    .map((c) => {
+      const matched = c.terms.filter((t) => {
+        if (!q) return true;
+        const hay = normSearch(`${t.term} ${t.aka} ${t.simple} ${t.example} ${t.where} ${c.name}`);
+        return hay.includes(q);
+      });
+      if (!matched.length) return '';
+      totalMatches += matched.length;
+      return `
+        <div class="glossary-cat-section">
+          <div class="glossary-cat-head">
+            <div>
+              <h3 style="font-family:var(--font-heading);font-size:18px;font-weight:500;margin:0">${escapeHtml(c.name)}</h3>
+              <p style="font-size:12.5px;color:var(--graphite-500);margin:2px 0 0">${escapeHtml(c.description)}</p>
+            </div>
+            <span class="eyebrow">${matched.length} CONCEPTO(S)</span>
+          </div>
+          <div class="glossary-grid">
+            ${matched
+              .map(
+                (t) => `
+              <article class="glossary-card">
+                <h4 class="glossary-term">${escapeHtml(t.term)}</h4>
+                <div class="glossary-aka">${escapeHtml(t.aka)}</div>
+                <p class="glossary-simple">${escapeHtml(t.simple)}</p>
+                <div class="glossary-meta">
+                  <div><strong>Ejemplo simple:</strong> ${escapeHtml(t.example)}</div>
+                  <div style="margin-top:4px"><strong>Dónde se ve o tramita:</strong> ${escapeHtml(t.where)}</div>
+                </div>
+              </article>`
+              )
+              .join('')}
+          </div>
+        </div>`;
+    })
+    .filter(Boolean)
+    .join('');
+
+  return `
+    <div class="glossary-search-box">
+      <span class="glossary-search-icon" aria-hidden="true">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7.5"/><path d="M20 20l-3.6-3.6"/></svg>
+      </span>
+      <input
+        id="${inputId}"
+        type="search"
+        class="glossary-search-input"
+        placeholder="Buscar palabra o concepto... Ej: CIP, Recepción Definitiva, SEREMI, TE1, MEF, Primera Categoría..."
+        value="${escapeHtml(glossaryState.query)}"
+        oninput="updateGlossarySearch(this.value, '${inputId}')"
+      />
+      ${
+        glossaryState.query
+          ? `<button type="button" class="glossary-clear-btn" aria-label="Limpiar búsqueda" onclick="updateGlossarySearch('', '${inputId}')">×</button>`
+          : ''
+      }
+    </div>
+
+    <div style="display:flex;flex-wrap:wrap;gap:7px;margin-bottom:10px">${pills}</div>
+    <div style="font-size:12px;color:var(--graphite-500);margin-bottom:6px">
+      ${q ? `Mostrando <strong>${totalMatches}</strong> concepto(s) para "${escapeHtml(glossaryState.query)}".` : `Explora <strong>${totalMatches}</strong> conceptos explicados en palabras sencillas, ordenados por categoría.`}
+    </div>
+
+    ${
+      sectionsHtml ||
+      `<div class="empty-dashed" style="margin-top:16px">
+        <h3>No encontramos esa palabra exacta</h3>
+        <p>Prueba con otra palabra clave como "CIP", "patente", "SEREMI", "arriendo", "SII", "SpA" o "alcoholes".</p>
+        <button type="button" class="btn btn-outline" onclick="glossaryState.query='';glossaryState.categoryId='todas';rerenderGlossaryTargets('${inputId}')">Ver todo el glosario</button>
+      </div>`
+    }
+  `;
+}
+
+function renderPanelGlossaryPage() {
+  return `
+    <div class="page-header">
+      <div>
+        <div class="eyebrow" style="color:var(--cobalt)">VOCABULARIO EN PALABRAS SENCILLAS</div>
+        <h1 class="h-panel">Glosario completo del rubro comercial y municipal.</h1>
+        <p class="page-header-desc">Todos los términos, siglas y certificados que aparecen al arrendar un local, armar una carpeta de patente, iniciar actividades en el SII o tramitar permisos, explicados con ejemplos claros.</p>
+      </div>
+    </div>
+    <div id="panel-glossary-root">${buildGlossaryInnerHtml('panel')}</div>
   `;
 }
 

@@ -107,6 +107,8 @@ test('HTTP Server: bootstrap (346 Chile communes, 16 regions, patent folder $50k
     assert.equal(bJson.regionsCommunes.length, 16);
     assert.ok(bJson.activitiesCount >= 30);
     assert.equal(bJson.patentTypes.length, 6);
+    assert.equal(bJson.glossary.length, 5);
+    assert.ok(bJson.glossaryCount >= 40);
     assert.equal(bJson.sources.length, 8);
     assert.equal(bJson.rules.length, 9);
     assert.equal(bJson.pricingPlans.length, 5);

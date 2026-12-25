@@ -35,6 +35,7 @@ const {
   createServiceOrder,
   listOrdersForUser
 } = require('./normativa/businessServices');
+const { GLOSSARY_CATEGORIES, getAllGlossaryTermsCount } = require('./normativa/glossary');
 const { LocalCheckStore } = require('./store');
 const userStore = require('./auth/userStore');
 const { renderPassportReportHtml } = require('./reportHtml');
@@ -283,6 +284,8 @@ function createApp() {
       patentTypes: PATENT_TYPES,
       pricingPlans: PRICING_PLANS,
       entrepreneurServices: ENTREPRENEUR_SERVICES,
+      glossary: GLOSSARY_CATEGORIES,
+      glossaryCount: getAllGlossaryTermsCount(),
       dailySync: readDailySyncState(),
       sources: store.sources,
       rules: store.rules

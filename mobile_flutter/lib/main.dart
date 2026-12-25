@@ -131,6 +131,11 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell>
   Map<String, dynamic>? _carpetaData;
   String? _carpetaOrderCode;
 
+  // Glosario state
+  List<Map<String, dynamic>> _glossaryCats = _defaultGlossaryCats;
+  final TextEditingController _glossarySearchCtrl = TextEditingController();
+  String _glossaryCatFilter = 'todas';
+
   // Workspace data (scoped per user/device, zero fictitious data)
   List<Map<String, dynamic>> _properties = [];
   List<Map<String, dynamic>> _reports = [];
@@ -199,6 +204,7 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell>
     _empEmailCtrl.dispose();
     _carpetaAddrCtrl.dispose();
     _carpetaRubroCtrl.dispose();
+    _glossarySearchCtrl.dispose();
     _areaCtrl.dispose();
     _pubAreaCtrl.dispose();
     _obsCtrl.dispose();
@@ -241,6 +247,10 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell>
                     'name': '${c['name']} (${c['region'].toString().replaceFirst('Región de ', '').replaceFirst('Región del ', '')})',
                   })
               .toList();
+        }
+        final rawG = b['glossary'];
+        if (rawG is List && rawG.isNotEmpty) {
+          _glossaryCats = rawG.map((g) => Map<String, dynamic>.from(g as Map)).toList();
         }
       }
     } catch (_) {}
@@ -849,6 +859,7 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell>
       (5, Icons.description_outlined, 'Informes'),
       (6, Icons.credit_card_outlined, 'Mi suscripción'),
       (7, Icons.settings_outlined, 'Configuración'),
+      (10, Icons.menu_book_outlined, 'Glosario'),
     ];
 
     final userName = _user?['name']?.toString() ?? 'Sesión local';
@@ -1007,6 +1018,8 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell>
         return _buildEmprendePage(isIOS);
       case 9:
         return _buildCarpetaPatentePage(isIOS);
+      case 10:
+        return _buildGlosarioPage();
       default:
         return _buildResumen();
     }
@@ -2812,7 +2825,186 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell>
       ],
     );
   }
+
+  /* PAGE 10: GLOSARIO DETALLADO CON LUPA Y CATEGORÍAS */
+  Widget _buildGlosarioPage() {
+    final q = _glossarySearchCtrl.text.trim().toLowerCase();
+    final filteredCats = _glossaryCats
+        .where((c) => _glossaryCatFilter == 'todas' || c['id'] == _glossaryCatFilter)
+        .map((c) {
+          final terms = ((c['terms'] as List?) ?? [])
+              .map((t) => Map<String, dynamic>.from(t as Map))
+              .where((t) {
+                if (q.isEmpty) return true;
+                final hay = '${t['term']} ${t['aka']} ${t['simple']} ${t['example']} ${t['where']} ${c['name']}'.toLowerCase();
+                return hay.contains(q);
+              })
+              .toList();
+          return {'cat': c, 'terms': terms};
+        })
+        .where((entry) => (entry['terms'] as List).isNotEmpty)
+        .toList();
+
+    return ListView(
+      padding: const EdgeInsets.all(18),
+      children: [
+        _eyebrow('VOCABULARIO EN PALABRAS SENCILLAS'),
+        const SizedBox(height: 4),
+        const Text(
+          'Glosario completo',
+          style: TextStyle(fontSize: 24, fontWeight: FontWeight.w300, letterSpacing: -0.7),
+        ),
+        const SizedBox(height: 4),
+        const Text(
+          'Busca cualquier palabra o sigla que no entiendas (CIP, SEREMI, TE1, MEF, Primera Categoría, etc.).',
+          style: TextStyle(fontSize: 12.5, color: kGraphite500),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _glossarySearchCtrl,
+          onChanged: (_) => setState(() {}),
+          decoration: InputDecoration(
+            prefixIcon: const Icon(Icons.search_rounded, color: kCobalt, size: 20),
+            suffixIcon: _glossarySearchCtrl.text.isNotEmpty
+                ? IconButton(
+                    icon: const Icon(Icons.close_rounded, size: 18),
+                    onPressed: () => setState(() => _glossarySearchCtrl.clear()),
+                  )
+                : null,
+            hintText: 'Buscar palabra o concepto...',
+          ),
+        ),
+        const SizedBox(height: 10),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: ChoiceChip(
+                  selected: _glossaryCatFilter == 'todas',
+                  selectedColor: kGraphite900,
+                  labelStyle: TextStyle(color: _glossaryCatFilter == 'todas' ? kWhite : kGraphite800, fontSize: 11.5),
+                  label: const Text('Todas'),
+                  onSelected: (_) => setState(() => _glossaryCatFilter = 'todas'),
+                ),
+              ),
+              ..._glossaryCats.map((c) {
+                final sel = _glossaryCatFilter == c['id'];
+                return Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    selected: sel,
+                    selectedColor: kGraphite900,
+                    labelStyle: TextStyle(color: sel ? kWhite : kGraphite800, fontSize: 11.5),
+                    label: Text(c['name'].toString()),
+                    onSelected: (_) => setState(() => _glossaryCatFilter = c['id'].toString()),
+                  ),
+                );
+              }),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        if (filteredCats.isEmpty)
+          _card(
+            child: const Text(
+              'No encontramos ese concepto. Prueba con palabras como CIP, patente, SEREMI, SII, MEF o arriendo.',
+              style: TextStyle(fontSize: 12.5, color: kGraphite500),
+            ),
+          )
+        else
+          ...filteredCats.map((entry) {
+            final cat = entry['cat'] as Map<String, dynamic>;
+            final terms = entry['terms'] as List<Map<String, dynamic>>;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 6, bottom: 8),
+                  child: Text(cat['name'].toString(), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: kGraphite900)),
+                ),
+                ...terms.map(
+                  (t) => Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: _card(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(t['term'].toString(), style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                          const SizedBox(height: 2),
+                          Text(
+                            t['aka'].toString().toUpperCase(),
+                            style: const TextStyle(fontFamily: 'monospace', fontSize: 9.5, letterSpacing: 0.9, color: kCobalt),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(t['simple'].toString(), style: const TextStyle(fontSize: 12.5, color: kGraphite800, height: 1.45)),
+                          const SizedBox(height: 8),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(9),
+                            decoration: BoxDecoration(color: kMutedBg, borderRadius: BorderRadius.circular(8), border: Border.all(color: kBorder)),
+                            child: Text(
+                              'Ejemplo: ${t['example']}\nDónde: ${t['where']}',
+                              style: const TextStyle(fontSize: 11.5, color: kGraphite600, height: 1.4),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            );
+          }),
+      ],
+    );
+  }
 }
+
+const List<Map<String, dynamic>> _defaultGlossaryCats = [
+  {
+    'id': 'urbanismo_dom',
+    'name': 'Local y Municipalidad (DOM)',
+    'terms': [
+      {
+        'term': 'CIP (Certificado de Informaciones Previas)',
+        'aka': 'Uso de suelo municipal',
+        'simple': 'Es el documento oficial de la municipalidad que dice qué negocios están permitidos o prohibidos en esa dirección.',
+        'example': 'Pides el CIP antes de arrendar una cafetería para confirmar que la zona lo permite.',
+        'where': 'Dirección de Obras Municipales (DOM) con el Rol SII.',
+      },
+      {
+        'term': 'Recepción Definitiva de Obras',
+        'aka': 'Recepción final municipal',
+        'simple': 'Certificado que prueba que el local fue construido legalmente con destino comercial aprobado.',
+        'example': 'Si el local tiene ampliaciones sin permiso, faltará regularizar la Recepción Definitiva.',
+        'where': 'Archivo DOM de la comuna.',
+      },
+    ],
+  },
+  {
+    'id': 'sii_empresa',
+    'name': 'SII y Patentes',
+    'terms': [
+      {
+        'term': 'Inicio de Actividades (SII)',
+        'aka': 'Inscripción tributaria',
+        'simple': 'Aviso oficial al SII de que comienzas a trabajar en tu rubro para poder emitir boletas o facturas y pedir patente.',
+        'example': 'En el Escalón 3 analizamos tu categoría y lo tramitamos por ti.',
+        'where': 'Portal Mi SII (www.sii.cl).',
+      },
+      {
+        'term': 'Microempresa Familiar (MEF — Ley 19.749)',
+        'aka': 'Patente desde tu casa',
+        'simple': 'Permite sacar patente municipal simplificada desde tu propia vivienda si el negocio es inofensivo.',
+        'example': 'Ideal para pastelería artesanal o tienda online desde casa.',
+        'where': 'Municipalidad y SII.',
+      },
+    ],
+  },
+];
 
 const List<Map<String, String>> _communesList = [
   {'id': 'alhue', 'name': 'Alhué'},

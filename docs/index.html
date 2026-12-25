@@ -32,9 +32,10 @@
 
         <nav class="pub-nav" aria-label="Navegación pública">
           <button type="button" class="pub-nav-link active" onclick="openPublicSection('top')">Inicio</button>
-          <button type="button" class="pub-nav-link" onclick="openPublicSection('como-funciona')">Cómo funciona</button>
+          <button type="button" class="pub-nav-link" onclick="openPublicSection('viaje-piramide')">Tu Viaje</button>
           <button type="button" class="pub-nav-link" onclick="openPublicSection('soluciones')">Soluciones</button>
           <button type="button" class="pub-nav-link" onclick="openPublicSection('precios')">Precios</button>
+          <button type="button" class="pub-nav-link" onclick="openPublicSection('glosario')">Glosario</button>
         </nav>
 
         <div class="pub-actions" id="pub-auth-actions"></div>
@@ -397,6 +398,18 @@
       </div>
     </section>
 
+    <!-- GLOSARIO DETALLADO EN PALABRAS SENCILLAS (CON LUPA DE BÚSQUEDA) -->
+    <section class="pub-section reveal-up" id="glosario">
+      <div class="pub-container">
+        <div class="eyebrow" style="color:var(--cobalt)">DICCIONARIO EN PALABRAS SENCILLAS</div>
+        <h2 class="h-section">Glosario completo para emprender sin enredos.</h2>
+        <p style="font-size:14.5px;color:var(--graphite-500);max-width:680px;margin:0 0 24px">
+          ¿Te apareció una sigla o concepto que no conoces (como CIP, OGUC, Recepción Definitiva, SEREMI, TE1, Primera Categoría o MEF)? Escríbelo en la lupa o explora por categoría: te lo explicamos en palabras simples con ejemplos reales.
+        </p>
+        <div id="pub-glossary-root"></div>
+      </div>
+    </section>
+
     <!-- CTA INFERIOR GRAFITO -->
     <section class="graphite-grid" style="color:#fff;padding:56px 0">
       <div class="pub-container" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:20px">
@@ -432,6 +445,7 @@
               <li><button type="button" onclick="openPublicSection('como-funciona')">Cómo funciona</button></li>
               <li><button type="button" onclick="openPublicSection('soluciones')">Soluciones</button></li>
               <li><button type="button" onclick="openPublicSection('precios')">Precios</button></li>
+              <li><button type="button" onclick="openPublicSection('glosario')">Glosario completo</button></li>
               <li><button type="button" onclick="openWorkspace('pasaportes')">Pasaporte comercial</button></li>
             </ul>
           </div>
@@ -549,6 +563,11 @@
         <button type="button" class="sidebar-link" data-panel="configuracion" onclick="openWorkspace('configuracion')">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
           <span>Configuración</span>
+        </button>
+
+        <button type="button" class="sidebar-link" data-panel="glosario" onclick="openWorkspace('glosario')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><circle cx="12" cy="10" r="2.2"/><path d="M13.6 11.6L15.5 13.5"/></svg>
+          <span>Glosario</span>
         </button>
 
         <div id="admin-nav-block">
