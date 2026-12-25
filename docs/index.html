@@ -2,20 +2,39 @@
 <html lang="es-CL">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover" />
   <meta name="theme-color" content="#FFFFFF" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="LOCALCHECK" />
+  <meta name="application-name" content="LOCALCHECK" />
+  <meta name="format-detection" content="telephone=no" />
   <title>LOCALCHECK — Pasaporte de Factibilidad Comercial</title>
-  <meta name="description" content="Evalúa propiedades, identifica restricciones normativas y organiza el pasaporte comercial de cada inmueble antes de invertir o arrendar en Chile." />
-  <link rel="icon" type="image/png" href="/assets/localcheck-logo-square.png" />
-  <link rel="apple-touch-icon" href="/assets/localcheck-logo-square.png" />
-  <link rel="manifest" href="/manifest.webmanifest" />
+  <meta name="description" content="Evalúa propiedades en las 346 comunas de Chile, arma tu carpeta de patente 1 a 1 e inicia actividades en el SII." />
+  <link rel="shortcut icon" href="/favicon.ico?v=2" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/assets/favicon-32.png?v=2" />
+  <link rel="icon" type="image/png" sizes="16x16" href="/assets/favicon-16.png?v=2" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/assets/apple-touch-icon-180.png?v=2" />
+  <link rel="apple-touch-icon" sizes="152x152" href="/assets/apple-touch-icon-152.png?v=2" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2" />
+  <link rel="manifest" href="/manifest.webmanifest?v=2" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;400;500;600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
   <script src="https://accounts.google.com/gsi/client" async defer></script>
-  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/styles.css?v=2" />
 </head>
 <body>
+  <!-- BANNER SUAVE DE INSTALACIÓN EN IPHONE (SOLO EN SAFARI IOS FUERA DE MODO APP) -->
+  <div id="ios-install-banner" class="ios-install-banner hidden" role="status">
+    <img src="/assets/apple-touch-icon-180.png?v=2" alt="LOCALCHECK" />
+    <div style="flex:1;min-width:0">
+      <strong>Instala LOCALCHECK en tu iPhone</strong>
+      <span>Toca <b>Compartir ↑</b> y elige <b>“Agregar a inicio”</b> para usarla como app.</span>
+    </div>
+    <button type="button" class="ios-install-close" aria-label="Cerrar aviso" onclick="dismissIosInstallBanner()">×</button>
+  </div>
   <!-- SCRIM PARA MENÚ LATERAL DE 3 LÍNEAS EN MÓVIL -->
   <div class="sheet-scrim" onclick="toggleMobileDrawer(false)"></div>
 
@@ -592,6 +611,30 @@
     <div class="panel-main-wrap">
       <main class="panel-main" id="panel-dynamic-root"></main>
     </div>
+
+    <!-- BARRA INFERIOR NATIVA PARA IPHONE / MÓVIL (APP HOME SCREEN) -->
+    <nav class="mobile-bottom-nav" aria-label="Navegación rápida móvil">
+      <button type="button" class="mbn-item active" data-mbn="resumen" onclick="openWorkspace('resumen')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+        <span>Inicio</span>
+      </button>
+      <button type="button" class="mbn-item" data-mbn="nueva" onclick="openWorkspace('nueva')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>
+        <span>Local</span>
+      </button>
+      <button type="button" class="mbn-item" data-mbn="carpeta" onclick="openWorkspace('carpeta')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 12l2 2 4-4"/></svg>
+        <span>Carpeta</span>
+      </button>
+      <button type="button" class="mbn-item" data-mbn="emprende" onclick="openWorkspace('emprende')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 2L15 8.5L22 9.3L17 14L18.5 21L12 17.5L5.5 21L7 14L2 9.3L9 8.5L12 2z"/></svg>
+        <span>SII</span>
+      </button>
+      <button type="button" class="mbn-item" data-mbn="glosario" onclick="openWorkspace('glosario')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+        <span>Glosario</span>
+      </button>
+    </nav>
   </div>
 
   <!-- =========================================================

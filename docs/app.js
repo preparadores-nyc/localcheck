@@ -358,6 +358,9 @@ function openWorkspace(page = 'resumen') {
   document.querySelectorAll('.sidebar-link[data-panel]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.panel === page);
   });
+  document.querySelectorAll('.mbn-item[data-mbn]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.mbn === page);
+  });
 
   renderAuthChrome();
   renderCurrentPanelPage();
@@ -3758,9 +3761,40 @@ function init3DInteractions() {
   });
 }
 
+function dismissIosInstallBanner() {
+  const b = document.getElementById('ios-install-banner');
+  if (b) b.classList.add('hidden');
+  try {
+    localStorage.setItem('lc_ios_banner_dismissed', '1');
+  } catch {}
+}
+
+function initPwaAndIosHomeScreen() {
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  }
+  const ua = navigator.userAgent || '';
+  const isIos = /iPhone|iPad|iPod/i.test(ua);
+  const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+  let dismissed = false;
+  try {
+    dismissed = localStorage.getItem('lc_ios_banner_dismissed') === '1';
+  } catch {}
+
+  // If opened from iPhone Home Screen icon, land directly inside the interactive workspace!
+  if (isStandalone && new URLSearchParams(window.location.search).get('source') === 'pwa') {
+    openWorkspace('resumen');
+  } else if (isIos && !isStandalone && !dismissed) {
+    const b = document.getElementById('ios-install-banner');
+    if (b) b.classList.remove('hidden');
+  }
+}
+
 window.addEventListener('DOMContentLoaded', () => {
-  initApp().catch((err) => {
-    console.error(err);
-    showToast('Error iniciando aplicación.');
-  });
+  initApp()
+    .then(() => initPwaAndIosHomeScreen())
+    .catch((err) => {
+      console.error(err);
+      showToast('Error iniciando aplicación.');
+    });
 });
