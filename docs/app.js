@@ -1,35 +1,156 @@
 'use strict';
 
-const STORAGE_KEYS = {
-  PASSPORTS: 'localcheck_saved_passports_v2',
-  WHITELABEL: 'localcheck_whitelabel_v2',
-  COMPARATOR: 'localcheck_comparator_rows_v2'
+const KEYS = {
+  TOKEN: 'localcheck_auth_token_v3',
+  USER: 'localcheck_auth_user_v3',
+  PROPERTIES: 'localcheck_properties_v3',
+  REPORTS: 'localcheck_reports_v3',
+  COMPARISONS: 'localcheck_comparisons_v3',
+  WHITELABEL: 'localcheck_whitelabel_v3'
 };
 
 let BOOT = null;
-let savedPassports = [];
-let selectedPassportId = null;
-let comparatorRows = [];
-let whiteLabelConfig = {
+let AUTH_CFG = null;
+let authToken = null;
+let currentUser = null;
+let authMode = 'login'; // 'login' | 'register'
+
+let currentPanelPage = 'resumen';
+let selectedPropertyId = null;
+let selectedEvaluationId = null;
+
+let userProperties = []; // Each item is a Passport/Property object with its evaluations
+let emittedReports = [];
+let savedComparisons = [];
+let latestComparisonResult = null;
+let comparatorSelectedIds = new Set();
+let comparatorActivityId = 'cafeteria';
+
+let whiteLabel = {
   agencyName: '',
+  primaryColor: '#18181B',
+  secondaryColor: '#52525B',
   brokerName: '',
-  brokerPhone: '',
   brokerEmail: '',
+  brokerPhone: '',
+  website: '',
+  corporateInfo: '',
   footerNote: ''
 };
 
-let leafletMap = null;
-let mapMarker = null;
-let currentPinnedCoords = null;
-let activeHelpBtn = null;
+// 6-Step Wizard State
+let wizard = createInitialWizardState();
 
-function showToast(msg) {
-  const el = document.getElementById('toast');
-  if (!el) return;
-  el.textContent = msg;
-  el.classList.add('show');
-  clearTimeout(showToast._t);
-  showToast._t = setTimeout(() => el.classList.remove('show'), 3600);
+function createInitialWizardState() {
+  return {
+    step: 1,
+    mode: 'new', // 'new' | 'existing'
+    existingPropertyId: '',
+    street: '',
+    streetNumber: '',
+    communeId: 'providencia',
+    region: 'Región Metropolitana',
+    categoryFilter: 'gastronomia',
+    activityId: 'cafeteria',
+    customRubro: '',
+    rolSii: '',
+    applicantName: '',
+    applicantRut: '',
+    applicantEmail: '',
+    applicantPhone: '',
+    paywallData: null,
+    paywallOrder: null,
+    areaM2: '120',
+    publicAreaM2: '80',
+    floors: '1',
+    propertyType: 'Local comercial',
+    hasFinalReception: 'por_confirmar',
+    hasPreviousPatent: 'por_confirmar',
+    isCommercialUnit: 'por_confirmar',
+    cipStatus: 'no_aportado',
+    copropiedadStatus: 'no_aplica',
+    extractionDuctStatus: 'por_verificar',
+    observations: '',
+    docTypeDraft: 'CIP',
+    documents: [],
+    includeAiSummary: true,
+    running: false,
+    lookupLoading: false,
+    liveWebContext: null,
+    autofillStatus: '',
+    resultPassport: null
+  };
+}
+
+let emprendeState = {
+  applicantName: '',
+  applicantRut: '',
+  applicantEmail: '',
+  applicantPhone: '',
+  businessIdea: '',
+  communeId: 'providencia',
+  address: '',
+  personType: 'persona_natural',
+  worksFromHome: false,
+  sellsPhysicalProducts: true,
+  expectsInvoices: true,
+  annualSalesBracket: 'inicial',
+  hasSiiKey: 'si',
+  siiKeyConsentProvided: false,
+  acceptedProposal: false,
+  uploadedDocs: [],
+  autofillSummary: '',
+  proposal: null,
+  submitting: false,
+  lastOrder: null
+};
+
+let carpetaState = {
+  region: 'Región Metropolitana',
+  communeId: 'providencia',
+  address: '',
+  patentTypeId: 'comercial',
+  activityId: 'cafeteria',
+  customRubro: '',
+  applicantType: 'persona_natural',
+  occupancyType: 'arriendo',
+  loading: false,
+  folderData: null,
+  uploadedByReq: {}, // reqId -> audit result
+  qualificationSummary: null,
+  lastOrder: null,
+  applicantName: '',
+  applicantEmail: '',
+  submitting: false
+};
+
+let glossaryState = {
+  query: '',
+  categoryId: 'todas'
+};
+
+function renderGroupedCommuneOptions(selectedId) {
+  if (!BOOT || !BOOT.regionsCommunes) {
+    return (BOOT?.communes || [])
+      .map((c) => `<option value="${escapeHtml(c.id)}" ${c.id === selectedId ? 'selected' : ''}>${escapeHtml(c.name)}</option>`)
+      .join('');
+  }
+  const ordered = [...BOOT.regionsCommunes].sort((a, b) => {
+    if (a.region === 'Región Metropolitana') return -1;
+    if (b.region === 'Región Metropolitana') return 1;
+    return 0;
+  });
+  return ordered
+    .map((reg) => {
+      const commList = BOOT.communes.filter((c) => c.region === reg.region);
+      return `<optgroup label="${escapeHtml(reg.region)} (${commList.length})">${commList
+        .map(
+          (c) =>
+            `<option value="${escapeHtml(c.id)}" ${c.id === selectedId ? 'selected' : ''}>${escapeHtml(c.name)}</option>`
+        )
+        .join('')}</optgroup>`;
+    })
+    .join('');
 }
 
 function escapeHtml(v) {
@@ -40,1082 +161,3982 @@ function escapeHtml(v) {
     .replace(/"/g, '&quot;');
 }
 
-/* =========================================================
-   LOCAL DEVICE PERSISTENCE (ZERO FICTITIOUS DATA)
-   ========================================================= */
-function loadLocalState() {
-  try {
-    const rawPassports = localStorage.getItem(STORAGE_KEYS.PASSPORTS);
-    if (rawPassports) {
-      const parsed = JSON.parse(rawPassports);
-      if (Array.isArray(parsed)) savedPassports = parsed;
-    }
-    const rawWl = localStorage.getItem(STORAGE_KEYS.WHITELABEL);
-    if (rawWl) {
-      whiteLabelConfig = { ...whiteLabelConfig, ...JSON.parse(rawWl) };
-    }
-    const rawCmp = localStorage.getItem(STORAGE_KEYS.COMPARATOR);
-    if (rawCmp) {
-      const parsedCmp = JSON.parse(rawCmp);
-      if (Array.isArray(parsedCmp) && parsedCmp.length >= 2) {
-        comparatorRows = parsedCmp;
-      }
-    }
-  } catch (_) {}
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => el.classList.remove('show'), 3400);
+}
 
-  if (comparatorRows.length < 2) {
-    comparatorRows = [createEmptyComparatorRow(1), createEmptyComparatorRow(2)];
+function qTip(text) {
+  return `<button type="button" class="q-tip" data-q="${escapeHtml(text)}" aria-label="Ayuda">?</button>`;
+}
+
+function statusPillHtml(code, label) {
+  return `<span class="status-pill st-${escapeHtml(code || 'INSUFICIENTE')}">${escapeHtml(label || 'Información insuficiente')}</span>`;
+}
+
+function getStorageScope() {
+  return currentUser && currentUser.id ? `_${currentUser.id}` : '_guest';
+}
+
+function loadUserWorkspaceData() {
+  const scope = getStorageScope();
+  try {
+    userProperties = JSON.parse(localStorage.getItem(KEYS.PROPERTIES + scope) || '[]');
+    emittedReports = JSON.parse(localStorage.getItem(KEYS.REPORTS + scope) || '[]');
+    savedComparisons = JSON.parse(localStorage.getItem(KEYS.COMPARISONS + scope) || '[]');
+    const wl = JSON.parse(localStorage.getItem(KEYS.WHITELABEL + scope) || 'null');
+    if (wl) whiteLabel = { ...whiteLabel, ...wl };
+  } catch {
+    userProperties = [];
+    emittedReports = [];
+    savedComparisons = [];
   }
 }
 
-function persistPassports() {
+function saveUserWorkspaceData() {
+  const scope = getStorageScope();
   try {
-    localStorage.setItem(STORAGE_KEYS.PASSPORTS, JSON.stringify(savedPassports));
-  } catch (_) {}
-  updatePassportCounters();
+    localStorage.setItem(KEYS.PROPERTIES + scope, JSON.stringify(userProperties));
+    localStorage.setItem(KEYS.REPORTS + scope, JSON.stringify(emittedReports));
+    localStorage.setItem(KEYS.COMPARISONS + scope, JSON.stringify(savedComparisons));
+    localStorage.setItem(KEYS.WHITELABEL + scope, JSON.stringify(whiteLabel));
+  } catch {}
 }
 
-function updatePassportCounters() {
-  const count = String(savedPassports.length);
-  const topEl = document.getElementById('top-passport-count');
-  const drwEl = document.getElementById('drawer-passport-count');
-  if (topEl) topEl.textContent = count;
-  if (drwEl) drwEl.textContent = count;
-}
-
-function createEmptyComparatorRow(index) {
+function apiHeaders(extra = {}) {
   return {
-    label: `Opción ${index}`,
-    address: '',
-    communeId: 'providencia',
-    cipStatus: 'no_aportado',
-    recepcionStatus: 'no_comprobada',
-    areaM2: '',
-    monthlyRentUf: '',
-    estimatedCapexUf: ''
+    ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+    ...extra
   };
 }
 
+let adminOpsData = null;
+
 /* =========================================================
-   3-LINE LATERAL DRAWER & VIEW NAVIGATION
+   BOOTSTRAP & AUTHENTICATION (GOOGLE, APPLE & EMAIL)
    ========================================================= */
-function toggleDrawer(forceOpen) {
-  const isOpen = document.body.classList.contains('drawer-open');
-  const next = typeof forceOpen === 'boolean' ? forceOpen : !isOpen;
-  document.body.classList.toggle('drawer-open', next);
-  const btn = document.querySelector('.menu-toggle');
-  if (btn) btn.setAttribute('aria-expanded', String(next));
-  closeFloatingHelp();
-}
+async function initApp() {
+  try {
+    authToken = localStorage.getItem(KEYS.TOKEN);
+    const rawUser = localStorage.getItem(KEYS.USER);
+    if (rawUser) currentUser = JSON.parse(rawUser);
+  } catch {}
 
-function switchTab(tabId) {
-  document.querySelectorAll('[data-tab]').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.tab === tabId);
-  });
-  document.querySelectorAll('.view-panel').forEach((panel) => {
-    panel.classList.toggle('active', panel.id === `view-${tabId}`);
-  });
+  const [bRes, aRes] = await Promise.all([
+    fetch('/api/bootstrap', { headers: apiHeaders() }),
+    fetch('/api/auth/config')
+  ]);
+  BOOT = await bRes.json();
+  AUTH_CFG = await aRes.json();
 
-  toggleDrawer(false);
-  closeFloatingHelp();
-
-  if (tabId === 'evaluador') {
-    setTimeout(() => {
-      initMapIfNeeded();
-      if (leafletMap) leafletMap.invalidateSize();
-    }, 90);
-  } else if (tabId === 'pasaportes') {
-    renderPassportsWorkspace();
+  if (authToken) {
+    try {
+      const meRes = await fetch('/api/auth/me', {
+        headers: { Authorization: `Bearer ${authToken}` }
+      });
+      const me = await meRes.json();
+      if (me.ok && me.user) {
+        currentUser = me.user;
+        localStorage.setItem(KEYS.USER, JSON.stringify(currentUser));
+      } else {
+        authToken = null;
+        currentUser = null;
+        localStorage.removeItem(KEYS.TOKEN);
+        localStorage.removeItem(KEYS.USER);
+      }
+    } catch {}
   }
 
+  loadUserWorkspaceData();
+  renderPublicShellData();
+  renderAuthChrome();
+}
+
+function renderAuthChrome() {
+  const pubActions = document.getElementById('pub-auth-actions');
+  if (pubActions) {
+    if (currentUser) {
+      pubActions.innerHTML = `
+        <button type="button" class="btn btn-primary btn-pill" onclick="openWorkspace('resumen')">
+          Ir al panel →
+        </button>
+      `;
+    } else {
+      pubActions.innerHTML = `
+        <button type="button" class="btn btn-ghost btn-pill" onclick="openAuthShell('login')">Iniciar sesión</button>
+        <button type="button" class="btn btn-primary btn-pill" onclick="openAuthShell('register')">Crear cuenta →</button>
+      `;
+    }
+  }
+
+  const adminNav = document.getElementById('admin-nav-block');
+  if (adminNav) {
+    adminNav.classList.toggle('hidden', !(currentUser && currentUser.role === 'admin'));
+  }
+
+  const footerEl = document.getElementById('sidebar-user-footer');
+  if (footerEl) {
+    if (currentUser) {
+      const initials = currentUser.name
+        .split(/\s+/)
+        .map((p) => p[0])
+        .join('')
+        .slice(0, 2)
+        .toUpperCase();
+      footerEl.innerHTML = `
+        <div class="user-row">
+          <div class="user-avatar">${escapeHtml(initials || 'LC')}</div>
+          <div style="min-width:0;flex:1">
+            <div style="font-size:12.5px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(currentUser.name)}</div>
+            <div style="font-size:10.5px;color:${currentUser.unlimitedFreeAccess ? 'var(--emerald)' : 'var(--graphite-500)'};font-weight:${currentUser.unlimitedFreeAccess ? '600' : '400'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(currentUser.unlimitedFreeAccess ? 'Admin · Acceso Gratis Ilimitado' : currentUser.accountType || 'Usuario individual')}</div>
+          </div>
+          <button type="button" class="btn btn-ghost" style="padding:0;width:28px;height:28px" title="Cerrar sesión" onclick="logoutSession()">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>
+          </button>
+        </div>
+      `;
+    } else {
+      footerEl.innerHTML = `
+        <div class="user-row" style="justify-content:space-between">
+          <div>
+            <div style="font-size:12.5px;font-weight:500">Sesión local</div>
+            <div style="font-size:10.5px;color:var(--graphite-500)">Sin cuenta conectada</div>
+          </div>
+          <button type="button" class="btn btn-outline" style="height:30px;padding:0 10px;font-size:11.5px" onclick="openAuthShell('login')">Acceder</button>
+        </div>
+      `;
+    }
+  }
+}
+
+/* =========================================================
+   SHELL SWITCHING
+   ========================================================= */
+function showPublicShell() {
+  document.getElementById('shell-public').classList.remove('hidden');
+  document.getElementById('shell-panel').classList.add('hidden');
+  document.getElementById('shell-auth').classList.add('hidden');
+  toggleMobileDrawer(false);
+  renderAuthChrome();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
-/* =========================================================
-   UNIVERSAL (?) CONTEXTUAL LEARNING POPUP
-   ========================================================= */
-function openFloatingHelp(btn) {
-  const bubble = document.getElementById('help-floating-bubble');
-  const titleEl = document.getElementById('help-floating-title');
-  const bodyEl = document.getElementById('help-floating-body');
-  if (!bubble || !btn) return;
-
-  if (activeHelpBtn === btn && bubble.classList.contains('open')) {
-    closeFloatingHelp();
-    return;
-  }
-
-  if (activeHelpBtn) activeHelpBtn.classList.remove('active');
-  activeHelpBtn = btn;
-  btn.classList.add('active');
-
-  titleEl.textContent = btn.getAttribute('data-help-title') || 'Explicación sencilla';
-  bodyEl.textContent = btn.getAttribute('data-help') || '';
-  bubble.classList.add('open');
-
-  // Position smartly within viewport so it never clips on mobile or edges
-  const rect = btn.getBoundingClientRect();
-  const bw = bubble.offsetWidth || 300;
-  const bh = bubble.offsetHeight || 120;
-  const margin = 12;
-
-  let left = rect.left + rect.width / 2 - bw / 2;
-  left = Math.max(margin, Math.min(window.innerWidth - bw - margin, left));
-
-  let top = rect.bottom + 10;
-  if (top + bh > window.innerHeight - margin) {
-    top = Math.max(margin, rect.top - bh - 10);
-  }
-
-  bubble.style.left = `${Math.round(left)}px`;
-  bubble.style.top = `${Math.round(top)}px`;
-}
-
-function closeFloatingHelp() {
-  const bubble = document.getElementById('help-floating-bubble');
-  if (bubble) bubble.classList.remove('open');
-  if (activeHelpBtn) {
-    activeHelpBtn.classList.remove('active');
-    activeHelpBtn = null;
+function openPublicSection(targetId) {
+  showPublicShell();
+  if (targetId && targetId !== 'top') {
+    setTimeout(() => {
+      const el = document.getElementById(targetId);
+      if (el) el.scrollIntoView({ behavior: 'smooth' });
+    }, 40);
   }
 }
 
-/* =========================================================
-   3D INTERACTIVE PERSPECTIVE TILT EFFECT
-   ========================================================= */
-function bind3DTiltEffects() {
-  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  document.querySelectorAll('[data-tilt]').forEach((card) => {
-    if (card._tiltBound) return;
-    card._tiltBound = true;
+function openAuthShell(mode = 'login') {
+  authMode = mode;
+  document.getElementById('shell-public').classList.add('hidden');
+  document.getElementById('shell-panel').classList.add('hidden');
+  document.getElementById('shell-auth').classList.remove('hidden');
+  syncAuthFormUi();
+  window.scrollTo({ top: 0 });
+}
 
-    card.addEventListener('pointermove', (e) => {
-      if (e.pointerType === 'touch') return;
-      const rect = card.getBoundingClientRect();
-      const x = e.clientX - rect.left;
-      const y = e.clientY - rect.top;
-      const px = x / rect.width;
-      const py = y / rect.height;
-      const rotY = (px - 0.5) * 7;
-      const rotX = (0.5 - py) * 6;
-      card.style.setProperty('--mx', `${Math.round(px * 100)}%`);
-      card.style.setProperty('--my', `${Math.round(py * 100)}%`);
-      card.style.transform = `perspective(1200px) rotateX(${rotX.toFixed(2)}deg) rotateY(${rotY.toFixed(2)}deg) translateY(-3px)`;
-    });
+function toggleAuthMode() {
+  authMode = authMode === 'login' ? 'register' : 'login';
+  syncAuthFormUi();
+}
 
-    card.addEventListener('pointerleave', () => {
-      card.style.transform = '';
-    });
+function syncAuthFormUi() {
+  const isReg = authMode === 'register';
+  document.getElementById('auth-heading').textContent = isReg ? 'Crea tu cuenta' : 'Bienvenido a LOCALCHECK';
+  document.getElementById('auth-subheading').textContent = isReg
+    ? 'Regístrate para guardar propiedades y pasaportes comerciales'
+    : 'Inicia sesión para acceder a tu espacio de trabajo';
+  document.getElementById('auth-name-wrap').classList.toggle('hidden', !isReg);
+  document.getElementById('auth-submit-btn').textContent = isReg ? 'Crear cuenta' : 'Iniciar sesión';
+  document.getElementById('auth-switch-label').textContent = isReg
+    ? '¿Ya tienes una cuenta?'
+    : '¿No tienes cuenta todavía?';
+  document.getElementById('auth-switch-btn').textContent = isReg ? 'Iniciar sesión' : 'Crear cuenta';
+}
+
+function openWorkspace(page = 'resumen') {
+  currentPanelPage = page;
+  document.getElementById('shell-public').classList.add('hidden');
+  document.getElementById('shell-auth').classList.add('hidden');
+  document.getElementById('shell-panel').classList.remove('hidden');
+  toggleMobileDrawer(false);
+
+  document.querySelectorAll('.sidebar-link[data-panel]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.panel === page);
   });
-}
-
-/* =========================================================
-   BOOTSTRAP & RENDERING
-   ========================================================= */
-async function loadBootstrap() {
-  loadLocalState();
-  updatePassportCounters();
-
-  const res = await fetch('/api/bootstrap');
-  const data = await res.json();
-  if (!data.ok) throw new Error('No se pudo cargar la configuración inicial.');
-  BOOT = data;
-
-  renderCompetitiveMatrix();
-  renderPricing();
-  populateEvaluatorControls();
-  populateComparatorControls();
-  renderPassportsWorkspace();
-  populateWhiteLabelForm();
-  renderOfficialMunicipalLinks();
-  bind3DTiltEffects();
-}
-
-function renderCompetitiveMatrix() {
-  const tbody = document.getElementById('competitive-matrix-body');
-  if (!tbody) return;
-  tbody.innerHTML = (BOOT.competitiveMatrix || [])
-    .map(
-      (row) => `
-      <tr>
-        <td style="color:var(--ink-500)">${escapeHtml(row.traditional)}</td>
-        <td><strong style="color:var(--ink-900)">✓ ${escapeHtml(row.localcheck)}</strong></td>
-      </tr>`
-    )
-    .join('');
-}
-
-function renderPricing() {
-  const grid = document.getElementById('pricing-grid');
-  if (!grid) return;
-  grid.innerHTML = (BOOT.pricingPlans || [])
-    .map(
-      (plan) => `
-      <article class="price-card tilt-3d ${plan.highlighted ? 'featured' : ''}" data-tilt>
-        <div>
-          ${plan.badge ? `<span class="price-badge">${escapeHtml(plan.badge)}</span>` : ''}
-          <h3 style="margin:4px 0 6px;font-size:19px;display:flex;align-items:center;justify-content:space-between">
-            <span>${escapeHtml(plan.name)}</span>
-            <button type="button" class="help-q" data-help-title="${escapeHtml(plan.name)}" data-help="Ideal para: ${escapeHtml(plan.target)}. Modalidad: ${escapeHtml(plan.cadence)}.">?</button>
-          </h3>
-          <div class="price-target" style="font-size:12.8px;color:var(--ink-500)">${escapeHtml(plan.target)}</div>
-          <div class="price-amount">${escapeHtml(plan.priceFormatted)}</div>
-          <div class="price-cadence">${escapeHtml(plan.cadence)}</div>
-          <ul class="price-features">
-            ${plan.features.map((f) => `<li>${escapeHtml(f)}</li>`).join('')}
-          </ul>
-        </div>
-        <button
-          type="button"
-          class="btn ${plan.highlighted ? 'btn-primary' : 'btn-outline'}"
-          onclick="startFromPlan('${escapeHtml(plan.id)}', '${escapeHtml(plan.name)}')"
-        >
-          Probar con mi local ahora →
-        </button>
-      </article>`
-    )
-    .join('');
-}
-
-function startFromPlan(planId, planName) {
-  if (planId === 'comparador_10') {
-    switchTab('comparador');
-  } else {
-    switchTab('evaluador');
-  }
-  showToast(`Seleccionaste "${planName}". Ingresa los datos reales de tu local para comenzar.`);
-}
-
-function renderOfficialMunicipalLinks() {
-  const box = document.getElementById('official-communes-links');
-  if (!box || !BOOT) return;
-  box.innerHTML = BOOT.communes
-    .map(
-      (c) => `
-      <a class="btn btn-outline btn-sm" href="${escapeHtml(c.prcPortal || c.domPortal)}" target="_blank" rel="noopener">
-        Municipalidad de ${escapeHtml(c.name)} ↗
-      </a>`
-    )
-    .join('');
-}
-
-/* =========================================================
-   MAP & REAL ADDRESS GEOCODING (OPENSTREETMAP CHILE)
-   ========================================================= */
-function initMapIfNeeded() {
-  if (leafletMap || typeof L === 'undefined' || !BOOT) return;
-  const first = BOOT.communes[0];
-  leafletMap = L.map('santiago-map').setView([first.center.lat, first.center.lng], 13);
-  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    maxZoom: 19,
-    attribution: '© OpenStreetMap'
-  }).addTo(leafletMap);
-
-  mapMarker = L.marker([first.center.lat, first.center.lng]).addTo(leafletMap);
-
-  leafletMap.on('click', (ev) => {
-    const { lat, lng } = ev.latlng;
-    currentPinnedCoords = { lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) };
-    mapMarker.setLatLng([lat, lng]);
-
-    let best = BOOT.communes[0];
-    let minD = Infinity;
-    BOOT.communes.forEach((c) => {
-      const d = Math.hypot(c.center.lat - lat, c.center.lng - lng);
-      if (d < minD) {
-        minD = d;
-        best = c;
-      }
-    });
-    document.getElementById('ev-commune').value = best.id;
-    showToast(`Ubicación marcada en ${best.name}.`);
+  document.querySelectorAll('.mbn-item[data-mbn]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.mbn === page);
   });
+
+  renderAuthChrome();
+  renderCurrentPanelPage();
+  window.scrollTo({ top: 0 });
 }
 
-function onCommuneChange() {
-  const id = document.getElementById('ev-commune').value;
-  const c = BOOT.communes.find((x) => x.id === id);
-  currentPinnedCoords = null;
-  if (c && leafletMap) {
-    leafletMap.setView([c.center.lat, c.center.lng], 14);
-    if (mapMarker) mapMarker.setLatLng([c.center.lat, c.center.lng]);
-  }
-}
-
-async function geocodeAddressOnMap() {
-  initMapIfNeeded();
-  const address = document.getElementById('ev-address').value.trim();
-  const communeId = document.getElementById('ev-commune').value;
-  const commune = BOOT.communes.find((x) => x.id === communeId) || BOOT.communes[0];
-  if (address.length < 4) {
-    showToast('Escribe primero la calle y número del local para buscarlo en el mapa.');
-    return;
-  }
-  try {
-    const q = encodeURIComponent(`${address}, ${commune.name}, Santiago, Chile`);
-    const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=cl&q=${q}`);
-    const results = await res.json();
-    if (Array.isArray(results) && results.length > 0) {
-      const lat = Number(results[0].lat);
-      const lon = Number(results[0].lon);
-      currentPinnedCoords = { lat, lng: lon };
-      if (leafletMap) {
-        leafletMap.setView([lat, lon], 16);
-        if (mapMarker) mapMarker.setLatLng([lat, lon]);
-      }
-      showToast(`Dirección ubicada en el mapa de ${commune.name}.`);
-    } else {
-      showToast('No encontramos el punto exacto por texto; puedes tocar el mapa directamente para marcarlo.');
-    }
-  } catch (_) {
-    showToast('Puedes tocar directamente el mapa para ajustar el punto exacto del local.');
-  }
+function toggleMobileDrawer(open) {
+  document.body.classList.toggle('mobile-drawer-open', Boolean(open));
+  const closeBtn = document.getElementById('mobile-drawer-close');
+  if (closeBtn) closeBtn.classList.toggle('hidden', !open);
 }
 
 /* =========================================================
-   STEP 1: EVALUATOR
+   AUTH HANDLERS (GOOGLE OAUTH, APPLE SIGN-IN & EMAIL)
    ========================================================= */
-function populateEvaluatorControls() {
-  const sel = document.getElementById('ev-commune');
-  sel.innerHTML = BOOT.communes
-    .map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`)
-    .join('');
-
-  const actContainer = document.getElementById('ev-activities-list');
-  const rows = [];
-  BOOT.categories.forEach((cat) => {
-    cat.activities.forEach((act, idx) => {
-      const defaultChecked = cat.id === 'gastronomia' && idx === 0 ? 'checked' : '';
-      rows.push(`
-        <div class="giro-option">
-          <label style="display:flex;align-items:center;cursor:pointer;flex:1;margin:0">
-            <input type="checkbox" name="ev-activity" value="${escapeHtml(act.id)}" ${defaultChecked} />
-            <span>
-              <strong>${escapeHtml(act.name)}</strong>
-              <span style="display:block;font-size:11.5px;color:var(--ink-500)">${escapeHtml(cat.name)}</span>
-            </span>
-          </label>
-          <button
-            type="button"
-            class="help-q"
-            data-help-title="${escapeHtml(act.name)}"
-            data-help="${escapeHtml(act.plainDescription || 'Revisa los permisos municipales y sanitarios requeridos para abrir este rubro.')} Tamaño habitual sugerido: desde ${escapeHtml(act.minRecommendedAreaM2 || 25)} m²."
-          >?</button>
-        </div>
-      `);
-    });
-  });
-  actContainer.innerHTML = rows.join('');
-}
-
-async function submitEvaluation(event) {
-  event.preventDefault();
-  const checked = Array.from(document.querySelectorAll('input[name="ev-activity"]:checked')).map(
-    (el) => el.value
-  );
-  if (checked.length === 0) {
-    showToast('Marca al menos un tipo de negocio que quieras evaluar.');
-    return;
-  }
-
-  const address = document.getElementById('ev-address').value.trim();
-  const areaVal = Number(document.getElementById('ev-area').value) || 0;
-  const copVal = document.getElementById('ev-copropiedad').value;
-
+async function submitEmailAuth(e) {
+  e.preventDefault();
+  const endpoint = authMode === 'register' ? '/api/auth/register' : '/api/auth/login';
   const payload = {
-    communeId: document.getElementById('ev-commune').value,
-    address,
-    areaM2: areaVal,
-    rolSii: document.getElementById('ev-rol').value.trim(),
-    activityIds: checked,
-    cipStatus: document.getElementById('ev-cip').value,
-    cipNumber: document.getElementById('ev-cip-num').value.trim(),
-    recepcionStatus: document.getElementById('ev-recepcion').value,
-    isCopropiedad: copVal !== 'no_aplica',
-    copropiedadStatus: copVal,
-    extractionDuctStatus: document.getElementById('ev-ducto').value,
-    universalAccessStatus: document.getElementById('ev-accesibilidad').value,
-    isPatrimonial: document.getElementById('ev-patrimonial').checked,
-    lat: currentPinnedCoords ? currentPinnedCoords.lat : undefined,
-    lng: currentPinnedCoords ? currentPinnedCoords.lng : undefined
+    name: document.getElementById('auth-name').value.trim(),
+    email: document.getElementById('auth-email').value.trim(),
+    password: document.getElementById('auth-password').value
   };
-
-  const btn = document.getElementById('ev-submit-btn');
-  btn.disabled = true;
-  btn.textContent = 'Analizando antecedentes de tu propiedad...';
-
   try {
-    const res = await fetch('/api/evaluations', {
+    const res = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
     const out = await res.json();
-    if (!out.ok) throw new Error(out.error || 'No se pudo evaluar el local.');
-
-    const passport = out.passport;
-    // Upsert by same commune + address in user's private local list
-    const existingIdx = savedPassports.findIndex(
-      (p) =>
-        p.property.communeId === passport.property.communeId &&
-        p.property.address.toLowerCase() === passport.property.address.toLowerCase()
-    );
-    if (existingIdx >= 0) {
-      savedPassports[existingIdx] = passport;
-    } else {
-      savedPassports.unshift(passport);
-    }
-    selectedPassportId = passport.id;
-    persistPassports();
-
-    renderEvaluationOutput(out.evaluation, passport);
-    showToast('Diagnóstico listo y guardado en tu carpeta "Mis locales".');
+    if (!out.ok) throw new Error(out.error || 'No se pudo autenticar.');
+    completeLoginSession(out.user, out.token);
   } catch (err) {
     showToast(err.message);
-  } finally {
-    btn.disabled = false;
-    btn.textContent = 'Obtener diagnóstico claro y guardar en Mis Locales';
   }
 }
 
-function renderEvaluationOutput(ev, passport) {
-  const container = document.getElementById('eval-result-container');
-  const communeObj = BOOT.communes.find((c) => c.id === ev.property.communeId) || BOOT.communes[0];
+function triggerGoogleLogin() {
+  const clientId = AUTH_CFG?.googleClientId;
+  if (!window.google?.accounts?.oauth2 || !clientId) {
+    showToast('Cargando módulo de Google OAuth. Intenta de nuevo en un segundo o ingresa con tu correo.');
+    return;
+  }
+  const tokenClient = window.google.accounts.oauth2.initTokenClient({
+    client_id: clientId,
+    scope: 'openid email profile',
+    callback: async (resp) => {
+      if (resp.error || !resp.access_token) {
+        showToast('Inicio con Google cancelado.');
+        return;
+      }
+      try {
+        const r = await fetch('/api/auth/google', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ accessToken: resp.access_token })
+        });
+        const out = await r.json();
+        if (!out.ok) throw new Error(out.error || 'No se pudo validar sesión con Google.');
+        completeLoginSession(out.user, out.token);
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+  });
+  tokenClient.requestAccessToken({ prompt: 'select_account' });
+}
 
-  const activitiesHtml = (ev.activityResults || [])
-    .map((act) => {
-      const findingsHtml = (act.findings || [])
-        .map(
-          (f) => `
-          <div class="evidence-item">
-            <strong>${escapeHtml(f.dimension)} — ${escapeHtml(f.result)}</strong><br>
-            ${escapeHtml(f.evidence)}
-            <span class="evidence-cite">Referencia: ${escapeHtml(f.source)}</span>
-          </div>`
-        )
-        .join('');
+function triggerAppleLogin() {
+  if (!AUTH_CFG?.appleWebEnabled || !AUTH_CFG?.appleClientId) {
+    showToast('Sign in with Apple está activo de forma nativa en iPhone/iOS. En web puedes ingresar con Google o tu correo.');
+    return;
+  }
+  const params = new URLSearchParams({
+    client_id: AUTH_CFG.appleClientId,
+    redirect_uri: AUTH_CFG.appleRedirectUri,
+    response_type: 'code id_token',
+    response_mode: 'form_post',
+    scope: 'name email'
+  });
+  window.open(`https://appleid.apple.com/auth/authorize?${params.toString()}`, 'apple_oauth', 'width=520,height=640');
+}
 
-      const restrictionsHtml = (act.restrictions || []).length
-        ? `<ul style="margin:6px 0 12px;padding-left:18px;font-size:13px">
-            ${act.restrictions
-              .map(
-                (r) =>
-                  `<li style="margin-bottom:6px"><strong>${escapeHtml(r.title)}:</strong> ${escapeHtml(r.detail)} <span style="color:var(--ink-500)">(${escapeHtml(r.source)})</span></li>`
-              )
-              .join('')}
-           </ul>`
-        : `<div style="background:var(--ok-bg);color:var(--ok-fg);padding:10px 12px;border-radius:10px;font-size:13px;margin-bottom:12px">No aparecen bloqueos directos en los antecedentes que indicaste para este rubro.</div>`;
+window.addEventListener('message', (ev) => {
+  if (ev.data && ev.data.type === 'localcheck_apple_auth' && ev.data.ok) {
+    completeLoginSession(ev.data.user, ev.data.token);
+  }
+});
 
-      const permitsHtml = [...(act.municipalRequirements || []), ...(act.sectorialPermits || [])]
-        .map(
-          (p) =>
-            `<li style="margin-bottom:6px"><strong>${escapeHtml(p.authority)}:</strong> ${escapeHtml(p.requirement || p.permit)}. ${p.detail ? `<span style="color:var(--ink-500)">${escapeHtml(p.detail)}</span>` : ''}</li>`
-        )
-        .join('');
+function completeLoginSession(user, token) {
+  currentUser = user;
+  authToken = token;
+  try {
+    localStorage.setItem(KEYS.TOKEN, token);
+    localStorage.setItem(KEYS.USER, JSON.stringify(user));
+  } catch {}
+  loadUserWorkspaceData();
+  showToast(`Sesión iniciada: ${user.name}`);
+  openWorkspace('resumen');
+}
 
-      return `
-        <div class="result-activity-box">
-          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:8px">
-            <div>
-              <span style="font-size:11.5px;font-weight:800;color:var(--gold-700);text-transform:uppercase">${escapeHtml(act.categoryName)} · Trámites habituales: ${escapeHtml(act.typicalApprovalDays)}</span>
-              <h3 style="margin:3px 0;font-size:18px">${escapeHtml(act.activityName)}</h3>
-            </div>
-            <span class="status-badge status-${escapeHtml(act.status)}">${escapeHtml(act.statusLabel)}</span>
-          </div>
-          <p style="font-size:13.6px;background:var(--surface-50);padding:11px 14px;border-radius:11px;margin:8px 0 14px;font-weight:600">${escapeHtml(act.summary)}</p>
+function logoutSession() {
+  currentUser = null;
+  authToken = null;
+  try {
+    localStorage.removeItem(KEYS.TOKEN);
+    localStorage.removeItem(KEYS.USER);
+  } catch {}
+  loadUserWorkspaceData();
+  showToast('Sesión cerrada.');
+  showPublicShell();
+}
 
-          <h4 style="font-size:12px;text-transform:uppercase;color:var(--ink-700);margin:10px 0 6px">Qué revisamos en tus documentos</h4>
-          ${findingsHtml}
+/* =========================================================
+   PUBLIC LANDING BINDINGS
+   ========================================================= */
+function renderPublicShellData() {
+  const qCommune = document.getElementById('quick-commune');
+  if (qCommune && BOOT) {
+    qCommune.innerHTML = renderGroupedCommuneOptions('providencia');
+  }
 
-          <h4 style="font-size:12px;text-transform:uppercase;color:var(--ink-700);margin:12px 0 6px">Obstáculos o cuidados a resolver antes de firmar</h4>
-          ${restrictionsHtml}
+  const grid = document.getElementById('pub-pricing-grid');
+  if (grid && BOOT) {
+    grid.innerHTML = BOOT.pricingPlans.map((p) => renderPlanCardHtml(p)).join('');
+  }
 
-          <h4 style="font-size:12px;text-transform:uppercase;color:var(--ink-700);margin:12px 0 6px">Permisos que necesitarás para abrir legalmente</h4>
-          <ul style="margin:0;padding-left:18px;font-size:13px">${permitsHtml}</ul>
+  renderIsoCommunesChart();
+  renderPublicGlossary();
+  initHero3DScene();
+  init3DInteractions();
+}
+
+function renderPlanCardHtml(p) {
+  const dark = Boolean(p.highlighted);
+  return `
+    <div class="card-lg card-hover tilt-3d ${dark ? 'tilt-3d-dark' : ''}" style="display:flex;flex-direction:column;justify-content:space-between;${dark ? 'background:linear-gradient(155deg,#18181b 0%,#1e293b 100%);color:#fff;border-color:#334155' : ''}">
+      <div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+          <span class="eyebrow" style="${dark ? 'color:rgba(255,255,255,0.6)' : ''}">${escapeHtml(p.tag)}</span>
+          ${p.badge ? `<span style="font-family:var(--font-mono);font-size:9px;letter-spacing:0.14em;padding:3px 8px;border-radius:999px;background:#fff;color:var(--graphite-900)">${escapeHtml(p.badge)}</span>` : ''}
         </div>
+        <h3 style="font-family:var(--font-heading);font-size:19px;font-weight:500;margin:0 0 6px">${escapeHtml(p.name)}</h3>
+        <div style="font-family:var(--font-heading);font-size:28px;font-weight:300;letter-spacing:-0.03em;margin:10px 0">${escapeHtml(p.priceFormatted)}</div>
+        <p style="font-size:12.5px;${dark ? 'color:rgba(255,255,255,0.68)' : 'color:var(--graphite-500)'};margin:0 0 16px">${escapeHtml(p.target)}</p>
+        <ul style="margin:0 0 22px;padding-left:18px;font-size:12.5px;${dark ? 'color:rgba(255,255,255,0.86)' : 'color:var(--graphite-700)'}">
+          ${p.features.map((f) => `<li style="margin-bottom:6px">${escapeHtml(f)}</li>`).join('')}
+        </ul>
+      </div>
+      <button type="button" class="btn ${dark ? 'btn-white' : 'btn-outline'}" style="width:100%" onclick="selectSubscriptionPlan('${escapeHtml(p.name)}')">
+        Solicitar plan →
+      </button>
+    </div>
+  `;
+}
+
+function startFromQuickBar(e) {
+  e.preventDefault();
+  const addr = document.getElementById('quick-address').value.trim();
+  const commId = document.getElementById('quick-commune').value;
+  const commObj = BOOT?.communes?.find((c) => c.id === commId);
+  if (!addr) {
+    // Si aún no arrienda local, ir directo a Carpeta de Patente solo con comuna
+    if (commObj) {
+      carpetaState.region = commObj.region;
+      carpetaState.communeId = commObj.id;
+    }
+    carpetaState.address = '';
+    carpetaState.occupancyType = 'sin_local_aun';
+    openWorkspace('carpeta');
+    loadPatentFolderRequirements();
+    return;
+  }
+  wizard = createInitialWizardState();
+  wizard.street = addr;
+  if (commObj) {
+    wizard.communeId = commObj.id;
+    wizard.region = commObj.region;
+  }
+  openWorkspace('nueva');
+}
+
+/* =========================================================
+   PANEL ROUTER & PAGES (/panel/*)
+   ========================================================= */
+function renderCurrentPanelPage() {
+  const root = document.getElementById('panel-dynamic-root');
+  if (!root || !BOOT) return;
+
+  root.classList.remove('panel-enter');
+  void root.offsetWidth;
+  root.classList.add('panel-enter');
+
+  switch (currentPanelPage) {
+    case 'resumen':
+      root.innerHTML = renderResumenPage();
+      break;
+    case 'nueva':
+      root.innerHTML = renderNuevaEvaluacionWizard();
+      break;
+    case 'carpeta':
+      root.innerHTML = renderCarpetaPatentePage();
+      break;
+    case 'emprende':
+      root.innerHTML = renderEmprendePage();
+      break;
+    case 'permisos':
+      root.innerHTML = renderPermisosPage();
+      break;
+    case 'resultado':
+      root.innerHTML = renderResultadoPage();
+      break;
+    case 'propiedades':
+      root.innerHTML = renderPropiedadesPage();
+      break;
+    case 'propiedad_detalle':
+      root.innerHTML = renderPropiedadDetallePage();
+      break;
+    case 'pasaportes':
+      root.innerHTML = renderPasaportesPage();
+      break;
+    case 'comparador':
+      root.innerHTML = renderComparadorPage();
+      break;
+    case 'informes':
+      root.innerHTML = renderInformesPage();
+      break;
+    case 'suscripcion':
+      root.innerHTML = renderSuscripcionPage();
+      break;
+    case 'configuracion':
+      root.innerHTML = renderConfiguracionPage();
+      break;
+    case 'glosario':
+      root.innerHTML = renderPanelGlossaryPage();
+      break;
+    case 'admin':
+      root.innerHTML = renderAdminPage();
+      break;
+    default:
+      root.innerHTML = renderResumenPage();
+  }
+}
+
+/* B1: /panel — RESUMEN */
+function renderResumenPage() {
+  const firstName = currentUser ? currentUser.name.split(' ')[0] : 'Visitante';
+  const totalEvaluations = userProperties.reduce((acc, p) => acc + (p.activityResults?.length || 1), 0);
+  const totalProps = userProperties.length;
+  const pendingCount = userProperties.filter((p) => p.overallStatus === 'INSUFICIENTE' || p.overallStatus === 'CONDICIONADO').length;
+
+  const statusCounts = { FAVORABLE: 0, CONDICIONADO: 0, INCOMPATIBLE: 0, INSUFICIENTE: 0 };
+  userProperties.forEach((p) => {
+    statusCounts[p.overallStatus] = (statusCounts[p.overallStatus] || 0) + 1;
+  });
+
+  const months = ['jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+  const currentMonthCount = totalEvaluations;
+  const barsSvg = months
+    .map((m, idx) => {
+      const val = idx === 5 ? currentMonthCount : 0;
+      const h = val > 0 ? Math.min(110, 28 + val * 18) : 6;
+      const x = 38 + idx * 82;
+      const y = 140 - h;
+      const fillTop = val > 0 ? 'url(#barGradActive)' : '#E4E4E7';
+      const fillSide = val > 0 ? '#1E3A8A' : '#D4D4D8';
+      const fillCap = val > 0 ? '#60A5FA' : '#F4F4F5';
+      return `
+        <g>
+          <polygon points="${x + 32},${y} ${x + 40},${y - 6} ${x + 40},${140 - 6} ${x + 32},140" fill="${fillSide}"></polygon>
+          <polygon points="${x},${y} ${x + 8},${y - 6} ${x + 40},${y - 6} ${x + 32},${y}" fill="${fillCap}"></polygon>
+          <rect x="${x}" y="${y}" width="32" height="${h}" rx="3" fill="${fillTop}"></rect>
+          <text x="${x + 18}" y="164" text-anchor="middle" fill="#71717A" font-size="10.5" font-family="JetBrains Mono, monospace">${m}</text>
+        </g>
       `;
     })
     .join('');
 
-  const missingHtml = (ev.consolidatedMissingDocs || []).length
-    ? `<ul style="margin:8px 0 0;padding-left:18px;font-size:13.2px">
-        ${ev.consolidatedMissingDocs
-          .map(
-            (m) =>
-              `<li style="margin-bottom:6px"><strong>[${escapeHtml(m.priority)}]</strong> ${escapeHtml(m.doc)} — <span style="color:var(--ink-500)">${escapeHtml(m.owner)}</span></li>`
-          )
-          .join('')}
-       </ul>`
-    : `<p style="margin:0;color:var(--ok-fg);font-size:13.2px;font-weight:700">Declaraste contar con los documentos municipales principales del inmueble.</p>`;
-
-  container.innerHTML = `
-    <div class="card">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap;border-bottom:1px solid var(--border-light);padding-bottom:16px;margin-bottom:16px">
-        <div>
-          <span style="font-size:11.5px;font-weight:900;color:var(--gold-700);text-transform:uppercase">Diagnóstico del Local · ${escapeHtml(ev.property.communeName)}</span>
-          <h2 style="margin:4px 0;font-size:24px">${escapeHtml(ev.property.address)}</h2>
-          <div style="font-size:13px;color:var(--ink-500)">${ev.property.areaM2 ? `${escapeHtml(ev.property.areaM2)} m² · ` : ''}Rol: ${escapeHtml(ev.property.rolSii)}</div>
-        </div>
-        <div style="display:flex;flex-direction:column;align-items:flex-end;gap:9px">
-          <span class="status-badge status-${escapeHtml(ev.overallStatus)}">${escapeHtml(ev.overallStatusLabel)}</span>
-          <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <a class="btn btn-outline btn-sm" href="${escapeHtml(communeObj.domPortal)}" target="_blank" rel="noopener">
-              Ir a Municipalidad de ${escapeHtml(ev.property.communeName)} ↗
-            </a>
-            ${
-              passport
-                ? `<button type="button" class="btn btn-primary btn-sm" onclick="openPrintablePdf('${escapeHtml(passport.id)}')">
-                     Descargar / Imprimir PDF
-                   </button>`
-                : ''
-            }
+  const ringCircumference = 2 * Math.PI * 38;
+  const favPct = totalProps ? Math.round((statusCounts.FAVORABLE / totalProps) * 100) : 0;
+  const ringOffset = ringCircumference * (1 - favPct / 100);
+  const distHtml =
+    totalProps === 0
+      ? `
+        <div style="display:flex;align-items:center;gap:18px;padding:18px 4px">
+          <svg width="92" height="92" viewBox="0 0 92 92" style="flex-shrink:0">
+            <circle cx="46" cy="46" r="38" fill="none" stroke="#F4F4F5" stroke-width="8"/>
+            <circle cx="46" cy="46" r="38" fill="none" stroke="#2563EB" stroke-opacity="0.28" stroke-width="8" stroke-dasharray="14 8"/>
+            <text x="46" y="49" text-anchor="middle" fill="#18181B" font-family="JetBrains Mono, monospace" font-size="13" font-weight="600">0</text>
+          </svg>
+          <div style="font-size:12.5px;color:var(--graphite-500);line-height:1.5">
+            <strong style="display:block;color:var(--graphite-900);margin-bottom:3px">Listo para diagnosticar</strong>
+            Tus evaluaciones se clasificarán automáticamente en Favorable, Condicionado, Incompatible o Insuficiente.
           </div>
+        </div>`
+      : `
+        <div style="display:flex;align-items:center;gap:16px;margin-bottom:14px">
+          <svg width="86" height="86" viewBox="0 0 92 92" style="flex-shrink:0;transform:rotate(-90deg)">
+            <circle cx="46" cy="46" r="38" fill="none" stroke="#F4F4F5" stroke-width="8"/>
+            <circle cx="46" cy="46" r="38" fill="none" stroke="#10B981" stroke-width="8" stroke-linecap="round" stroke-dasharray="${ringCircumference.toFixed(1)}" stroke-dashoffset="${ringOffset.toFixed(1)}"/>
+          </svg>
+          <div>
+            <div style="font-family:var(--font-heading);font-size:22px;font-weight:400;line-height:1">${favPct}%</div>
+            <div style="font-size:11.5px;color:var(--graphite-500);margin-top:3px">Favorables sobre ${totalProps} inmuebles</div>
+          </div>
+        </div>` +
+        [
+          ['Favorable', statusCounts.FAVORABLE, '#10B981'],
+          ['Condicionado', statusCounts.CONDICIONADO, '#F59E0B'],
+          ['Información insuficiente', statusCounts.INSUFICIENTE, '#2563EB'],
+          ['Incompatibilidad', statusCounts.INCOMPATIBLE, '#E11D48']
+        ]
+          .map(([lbl, cnt, col]) => {
+            const pct = Math.round((cnt / Math.max(1, totalProps)) * 100);
+            return `
+              <div style="margin-bottom:10px">
+                <div style="display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:4px">
+                  <span>${lbl}</span><span style="color:var(--graphite-500)">${cnt} (${pct}%)</span>
+                </div>
+                <div style="height:6px;background:var(--secondary);border-radius:999px;overflow:hidden">
+                  <div style="height:100%;width:${pct}%;background:${col};border-radius:999px;transition:width 0.5s ease"></div>
+                </div>
+              </div>`;
+          })
+          .join('');
+
+  const recentListHtml =
+    totalProps === 0
+      ? `
+      <div style="padding:44px 20px;text-align:center">
+        <div style="font-size:18px;color:var(--graphite-400)">✦</div>
+        <div style="font-family:var(--font-heading);font-size:14.5px;font-weight:500;margin:8px 0 4px">Aún no has realizado evaluaciones.</div>
+        <div style="font-size:12px;color:var(--graphite-500);margin-bottom:16px">Inicia el asistente de 6 etapas para crear tu primer expediente.</div>
+        <button type="button" class="btn btn-primary" onclick="startFreshWizard()">Crear la primera →</button>
+      </div>`
+      : userProperties
+          .slice(0, 4)
+          .map(
+            (p) => `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 20px;border-bottom:1px solid var(--border);cursor:pointer" onclick="openEvaluationDetail('${escapeHtml(p.id)}')">
+            <div>
+              <div style="font-weight:500;font-size:13px">${escapeHtml(p.activityResults?.[0]?.activityName || 'Evaluación')}</div>
+              <div style="font-size:11.5px;color:var(--graphite-500)">${escapeHtml(p.property.address)}, ${escapeHtml(p.property.communeName)}</div>
+            </div>
+            ${statusPillHtml(p.overallStatus, p.overallStatusShort)}
+          </div>`
+          )
+          .join('');
+
+  const recentPropsHtml =
+    totalProps === 0
+      ? `<div style="padding:26px 20px;text-align:center;font-size:12.5px;color:var(--graphite-500)">Sin propiedades registradas.</div>`
+      : userProperties
+          .slice(0, 3)
+          .map(
+            (p) => `
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:11px 20px;border-bottom:1px solid var(--border);cursor:pointer" onclick="openPropertyDetail('${escapeHtml(p.id)}')">
+            <div style="font-size:12.5px"><strong>${escapeHtml(p.property.address)}</strong><span style="color:var(--graphite-500)"> · ${escapeHtml(p.property.communeName)}</span></div>
+            <span style="font-family:var(--font-mono);font-size:10px;color:var(--graphite-500)">${escapeHtml(p.brokerCode)}</span>
+          </div>`
+          )
+          .join('');
+
+  return `
+    <div class="page-header">
+      <div>
+        <div class="eyebrow">INICIO · TU VIAJE EN PIRÁMIDE</div>
+        <h1 class="h-panel">Hola, ${escapeHtml(firstName)}.</h1>
+        <p class="page-header-desc">Avanza escalón por escalón desde evaluar tu local hasta armar tu carpeta de patente, iniciar actividades en el SII y abrir legalmente en cualquiera de las 346 comunas de Chile.</p>
+      </div>
+      <button type="button" class="btn btn-primary" onclick="startFreshWizard()">+ Evaluar un local</button>
+    </div>
+
+    <!-- PIRÁMIDE INTERACTIVA DE 4 ESCALONES (DE MENOR A MAYOR) -->
+    <div class="card-lg" style="margin-bottom:20px;background:var(--muted)">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:6px">
+        <div>
+          <div class="eyebrow" style="color:var(--cobalt)">RUTA GUIADA EN PIRÁMIDE</div>
+          <strong style="font-family:var(--font-heading);font-size:16.5px">Elige tu escalón actual y sube paso a paso</strong>
         </div>
+        <span class="status-pill st-FAVORABLE">346 comunas · Fuentes verificadas a diario</span>
+      </div>
+      <div class="pyramid-stack">
+        <button type="button" class="pyramid-tier tier-top" style="--tier-w:72%;--tier-c:var(--emerald-bright)" onclick="openWorkspace('permisos')">
+          <div>
+            <span class="pyramid-step-badge">ESCALÓN 4 · CIMA</span>
+            <strong style="display:block;font-size:15px;margin-top:4px;color:#fff">Patentes, SEREMI, SEC y Apertura</strong>
+            <span style="font-size:12px;color:rgba(255,255,255,0.72)">Tramitación final de patente municipal, permisos sanitarios, boleta electrónica y marca INAPI.</span>
+          </div>
+          <span class="btn btn-white" style="height:32px;padding:0 12px;font-size:12px">Entrar →</span>
+        </button>
+
+        <button type="button" class="pyramid-tier" style="--tier-w:82%;--tier-c:var(--indigo)" onclick="openWorkspace('emprende')">
+          <div>
+            <span class="pyramid-step-badge" style="background:var(--indigo-soft);color:var(--indigo)">ESCALÓN 3</span>
+            <strong style="display:block;font-size:14.5px;margin-top:4px">Inicio de Actividades SII y Clave Tributaria</strong>
+            <span style="font-size:12px;color:var(--graphite-500)">Autollenado desde tus archivos, recomendación de categoría SII y trámite guiado.</span>
+          </div>
+          <span class="btn btn-outline" style="height:32px;padding:0 12px;font-size:12px">Entrar →</span>
+        </button>
+
+        <button type="button" class="pyramid-tier" style="--tier-w:91%;--tier-c:var(--emerald)" onclick="openWorkspace('carpeta')">
+          <div>
+            <span class="pyramid-step-badge" style="background:var(--emerald-soft);color:#065f46">ESCALÓN 2</span>
+            <strong style="display:block;font-size:14.5px;margin-top:4px">Carpeta de Requisitos para Patente (1 a 1)</strong>
+            <span style="font-size:12px;color:var(--graphite-500)">Ingresa tu comuna o dirección + patente: revisa los requisitos exactos, sube lo que tienes y verifica si calificas.</span>
+          </div>
+          <span class="btn btn-outline" style="height:32px;padding:0 12px;font-size:12px">Armar carpeta →</span>
+        </button>
+
+        <button type="button" class="pyramid-tier" style="--tier-w:100%;--tier-c:var(--cobalt)" onclick="startFreshWizard()">
+          <div>
+            <span class="pyramid-step-badge" style="background:var(--cobalt-soft);color:var(--cobalt)">ESCALÓN 1 · BASE</span>
+            <strong style="display:block;font-size:14.5px;margin-top:4px">Evaluar Factibilidad del Local + Pasaporte Comercial</strong>
+            <span style="font-size:12px;color:var(--graphite-500)">Revisa si tu negocio se puede instalar en una dirección antes de firmar arriendo.</span>
+          </div>
+          <span class="btn btn-primary" style="height:32px;padding:0 12px;font-size:12px">Empezar →</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="grid-4" style="margin-bottom:18px">
+      <div class="kpi-card" style="--kpi-accent:var(--cobalt)">
+        <div class="kpi-top"><span class="eyebrow">EVALUACIONES</span><span class="kpi-icon" style="background:var(--cobalt-soft);color:var(--cobalt)">▤</span></div>
+        <div class="kpi-number">${totalEvaluations}</div>
+        <div class="kpi-sub">Total registradas</div>
+      </div>
+      <div class="kpi-card" style="--kpi-accent:var(--indigo)">
+        <div class="kpi-top"><span class="eyebrow">PROPIEDADES</span><span class="kpi-icon" style="background:var(--indigo-soft);color:var(--indigo)">⌂</span></div>
+        <div class="kpi-number">${totalProps}</div>
+        <div class="kpi-sub">Inmuebles analizados</div>
+      </div>
+      <div class="kpi-card" style="--kpi-accent:var(--emerald)">
+        <div class="kpi-top"><span class="eyebrow">PASAPORTES</span><span class="kpi-icon" style="background:var(--emerald-soft);color:var(--emerald)">❐</span></div>
+        <div class="kpi-number">${totalProps}</div>
+        <div class="kpi-sub">Expedientes creados</div>
+      </div>
+      <div class="kpi-card" style="--kpi-accent:var(--amber)">
+        <div class="kpi-top"><span class="eyebrow">PENDIENTES</span><span class="kpi-icon" style="background:rgba(217,119,6,0.12);color:var(--amber)">◷</span></div>
+        <div class="kpi-number">${pendingCount}</div>
+        <div class="kpi-sub">Con documentos por confirmar</div>
+      </div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:1.5fr 1fr;gap:16px;margin-bottom:18px" class="resp-split">
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+          <div>
+            <div class="eyebrow" style="color:var(--cobalt)">ACTIVIDAD 3D</div>
+            <div style="font-family:var(--font-heading);font-size:15px;font-weight:500;margin-top:2px">Evaluaciones por mes</div>
+          </div>
+          <span style="background:var(--cobalt-soft);padding:4px 10px;border-radius:999px;font-family:var(--font-mono);font-size:9.5px;color:var(--cobalt)">6 MESES</span>
+        </div>
+        <svg viewBox="0 0 530 175" style="width:100%;height:175px;display:block">
+          <defs>
+            <linearGradient id="barGradActive" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#2563EB"/>
+              <stop offset="100%" stop-color="#18181B"/>
+            </linearGradient>
+          </defs>
+          <line x1="20" y1="35" x2="510" y2="35" stroke="#E4E4E7" stroke-dasharray="3 3"/>
+          <line x1="20" y1="88" x2="510" y2="88" stroke="#E4E4E7" stroke-dasharray="3 3"/>
+          <line x1="20" y1="140" x2="510" y2="140" stroke="#E4E4E7"/>
+          ${barsSvg}
+        </svg>
       </div>
 
-      ${activitiesHtml}
+      <div class="card">
+        <div class="eyebrow">DISTRIBUCIÓN</div>
+        <div style="font-family:var(--font-heading);font-size:15px;font-weight:500;margin:2px 0 16px">Estado de las evaluaciones</div>
+        ${distHtml}
+      </div>
+    </div>
 
-      <div style="background:var(--gold-50);border:1.5px solid #ead884;border-radius:14px;padding:16px">
-        <h4 style="margin:0 0 4px;font-size:13.5px;text-transform:uppercase;display:flex;align-items:center;justify-content:space-between">
-          <span>Lista de documentos por pedir o confirmar antes de firmar</span>
-          <button type="button" class="help-q" data-help-title="¿Cómo usar esta lista?" data-help="Envíale esta lista al propietario o corredor del local antes de firmar el contrato o entregar dinero de garantía.">?</button>
-        </h4>
-        ${missingHtml}
+    <div style="display:grid;grid-template-columns:1.5fr 1fr;gap:16px" class="resp-split">
+      <div class="table-card">
+        <div style="padding:14px 20px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center">
+          <strong style="font-family:var(--font-heading);font-weight:500;font-size:14.5px">Últimas actividades</strong>
+          <button type="button" class="btn btn-ghost" style="height:28px;padding:0 8px;font-size:12px" onclick="openWorkspace('informes')">Ver informes →</button>
+        </div>
+        ${recentListHtml}
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:16px">
+        <div class="table-card">
+          <div style="padding:14px 20px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center">
+            <strong style="font-family:var(--font-heading);font-weight:500;font-size:14.5px">Propiedades recientes</strong>
+            <button type="button" class="btn btn-ghost" style="height:28px;padding:0 8px;font-size:12px" onclick="openWorkspace('propiedades')">Ver todas</button>
+          </div>
+          ${recentPropsHtml}
+        </div>
+
+        <div class="card" style="background:var(--graphite-900);border-color:var(--graphite-900);color:#fff">
+          <div class="eyebrow" style="color:rgba(255,255,255,0.45)">MI PLAN</div>
+          <div style="font-family:var(--font-heading);font-size:17px;font-weight:500;margin:6px 0 4px">${escapeHtml(currentUser?.planName || 'Sin plan activo')}</div>
+          <p style="font-size:12.5px;color:rgba(255,255,255,0.65);margin:0 0 14px">Solicita un plan para ampliar la capacidad operativa de tu cartera.</p>
+          <button type="button" class="btn btn-white" onclick="openWorkspace('suscripcion')">Gestionar suscripción →</button>
+        </div>
       </div>
     </div>
   `;
 }
 
-/* =========================================================
-   STEP 2: MIS LOCALES GUARDADOS (PASAPORTES) & PDF REPORT
-   ========================================================= */
-function renderPassportsWorkspace() {
-  const wrap = document.getElementById('passports-workspace');
-  if (!wrap) return;
+/* B2: /panel/evaluaciones/nueva — 6-STEP HORIZONTAL WIZARD */
+function startFreshWizard() {
+  wizard = createInitialWizardState();
+  openWorkspace('nueva');
+}
 
-  if (savedPassports.length === 0) {
-    wrap.innerHTML = `
-      <div class="card empty-state-3d">
-        <img src="/assets/localcheck-logo-square.png" alt="LOCALCHECK" style="width:70px;height:70px;border-radius:16px;margin-bottom:14px" />
-        <h3 style="margin:0 0 8px">Todavía no has guardado ningún local</h3>
-        <p style="margin:0 auto 18px;max-width:520px;font-size:14.2px;color:var(--ink-500)">
-          Aquí no mostramos propiedades ficticias ni de relleno. Apenas revises tu primer local real en el Paso 1, quedará guardado aquí para que puedas actualizar sus papeles o imprimir su informe PDF cuando quieras.
-        </p>
-        <button type="button" class="btn btn-primary" onclick="switchTab('evaluador')">
-          Revisar mi primer local ahora →
-        </button>
+function renderNuevaEvaluacionWizard() {
+  const steps = ['Dirección', 'Actividad', 'Inmueble', 'Documentos', 'Evaluación', 'Resultado'];
+  const stepperHtml = steps
+    .map((label, idx) => {
+      const num = idx + 1;
+      const cls = num === wizard.step ? 'current' : num < wizard.step ? 'done' : '';
+      const line = num < 6 ? '<span class="step-line"></span>' : '';
+      return `
+        <div class="step-node ${cls}">
+          <span class="step-circle">${num < wizard.step ? '✓' : num}</span>
+          <span>${label}</span>
+        </div>
+        ${line}
+      `;
+    })
+    .join('');
+
+  let stepBody = '';
+  if (wizard.step === 1) stepBody = renderWizardStep1();
+  else if (wizard.step === 2) stepBody = renderWizardStep2();
+  else if (wizard.step === 3) stepBody = renderWizardStep3();
+  else if (wizard.step === 4) stepBody = renderWizardStep4();
+  else if (wizard.step === 5) stepBody = renderWizardStep5();
+
+  const footerNav =
+    wizard.step < 5
+      ? `
+      <div style="margin-top:24px;padding-top:16px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center">
+        <button type="button" class="btn btn-ghost" ${wizard.step === 1 ? 'disabled' : ''} onclick="wizardPrevStep()">← Atrás</button>
+        <button type="button" class="btn btn-primary" onclick="wizardNextStep()">Continuar →</button>
+      </div>`
+      : '';
+
+  return `
+    <div class="page-header">
+      <div>
+        <div class="eyebrow">NUEVA EVALUACIÓN</div>
+        <h1 class="h-panel">Evalúa la factibilidad comercial de un inmueble.</h1>
+        <p class="page-header-desc">Seis etapas: dirección, actividad, características del inmueble, documentación, evaluación y resultado. Puedes continuar sin documentos y la evaluación declarará lo que falta.</p>
       </div>
-    `;
+    </div>
+
+    <div class="card-lg">
+      <div class="wizard-progress-rail"><div class="wizard-progress-fill" style="width:${Math.round((wizard.step / 6) * 100)}%"></div></div>
+      <div class="stepper-bar">${stepperHtml}</div>
+      ${stepBody}
+      ${footerNav}
+    </div>
+  `;
+}
+
+function renderWizardStep1() {
+  const hasExisting = userProperties.length > 0;
+  const live = wizard.liveWebContext;
+  return `
+    <!-- AUTOLLENADO INTELIGENTE EN 1 CLIC -->
+    <div class="card" style="margin-bottom:18px;border-color:rgba(37,99,235,0.28);background:linear-gradient(135deg,#ffffff 0%,#f8fafc 100%)">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap">
+        <div style="flex:1;min-width:220px">
+          <div class="eyebrow" style="color:var(--cobalt)">AUTOLLENADO RÁPIDO · ESCRIBE MENOS</div>
+          <strong style="font-size:14px;display:block;margin:3px 0">¿Tienes algún archivo del local (CIP, contrato de arriendo, escritura o recepción)?</strong>
+          <span style="font-size:12px;color:var(--graphite-500)">Súbelo aquí y completamos automáticamente la dirección, comuna, metros cuadrados y documentos del expediente.</span>
+        </div>
+        <label class="btn btn-primary" style="cursor:pointer">
+          <span>↑ Subir y autollenar</span>
+          <input type="file" accept=".pdf,.txt,.png,.jpg,.jpeg,.doc,.docx" style="display:none" onchange="handleSmartAutofillForWizard(event)" />
+        </label>
+      </div>
+      ${wizard.autofillStatus ? `<div style="margin-top:10px;padding:8px 12px;border-radius:8px;background:var(--emerald-soft);color:#065f46;font-size:12px">✓ ${escapeHtml(wizard.autofillStatus)}</div>` : ''}
+    </div>
+
+    <div class="grid-2" style="gap:12px;margin-bottom:20px">
+      <button type="button" class="choice-card ${wizard.mode === 'new' ? 'selected' : ''}" onclick="setWizardMode('new')">
+        <div>
+          <strong style="font-size:13.5px;display:block">Nuevo local o dirección</strong>
+          <span style="font-size:12px;color:var(--graphite-500)">Creamos una ficha nueva (Pasaporte Comercial) para este lugar.</span>
+        </div>
+        <span class="radio-dot">${wizard.mode === 'new' ? '✓' : ''}</span>
+      </button>
+
+      <button type="button" class="choice-card ${wizard.mode === 'existing' ? 'selected' : ''} ${!hasExisting ? 'disabled' : ''}" ${!hasExisting ? 'disabled' : ''} onclick="setWizardMode('existing')">
+        <div>
+          <strong style="font-size:13.5px;display:block">Local que ya revisé antes</strong>
+          <span style="font-size:12px;color:var(--graphite-500)">Reutiliza los datos y documentos sin volver a subirlos.</span>
+        </div>
+        <span class="radio-dot">${wizard.mode === 'existing' ? '✓' : ''}</span>
+      </button>
+    </div>
+
+    ${
+      wizard.mode === 'existing' && hasExisting
+        ? `
+        <label class="field">
+          <span class="field-label">Elige una dirección guardada</span>
+          <select class="select" onchange="selectExistingPropertyInWizard(this.value)">
+            ${userProperties
+              .map(
+                (p) =>
+                  `<option value="${escapeHtml(p.id)}" ${wizard.existingPropertyId === p.id ? 'selected' : ''}>${escapeHtml(p.property.address)} (${escapeHtml(p.property.communeName)})</option>`
+              )
+              .join('')}
+          </select>
+        </label>`
+        : ''
+    }
+
+    <label class="field">
+      <span class="field-label">Calle o avenida ${qTip('Escribe solo el nombre de la calle o avenida donde está el local o casa que quieres evaluar.')}</span>
+      <input class="input" type="text" placeholder="Ej: Av. Providencia, Av. Pajaritos, Av. Vicuña Mackenna..." value="${escapeHtml(wizard.street)}" oninput="wizard.street=this.value" />
+    </label>
+
+    <div class="grid-2" style="gap:16px">
+      <label class="field">
+        <span class="field-label">Número ${qTip('El número de la puerta y, si tiene, el número de local o departamento.')}</span>
+        <input class="input" type="text" placeholder="Ej: 1234 Local 5" value="${escapeHtml(wizard.streetNumber)}" oninput="wizard.streetNumber=this.value" />
+      </label>
+
+      <label class="field">
+        <span class="field-label">Comuna (las 346 comunas de Chile) ${qTip('Están incluidas todas las 346 comunas de las 16 regiones de Chile, agrupadas por región.')}</span>
+        <select class="select" onchange="wizard.communeId=this.value;const cc=BOOT.communes.find(x=>x.id===this.value);if(cc)wizard.region=cc.region;">
+          ${renderGroupedCommuneOptions(wizard.communeId)}
+        </select>
+      </label>
+    </div>
+
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:10px 0 14px">
+      <button type="button" class="btn btn-outline" ${wizard.lookupLoading ? 'disabled' : ''} onclick="runLiveAddressLookup()">
+        ${wizard.lookupLoading ? 'Consultando información pública de la dirección…' : '🔎 Buscar información real de esta dirección en línea'}
+      </button>
+      <span style="font-size:11.5px;color:var(--graphite-500)">Consulta mapa público, tipo de calle, entorno comercial y portal municipal.</span>
+    </div>
+
+    ${
+      live
+        ? `
+        <div class="card" style="margin-bottom:14px;background:var(--muted);border-color:rgba(13,148,136,0.35)">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;flex-wrap:wrap;gap:6px">
+            <span class="eyebrow" style="color:var(--emerald)">INFORMACIÓN ENCONTRADA EN LÍNEA</span>
+            <span class="status-pill st-FAVORABLE">${live.geocoded ? 'Ubicación verificada' : 'Dirección referencial'}</span>
+          </div>
+          <p style="font-size:12.5px;color:var(--graphite-700);margin:0 0 8px">${escapeHtml(live.plainSummary)}</p>
+          <div style="font-size:11.5px;color:var(--graphite-500);display:flex;gap:14px;flex-wrap:wrap">
+            <span><strong>Tipo de calle:</strong> ${escapeHtml(live.urbanContext?.roadHierarchy || 'Por confirmar')}</span>
+            <span><strong>Comercios a 120 m:</strong> ${escapeHtml(live.urbanContext?.nearbyCommercialCount ?? 0)}</span>
+            ${live.postalCode ? `<span><strong>Código postal:</strong> ${escapeHtml(live.postalCode)}</span>` : ''}
+          </div>
+        </div>`
+        : ''
+    }
+
+    <div class="dashed-note">
+      <strong>En palabras simples:</strong> primero revisamos la información pública de la calle y la comuna. Para tener la confirmación 100% oficial de la municipalidad, siempre te indicaremos si falta el <em>Certificado de Informaciones Previas (CIP)</em>.
+    </div>
+  `;
+}
+
+function renderWizardStep2() {
+  const cat = BOOT.categories.find((c) => c.id === wizard.categoryFilter) || BOOT.categories[0];
+  const pills = BOOT.categories
+    .map(
+      (c) => `
+      <button
+        type="button"
+        class="btn btn-pill ${c.id === cat.id ? 'btn-primary' : 'btn-outline'}"
+        style="height:31px;font-size:11.5px;padding:0 12px"
+        onclick="wizard.categoryFilter='${escapeHtml(c.id)}';renderCurrentPanelPage();"
+      >${escapeHtml(c.name)}</button>`
+    )
+    .join('');
+
+  const cards = cat.activities
+    .map(
+      (a) => `
+      <button
+        type="button"
+        class="choice-card ${wizard.activityId === a.id ? 'selected' : ''}"
+        onclick="wizard.activityId='${escapeHtml(a.id)}';if(this.dataset.clear==='1')wizard.customRubro='';renderCurrentPanelPage();"
+        data-clear="${a.id === 'rubro_personalizado' ? '0' : '1'}"
+      >
+        <div>
+          <strong style="font-size:13.5px;display:block;margin-bottom:3px">${escapeHtml(a.name)}</strong>
+          <span style="font-size:12px;color:var(--graphite-500);display:block;margin-bottom:5px">${escapeHtml(a.summary)}</span>
+          <span style="font-family:var(--font-mono);font-size:9.5px;color:var(--cobalt)">SII ${escapeHtml(a.siiCode || '479909')} · ${escapeHtml(a.patentType || 'Patente Comercial')}</span>
+        </div>
+        <span class="radio-dot">${wizard.activityId === a.id ? '✓' : ''}</span>
+      </button>`
+    )
+    .join('');
+
+  return `
+    <div class="card" style="margin-bottom:16px;background:var(--muted);border-color:rgba(37,99,235,0.22)">
+      <label class="field" style="margin:0">
+        <span class="field-label">¿Tu negocio es otro o quieres escribirlo con tus propias palabras? ${qTip('Puedes evaluar cualquier rubro en Chile: escribe exactamente qué quieres vender o hacer y lo clasificamos automáticamente con código SII y permisos.')}</span>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <input class="input" style="flex:1;min-width:200px" type="text" placeholder="Ej: Pizzería con delivery, barbería, taller de bicicletas, venta de ropa online, botillería..." value="${escapeHtml(wizard.customRubro)}" oninput="wizard.customRubro=this.value;if(this.value.trim().length>=3)wizard.activityId='rubro_personalizado';" />
+          <button type="button" class="btn btn-outline" onclick="resolveTypedRubroPreview()">Clasificar mi rubro →</button>
+        </div>
+      </label>
+    </div>
+
+    <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px">${pills}</div>
+    <p style="font-size:12.5px;color:var(--graphite-500);margin:0 0 14px">${escapeHtml(cat.subtitle)}</p>
+    <div class="grid-2" style="gap:10px">${cards}</div>
+  `;
+}
+
+function renderWizardStep3() {
+  return `
+    <div class="grid-2" style="gap:16px">
+      <label class="field">
+        <span class="field-label">Superficie aproximada (m²) ${qTip('Metros cuadrados totales útiles del inmueble.')}</span>
+        <input class="input" type="number" min="10" value="${escapeHtml(wizard.areaM2)}" oninput="wizard.areaM2=this.value" />
+      </label>
+
+      <label class="field">
+        <span class="field-label">Superficie de atención de público (m²) ${qTip('Área destinada directamente a clientes o pacientes.')}</span>
+        <input class="input" type="number" min="0" value="${escapeHtml(wizard.publicAreaM2)}" oninput="wizard.publicAreaM2=this.value" />
+      </label>
+
+      <label class="field">
+        <span class="field-label">Número de pisos</span>
+        <input class="input" type="number" min="1" value="${escapeHtml(wizard.floors)}" oninput="wizard.floors=this.value" />
+      </label>
+
+      <label class="field">
+        <span class="field-label">Tipo de propiedad ${qTip('Si actualmente es Casa u Oficina, se requerirá trámite de Cambio de Destino en la municipalidad.')}</span>
+        <select class="select" onchange="wizard.propertyType=this.value">
+          ${['Local comercial', 'Oficina', 'Casa', 'Galpón o bodega', 'Terreno', 'Otro']
+            .map((t) => `<option value="${t}" ${wizard.propertyType === t ? 'selected' : ''}>${t}</option>`)
+            .join('')}
+        </select>
+      </label>
+
+      <label class="field">
+        <span class="field-label">¿Qué indica el CIP sobre el uso de suelo? ${qTip('El Certificado de Informaciones Previas (CIP) emitido por la DOM indica si la zona admite o prohíbe el giro.')}</span>
+        <select class="select" onchange="wizard.cipStatus=this.value">
+          <option value="no_aportado" ${wizard.cipStatus === 'no_aportado' ? 'selected' : ''}>No sé / Aún no tengo el CIP</option>
+          <option value="permitido_cip" ${wizard.cipStatus === 'permitido_cip' ? 'selected' : ''}>CIP indica uso permitido</option>
+          <option value="condicionado_cip" ${wizard.cipStatus === 'condicionado_cip' ? 'selected' : ''}>CIP permite con condiciones</option>
+          <option value="prohibido_cip" ${wizard.cipStatus === 'prohibido_cip' ? 'selected' : ''}>CIP prohíbe este uso</option>
+        </select>
+      </label>
+
+      <label class="field">
+        <span class="field-label">¿Existe recepción definitiva? ${qTip('Certificado municipal que aprueba las obras construidas del inmueble.')}</span>
+        <select class="select" onchange="wizard.hasFinalReception=this.value">
+          <option value="por_confirmar" ${wizard.hasFinalReception === 'por_confirmar' ? 'selected' : ''}>No sé / por confirmar</option>
+          <option value="si" ${wizard.hasFinalReception === 'si' ? 'selected' : ''}>Sí</option>
+          <option value="no" ${wizard.hasFinalReception === 'no' ? 'selected' : ''}>No</option>
+        </select>
+      </label>
+
+      <label class="field">
+        <span class="field-label">¿Está habilitado como local comercial?</span>
+        <select class="select" onchange="wizard.isCommercialUnit=this.value">
+          <option value="por_confirmar" ${wizard.isCommercialUnit === 'por_confirmar' ? 'selected' : ''}>No sé / por confirmar</option>
+          <option value="si" ${wizard.isCommercialUnit === 'si' ? 'selected' : ''}>Sí</option>
+          <option value="no" ${wizard.isCommercialUnit === 'no' ? 'selected' : ''}>No</option>
+        </select>
+      </label>
+
+      <label class="field">
+        <span class="field-label">Reglamento de copropiedad / Extracción ${qTip('Importante en edificios sujetos a Ley 21.442 o locales gastronómicos con cocina caliente.')}</span>
+        <select class="select" onchange="wizard.copropiedadStatus=this.value">
+          <option value="no_aplica" ${wizard.copropiedadStatus === 'no_aplica' ? 'selected' : ''}>Sin copropiedad / No revisado</option>
+          <option value="permite_comercio" ${wizard.copropiedadStatus === 'permite_comercio' ? 'selected' : ''}>Copropiedad permite el giro</option>
+          <option value="no_revisado" ${wizard.copropiedadStatus === 'no_revisado' ? 'selected' : ''}>Edificio con reglamento pendiente</option>
+          <option value="prohibe_giro" ${wizard.copropiedadStatus === 'prohibe_giro' ? 'selected' : ''}>Copropiedad prohíbe el giro</option>
+        </select>
+      </label>
+    </div>
+
+    <label class="field">
+      <span class="field-label">Observaciones</span>
+      <textarea class="textarea" placeholder="Notas adicionales del inmueble, ductos, accesibilidad o patente anterior..." oninput="wizard.observations=this.value">${escapeHtml(wizard.observations)}</textarea>
+    </label>
+
+    <div class="dashed-note">
+      Si no conoces un antecedente, selecciona "No sé / por confirmar". La evaluación registrará explícitamente qué documentos quedan pendientes de verificación.
+    </div>
+  `;
+}
+
+function renderWizardStep4() {
+  const docTypes = [
+    'CIP',
+    'Certificado de recepción definitiva',
+    'Planos',
+    'Reglamento de copropiedad',
+    'Patente comercial anterior',
+    'Autorización sanitaria',
+    'Otro'
+  ];
+
+  const filesHtml =
+    wizard.documents.length === 0
+      ? `<div class="dashed-note" style="text-align:center;padding:28px 16px">Sin documentos cargados. Puedes continuar: la evaluación declarará la documentación pendiente.</div>`
+      : wizard.documents
+          .map(
+            (d, i) => `
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border:1px solid var(--border);border-radius:10px;margin-bottom:8px">
+            <div>
+              <strong style="font-size:12.5px">${escapeHtml(d.name)}</strong>
+              <span style="display:block;font-size:11px;color:var(--graphite-500)">${escapeHtml(d.type)} · ${escapeHtml(d.sizeKb)} KB</span>
+            </div>
+            <button type="button" class="btn btn-ghost" style="height:28px;padding:0 8px" onclick="removeWizardDoc(${i})">×</button>
+          </div>`
+          )
+          .join('');
+
+  return `
+    <div class="grid-2" style="gap:12px;margin-bottom:16px;align-items:end">
+      <label class="field" style="margin:0">
+        <span class="field-label">Tipo de documento ${qTip('Selecciona qué certificado vas a adjuntar al expediente de la propiedad.')}</span>
+        <select class="select" onchange="wizard.docTypeDraft=this.value">
+          ${docTypes.map((t) => `<option value="${t}" ${wizard.docTypeDraft === t ? 'selected' : ''}>${t}</option>`).join('')}
+        </select>
+      </label>
+
+      <div>
+        <label class="btn btn-outline" style="width:100%;height:40px;border-style:dashed;cursor:pointer">
+          <span>↑ Seleccionar archivo (PDF, PNG, JPG)</span>
+          <input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp" style="display:none" onchange="handleWizardFileSelect(event)" />
+        </label>
+      </div>
+    </div>
+
+    <div style="margin-bottom:16px">${filesHtml}</div>
+
+    <div style="background:var(--muted);border:1px solid var(--border);border-radius:10px;padding:10px 14px;font-size:11.5px;color:var(--graphite-600)">
+      🔒 Los documentos quedan asociados de forma privada a tu expediente en este espacio de trabajo.
+    </div>
+  `;
+}
+
+function renderWizardStep5() {
+  const comm = BOOT.communes.find((c) => c.id === wizard.communeId) || BOOT.communes[0];
+  let actName = wizard.activityId;
+  let catName = '';
+  BOOT.categories.forEach((c) => {
+    const found = c.activities.find((a) => a.id === wizard.activityId);
+    if (found) {
+      actName = found.name;
+      catName = c.name;
+    }
+  });
+  const fullAddr = [wizard.street, wizard.streetNumber].filter(Boolean).join(' ') || 'Por indicar';
+
+  return `
+    <dl class="dl-box" style="margin-bottom:18px">
+      <div class="dl-row"><dt>DIRECCIÓN</dt><dd>${escapeHtml(fullAddr)}</dd></div>
+      <div class="dl-row"><dt>COMUNA</dt><dd>${escapeHtml(comm.name)} (${escapeHtml(comm.region)})</dd></div>
+      <div class="dl-row"><dt>ACTIVIDAD</dt><dd>${escapeHtml(wizard.customRubro || actName)}</dd></div>
+      <div class="dl-row"><dt>TIPO DE PROPIEDAD</dt><dd>${escapeHtml(wizard.propertyType)} · ${escapeHtml(wizard.areaM2)} m²</dd></div>
+      <div class="dl-row"><dt>ESTADO CIP / RECEPCIÓN</dt><dd>${escapeHtml(wizard.cipStatus)} / ${escapeHtml(wizard.hasFinalReception)}</dd></div>
+      <div class="dl-row"><dt>DOCUMENTOS CARGADOS</dt><dd>${wizard.documents.length} archivo(s)</dd></div>
+    </dl>
+
+    <div class="card" style="margin-bottom:16px;background:var(--muted)">
+      <div class="eyebrow" style="color:var(--cobalt);margin-bottom:8px">DATOS PARA TU GESTIÓN Y ENVÍO DEL INFORME VERIFICADO</div>
+      <div class="grid-2" style="gap:12px">
+        <label class="field" style="margin:0">
+          <span class="field-label">Nombre completo</span>
+          <input class="input" type="text" placeholder="Ej: Marcelo Sepúlveda" value="${escapeHtml(wizard.applicantName || currentUser?.name || '')}" oninput="wizard.applicantName=this.value" />
+        </label>
+        <label class="field" style="margin:0">
+          <span class="field-label">RUT del solicitante</span>
+          <input class="input" type="text" placeholder="Ej: 12.345.678-9" value="${escapeHtml(wizard.applicantRut)}" oninput="wizard.applicantRut=this.value" />
+        </label>
+        <label class="field" style="margin:0">
+          <span class="field-label">Correo donde enviaremos tu informe</span>
+          <input class="input" type="email" placeholder="tu@correo.cl" value="${escapeHtml(wizard.applicantEmail || currentUser?.email || '')}" oninput="wizard.applicantEmail=this.value" />
+        </label>
+        <label class="field" style="margin:0">
+          <span class="field-label">Teléfono / WhatsApp</span>
+          <input class="input" type="text" placeholder="+56 9 ..." value="${escapeHtml(wizard.applicantPhone || currentUser?.phone || '')}" oninput="wizard.applicantPhone=this.value" />
+        </label>
+        <label class="field" style="margin:0">
+          <span class="field-label">Rol de Avalúo SII (si lo conoces)</span>
+          <input class="input" type="text" placeholder="Ej: 1245-12 (acelera solicitud de CIP)" value="${escapeHtml(wizard.rolSii)}" oninput="wizard.rolSii=this.value" />
+        </label>
+      </div>
+    </div>
+
+    ${
+      wizard.paywallData
+        ? renderPaywallDeliveryBox({
+            title: 'Evaluación de Domicilio lista para desbloquear y gestionar',
+            priceFormatted: wizard.paywallData.priceFormatted || '$50.000',
+            serviceId: 'evaluacion_domicilio_50k',
+            message: wizard.paywallData.paywallMessage,
+            timeline: wizard.paywallData.timeline,
+            summaryLine: `Detectamos ${wizard.paywallData.preview?.findingsCount || 0} puntos críticos normativos y ${wizard.paywallData.preview?.missingDocsCount || 0} documento(s) municipal(es) por gestionar en ${wizard.paywallData.preview?.communeName || comm.name}.`,
+            order: wizard.paywallOrder,
+            onPayClick: 'startDomicilioPaymentCheckout()'
+          })
+        : ''
+    }
+
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+      <button type="button" class="btn btn-outline" onclick="wizardPrevStep()">← Volver</button>
+      <button type="button" class="btn btn-primary" ${wizard.running ? 'disabled' : ''} onclick="executeWizardEvaluation()">
+        ${wizard.running ? 'Evaluando antecedentes…' : currentUser?.unlimitedFreeAccess ? 'Ejecutar evaluación (Admin Gratis) →' : 'Calcular plazo y desbloquear informe ($50.000) →'}
+      </button>
+    </div>
+  `;
+}
+
+function setWizardMode(mode) {
+  wizard.mode = mode;
+  if (mode === 'existing' && userProperties[0]) {
+    selectExistingPropertyInWizard(userProperties[0].id);
+  } else {
+    renderCurrentPanelPage();
+  }
+}
+
+function selectExistingPropertyInWizard(propId) {
+  const found = userProperties.find((p) => p.id === propId);
+  if (!found) return;
+  wizard.existingPropertyId = found.id;
+  wizard.street = found.property.street || found.property.address;
+  wizard.streetNumber = found.property.streetNumber || '';
+  wizard.communeId = found.property.communeId;
+  wizard.areaM2 = String(found.property.areaM2 || 120);
+  wizard.propertyType = found.property.propertyType || 'Local comercial';
+  wizard.cipStatus = found.property.cipStatus || 'no_aportado';
+  wizard.documents = [...(found.documents || [])];
+  renderCurrentPanelPage();
+}
+
+async function handleWizardFileSelect(ev) {
+  const file = ev.target.files?.[0];
+  if (!file) return;
+  const parsed = await parseFileViaAutofillApi(file);
+  const detectedType = parsed?.documentType || wizard.docTypeDraft;
+  wizard.documents.push({
+    id: `doc_${Date.now()}`,
+    name: file.name,
+    type: detectedType,
+    sizeKb: Math.max(1, Math.round(file.size / 1024)),
+    uploadedAt: new Date().toISOString().slice(0, 10)
+  });
+  if (parsed?.detectedFields) applyDetectedFieldsToWizard(parsed.detectedFields, parsed.plainSummary);
+  if (detectedType === 'CIP' && wizard.cipStatus === 'no_aportado') {
+    wizard.cipStatus = 'condicionado_cip';
+  }
+  if (detectedType === 'Certificado de recepción definitiva' && wizard.hasFinalReception === 'por_confirmar') {
+    wizard.hasFinalReception = 'si';
+  }
+  renderCurrentPanelPage();
+}
+
+async function parseFileViaAutofillApi(file) {
+  try {
+    const contentBase64 = await new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || '').slice(0, 2600000));
+      reader.onerror = () => resolve('');
+      reader.readAsDataURL(file);
+    });
+    const res = await fetch('/api/autofill/parse-document', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fileName: file.name, mimeType: file.type, contentBase64 })
+    });
+    const data = await res.json();
+    return data.ok ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+function applyDetectedFieldsToWizard(f, summary) {
+  if (f.street) wizard.street = f.street;
+  if (f.streetNumber) wizard.streetNumber = f.streetNumber;
+  if (f.communeId) wizard.communeId = f.communeId;
+  if (f.rolSii) wizard.rolSii = f.rolSii;
+  if (f.areaM2) wizard.areaM2 = String(f.areaM2);
+  if (f.propertyType) wizard.propertyType = f.propertyType;
+  if (f.cipStatus) wizard.cipStatus = f.cipStatus;
+  if (f.hasFinalReception) wizard.hasFinalReception = f.hasFinalReception;
+  if (f.isCommercialUnit) wizard.isCommercialUnit = f.isCommercialUnit;
+  if (f.suggestedActivityId) wizard.activityId = f.suggestedActivityId;
+  wizard.autofillStatus = summary || 'Campos completados automáticamente desde tu archivo.';
+}
+
+async function handleSmartAutofillForWizard(ev) {
+  const file = ev.target.files?.[0];
+  if (!file) return;
+  showToast('Leyendo documento para autollenar tus campos…');
+  const parsed = await parseFileViaAutofillApi(file);
+  if (!parsed) {
+    showToast('Adjuntamos el archivo; puedes revisar o ajustar los campos manualmente.');
     return;
   }
+  wizard.documents.push({
+    id: `doc_${Date.now()}`,
+    name: file.name,
+    type: parsed.documentType || 'Otro',
+    sizeKb: Math.max(1, Math.round(file.size / 1024)),
+    uploadedAt: new Date().toISOString().slice(0, 10)
+  });
+  applyDetectedFieldsToWizard(parsed.detectedFields || {}, parsed.plainSummary);
+  showToast(`Autollenado listo (${parsed.fieldsDetectedCount || 0} datos detectados).`);
+  renderCurrentPanelPage();
+}
 
-  if (!selectedPassportId || !savedPassports.some((p) => p.id === selectedPassportId)) {
-    selectedPassportId = savedPassports[0].id;
+async function runLiveAddressLookup() {
+  if (wizard.street.trim().length < 3) {
+    showToast('Primero escribe el nombre de la calle o avenida.');
+    return;
   }
+  wizard.lookupLoading = true;
+  renderCurrentPanelPage();
+  try {
+    const res = await fetch('/api/lookup/address', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        street: wizard.street,
+        streetNumber: wizard.streetNumber,
+        communeId: wizard.communeId
+      })
+    });
+    const out = await res.json();
+    if (!out.ok) throw new Error(out.error || 'No se pudo consultar en línea.');
+    wizard.liveWebContext = out;
+    showToast('Información pública de la dirección actualizada.');
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    wizard.lookupLoading = false;
+    renderCurrentPanelPage();
+  }
+}
 
-  const sidebarHtml = savedPassports
+async function resolveTypedRubroPreview() {
+  const q = wizard.customRubro.trim();
+  if (q.length < 3) {
+    showToast('Escribe tu idea de negocio (por ejemplo: pizzería, taller mecánico, barbería).');
+    return;
+  }
+  try {
+    const res = await fetch(`/api/rubros/resolve?q=${encodeURIComponent(q)}`);
+    const out = await res.json();
+    if (out.ok && out.activity) {
+      wizard.activityId = out.activity.id;
+      showToast(`Clasificado: ${out.activity.patentType} · Código SII ${out.activity.siiCode}`);
+      renderCurrentPanelPage();
+    }
+  } catch {
+    showToast('Rubro registrado para evaluación.');
+  }
+}
+
+function removeWizardDoc(idx) {
+  wizard.documents.splice(idx, 1);
+  renderCurrentPanelPage();
+}
+
+function wizardPrevStep() {
+  if (wizard.step > 1) {
+    wizard.step -= 1;
+    renderCurrentPanelPage();
+  }
+}
+
+function wizardNextStep() {
+  if (wizard.step === 1 && wizard.street.trim().length < 3) {
+    showToast('Ingresa la calle o avenida del inmueble para avanzar.');
+    return;
+  }
+  if (wizard.step < 5) {
+    wizard.step += 1;
+    renderCurrentPanelPage();
+  }
+}
+
+async function executeWizardEvaluation() {
+  wizard.running = true;
+  renderCurrentPanelPage();
+  try {
+    const res = await fetch('/api/evaluations', {
+      method: 'POST',
+      headers: apiHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({
+        street: wizard.street,
+        streetNumber: wizard.streetNumber,
+        communeId: wizard.communeId,
+        region: wizard.region,
+        rolSii: wizard.rolSii,
+        activityIds: [wizard.activityId],
+        customRubro: wizard.customRubro,
+        areaM2: Number(wizard.areaM2) || 0,
+        publicAreaM2: Number(wizard.publicAreaM2) || 0,
+        floors: Number(wizard.floors) || 1,
+        propertyType: wizard.propertyType,
+        hasFinalReception: wizard.hasFinalReception,
+        hasPreviousPatent: wizard.hasPreviousPatent,
+        isCommercialUnit: wizard.isCommercialUnit,
+        cipStatus: wizard.cipStatus,
+        copropiedadStatus: wizard.copropiedadStatus,
+        extractionDuctStatus: wizard.extractionDuctStatus,
+        observations: wizard.observations,
+        documents: wizard.documents,
+        includeAiSummary: wizard.includeAiSummary,
+        liveWebContext: wizard.liveWebContext,
+        fetchLiveContext: !wizard.liveWebContext,
+        paidOrderId: wizard.paywallOrder?.id || null
+      })
+    });
+    const out = await res.json();
+    if (!out.ok) throw new Error(out.error || 'Error al ejecutar evaluación.');
+
+    if (out.unlocked === false) {
+      wizard.paywallData = out;
+      showToast('Revisa el plazo estimado de gestión y realiza el pago ($50.000) para desbloquear tu informe.');
+      renderCurrentPanelPage();
+      return;
+    }
+
+    wizard.paywallData = null;
+    const passport = out.passport;
+    passport.timeline = out.timeline || null;
+    const existingIdx = userProperties.findIndex(
+      (p) =>
+        (wizard.mode === 'existing' && p.id === wizard.existingPropertyId) ||
+        (p.property.communeId === passport.property.communeId &&
+          p.property.address.toLowerCase() === passport.property.address.toLowerCase())
+    );
+
+    if (existingIdx >= 0) {
+      const prev = userProperties[existingIdx];
+      // Merge activity evaluations on same property passport
+      const otherActs = (prev.activityResults || []).filter((a) => a.activityId !== wizard.activityId);
+      passport.id = prev.id;
+      passport.brokerCode = prev.brokerCode;
+      passport.activityResults = [...passport.activityResults, ...otherActs];
+      passport.revisionHistory = [
+        {
+          version: `v1.${(prev.revisionHistory || []).length}`,
+          date: new Date().toISOString(),
+          action: 'Nueva actividad evaluada',
+          note: `Se evaluó ${out.passport.activityResults[0].activityName}.`
+        },
+        ...(prev.revisionHistory || [])
+      ];
+      userProperties[existingIdx] = passport;
+    } else {
+      userProperties.unshift(passport);
+    }
+
+    emittedReports.unshift({
+      id: `rep_${Date.now()}`,
+      passportId: passport.id,
+      title: `${passport.activityResults[0].activityName} — ${passport.property.address}`,
+      brand: whiteLabel.agencyName || 'LOCALCHECK',
+      type: 'Evaluación',
+      code: passport.brokerCode,
+      date: new Date().toISOString().slice(0, 10)
+    });
+
+    saveUserWorkspaceData();
+    selectedEvaluationId = passport.id;
+    currentPanelPage = 'resultado';
+    renderCurrentPanelPage();
+    showToast('Evaluación completada y registrada en el Pasaporte Comercial.');
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    wizard.running = false;
+  }
+}
+
+/* B3: STEP 6 RESULTADO (EVALUATION REPORT SCREEN) */
+function openEvaluationDetail(passportId) {
+  selectedEvaluationId = passportId;
+  currentPanelPage = 'resultado';
+  renderCurrentPanelPage();
+}
+
+function renderResultadoPage() {
+  const p = userProperties.find((x) => x.id === selectedEvaluationId) || userProperties[0];
+  if (!p) return renderResumenPage();
+  const act = p.activityResults[0];
+
+  const findingsHtml = (act.findings || [])
     .map(
-      (p) => `
-      <div class="passport-list-item ${p.id === selectedPassportId ? 'selected' : ''}" onclick="selectSavedPassport('${escapeHtml(p.id)}')">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:5px">
-          <span style="font-size:11px;font-weight:800;color:var(--ink-500)">${escapeHtml(p.property.communeName)} · ${escapeHtml(p.brokerCode || '')}</span>
-          <span class="status-badge status-${escapeHtml(p.overallStatus)}" style="font-size:10.5px;padding:2px 9px">${escapeHtml(p.overallStatusShort || p.overallStatus)}</span>
+      (f) => `
+      <div class="card" style="margin-bottom:12px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap">
+          <span style="font-family:var(--font-mono);font-size:9.5px;text-transform:uppercase;padding:3px 9px;border-radius:999px;background:var(--secondary);color:var(--graphite-700)">${escapeHtml(f.kind || 'Antecedente')}</span>
+          <span style="font-size:10.5px;color:var(--graphite-500)">${escapeHtml(f.confidence || '')}</span>
         </div>
-        <strong style="font-size:14.2px;display:block">${escapeHtml(p.property.address)}</strong>
-        <div style="font-size:12px;color:var(--ink-500);margin-top:4px">
-          ${p.property.areaM2 ? `${escapeHtml(p.property.areaM2)} m² · ` : ''}${p.activityResults.length} rubro(s) revisado(s)
+        <h3 style="font-family:var(--font-heading);font-size:15px;font-weight:500;margin:0 0 6px">${escapeHtml(f.title || f.dimension)}</h3>
+        <p style="font-size:12.5px;color:var(--graphite-600);margin:0 0 12px">${escapeHtml(f.evidence)}</p>
+        <div style="font-size:11.5px;color:var(--graphite-500);margin-bottom:10px">
+          <strong>Fuente:</strong> ${f.sourceUrl ? `<a href="${escapeHtml(f.sourceUrl)}" target="_blank" rel="noopener" style="text-decoration:underline">${escapeHtml(f.source)} ↗</a>` : escapeHtml(f.source)} · Consulta: ${escapeHtml(f.sourceDate || '')}
         </div>
+        ${f.nextStep ? `<div style="background:var(--muted);border:1px solid var(--border);border-radius:8px;padding:9px 12px;font-size:12px"><strong>Próximo paso:</strong> ${escapeHtml(f.nextStep)}</div>` : ''}
       </div>`
     )
     .join('');
 
-  const p = savedPassports.find((x) => x.id === selectedPassportId) || savedPassports[0];
-  const docsRows = (p.technicalDocuments || [])
-    .map(
-      (d) => `
-      <tr>
-        <td><strong>${escapeHtml(d.name)}</strong></td>
-        <td><span class="status-badge ${d.status === 'DISPONIBLE' || d.status === 'REVISADO' || d.status === 'VERIFICADO' ? 'status-FAVORABLE' : 'status-CONDICIONADO'}" style="font-size:10.5px;padding:2px 8px">${escapeHtml(d.status)}</span></td>
-        <td>${escapeHtml(d.reference)}</td>
-      </tr>`
-    )
-    .join('');
+  return `
+    <div style="margin-bottom:14px">
+      <button type="button" class="btn btn-ghost" style="padding:0 8px" onclick="openWorkspace('resumen')">← Volver al resumen</button>
+    </div>
 
-  const historyHtml = (p.revisionHistory || [])
-    .map(
-      (h) => `
-      <li style="margin-bottom:6px">
-        <strong>${escapeHtml(h.version)}</strong> (${escapeHtml(String(h.date).slice(0, 10))}): ${escapeHtml(h.note)}
-      </li>`
-    )
-    .join('');
+    <div class="card-lg" style="margin-bottom:16px;display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:16px">
+      <div>
+        <div class="eyebrow">RESULTADO DE EVALUACIÓN · ETAPA 6 DE 6</div>
+        <h1 class="h-panel" style="margin:6px 0">${escapeHtml(act.activityName)}</h1>
+        <div style="font-size:12.5px;color:var(--graphite-500);margin-bottom:12px">
+          ${escapeHtml(p.property.address)}, ${escapeHtml(p.property.communeName)} · ${escapeHtml((p.updatedAt || '').slice(0, 10))}
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          ${statusPillHtml(act.status, act.statusLabel)}
+          <span style="font-size:11px;padding:3px 10px;border-radius:999px;border:1px solid var(--border);color:var(--graphite-600)">${escapeHtml(act.categoryName)}</span>
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="btn btn-primary" onclick="downloadPassportPdf('${escapeHtml(p.id)}')">↓ Descargar informe</button>
+        <button type="button" class="btn btn-outline" onclick="openPropertyDetail('${escapeHtml(p.id)}')">Ver pasaporte</button>
+      </div>
+    </div>
 
-  wrap.innerHTML = `
-    <div class="passport-layout">
-      <div>${sidebarHtml}</div>
-      <div class="card">
-        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;border-bottom:2px solid var(--ink-900);padding-bottom:16px;margin-bottom:18px">
-          <div>
-            <span style="font-size:11px;font-weight:900;color:var(--gold-700);text-transform:uppercase">Pasaporte Comercial del Local · ${escapeHtml(p.property.communeName)}</span>
-            <h2 style="margin:4px 0;font-size:23px">${escapeHtml(p.property.address)}</h2>
-            <div style="font-size:12.8px;color:var(--ink-500)">Rol: ${escapeHtml(p.property.rolSii)} · Tamaño: ${p.property.areaM2 ? `${escapeHtml(p.property.areaM2)} m²` : 'Por confirmar'}</div>
-          </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button type="button" class="btn btn-primary btn-sm" onclick="openPrintablePdf('${escapeHtml(p.id)}')">
-              Descargar / Imprimir PDF
-            </button>
-            <button type="button" class="btn btn-danger btn-sm" onclick="deleteSavedPassport('${escapeHtml(p.id)}')">
-              Eliminar local
-            </button>
+    <div class="card" style="border-left:4px solid var(--graphite-900);margin-bottom:20px;background:var(--muted)">
+      <div class="eyebrow">ESTADO GENERAL</div>
+      <div style="font-family:var(--font-heading);font-size:16px;font-weight:500;margin:4px 0">${escapeHtml(act.statusLabel)}</div>
+      <p style="font-size:13px;color:var(--graphite-600);margin:0">${escapeHtml(act.statusDescription || act.summary)}</p>
+      <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:12px;padding-top:10px;border-top:1px solid var(--border);font-size:12px">
+        <span><strong>Código SII sugerido:</strong> ${escapeHtml(act.siiCode || '479909')}</span>
+        <span><strong>Categoría SII:</strong> ${escapeHtml(act.taxCategory || 'Primera Categoría (con IVA)')}</span>
+        <span><strong>Patente aplicable:</strong> ${escapeHtml(act.patentType || 'Patente Comercial')}</span>
+      </div>
+    </div>
+
+    ${
+      p.liveWebContext
+        ? `
+      <div class="card" style="margin-bottom:18px;border-color:rgba(13,148,136,0.32);background:linear-gradient(135deg,#ffffff 0%,#f0fdfa 100%)">
+        <div class="eyebrow" style="color:var(--emerald)">ENTORNO REAL CONSULTADO EN LÍNEA</div>
+        <p style="font-size:12.5px;color:var(--graphite-700);margin:6px 0 8px">${escapeHtml(p.liveWebContext.plainSummary)}</p>
+        <div style="display:flex;gap:14px;flex-wrap:wrap;font-size:11.5px;color:var(--graphite-600)">
+          <span><strong>Vía:</strong> ${escapeHtml(p.liveWebContext.urbanContext?.roadHierarchy || 'Por confirmar')}</span>
+          <span><strong>Locales cercanos (120 m):</strong> ${escapeHtml(p.liveWebContext.urbanContext?.nearbyCommercialCount ?? 0)}</span>
+          ${p.liveWebContext.sources?.[0]?.url ? `<a href="${escapeHtml(p.liveWebContext.sources[0].url)}" target="_blank" rel="noopener" style="color:var(--cobalt);text-decoration:underline">Ver mapa de la dirección ↗</a>` : ''}
+        </div>
+      </div>`
+        : ''
+    }
+
+    ${
+      (p.crossSellOffers || []).length
+        ? `
+      <div class="card-lg" style="margin-bottom:20px;background:linear-gradient(145deg,#111318 0%,#1e293b 100%);color:#fff;border-color:#334155">
+        <div class="eyebrow" style="color:#93c5fd">SIGUIENTE PASO RECOMENDADO PARA TU NEGOCIO</div>
+        <h2 style="font-family:var(--font-heading);font-size:20px;font-weight:400;margin:4px 0 6px;color:#fff">¿Quieres que gestionemos tus trámites y permisos por ti?</h2>
+        <p style="font-size:12.5px;color:rgba(255,255,255,0.72);margin:0 0 16px">Solo te ofrecemos gestionar la patente de este local cuando tu rubro sí es viable aquí. Elige lo que necesitas y nosotros nos encargamos:</p>
+        <div class="grid-2" style="gap:12px">
+          ${p.crossSellOffers
+            .map(
+              (o) => `
+            <div style="padding:15px;border-radius:12px;background:rgba(255,255,255,0.06);border:1px solid ${o.recommended ? 'rgba(96,165,250,0.55)' : 'rgba(255,255,255,0.14)'};display:flex;flex-direction:column;justify-content:space-between;gap:10px">
+              <div>
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px">
+                  <span style="font-family:var(--font-mono);font-size:9px;letter-spacing:0.14em;padding:2px 8px;border-radius:999px;background:rgba(16,185,129,0.2);color:#6ee7b7">${escapeHtml(o.badge)}</span>
+                  <strong style="font-family:var(--font-heading);font-size:15px;color:#fff">${escapeHtml(o.priceFormatted)}</strong>
+                </div>
+                <strong style="font-size:13.5px;display:block;margin-bottom:5px;color:#fff">${escapeHtml(o.title)}</strong>
+                <p style="font-size:12px;color:rgba(255,255,255,0.72);margin:0">${escapeHtml(o.plainReason)}</p>
+              </div>
+              <button type="button" class="btn ${o.recommended ? 'btn-white' : 'btn-dark-ghost'}" style="width:100%" onclick="handleCrossSellAction('${escapeHtml(o.actionType)}','${escapeHtml(o.serviceId || o.id)}','${escapeHtml(act.activityName)}','${escapeHtml(p.property.address)}','${escapeHtml(p.property.communeId)}')">
+                ${escapeHtml(o.actionLabel)}
+              </button>
+            </div>`
+            )
+            .join('')}
+        </div>
+      </div>`
+        : ''
+    }
+
+    <div style="display:grid;grid-template-columns:1.6fr 1fr;gap:20px" class="resp-split">
+      <div>
+        <div class="card" style="margin-bottom:16px">
+          <h2 style="font-family:var(--font-heading);font-size:15.5px;font-weight:500;margin:0 0 8px">Resumen ejecutivo</h2>
+          <p style="font-size:13px;color:var(--graphite-600);margin:0">${escapeHtml(act.summary)}</p>
+          ${act.aiInterpretation ? `<div style="margin-top:12px;padding:12px;border-radius:10px;background:var(--muted);border:1px solid var(--border);font-size:12.5px;color:var(--graphite-700)"><strong>✦ Síntesis estructurada:</strong> ${escapeHtml(act.aiInterpretation)}</div>` : ''}
+        </div>
+
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+          <h2 style="font-family:var(--font-heading);font-size:15.5px;font-weight:500;margin:0">Hallazgos y antecedentes revisados</h2>
+          <span class="eyebrow">${(act.findings || []).length} REGISTROS</span>
+        </div>
+        ${findingsHtml}
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:14px">
+        <div class="card">
+          <div class="eyebrow" style="margin-bottom:10px">IDENTIFICACIÓN DEL INMUEBLE</div>
+          <div style="font-size:12.5px;line-height:1.8">
+            <div><strong>Código:</strong> ${escapeHtml(p.brokerCode)}</div>
+            <div><strong>Tipo:</strong> ${escapeHtml(p.property.propertyType)}</div>
+            <div><strong>Superficie:</strong> ${escapeHtml(p.property.areaM2)} m²</div>
+            <div><strong>Comuna:</strong> ${escapeHtml(p.property.communeName)}</div>
           </div>
         </div>
 
-        <h3 style="font-size:15.5px;margin:0 0 10px">Resultado por negocio consultado</h3>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;margin-bottom:20px">
-          ${p.activityResults
+        <div class="card">
+          <div class="eyebrow" style="margin-bottom:10px">COBERTURA DE LA EVALUACIÓN</div>
+          <div class="grid-3" style="gap:8px;text-align:center">
+            <div style="background:var(--muted);padding:10px;border-radius:8px"><strong style="font-size:16px;display:block">${act.rulesEvaluatedCount || 9}</strong><span style="font-size:10.5px;color:var(--graphite-500)">Reglas</span></div>
+            <div style="background:var(--muted);padding:10px;border-radius:8px"><strong style="font-size:16px;display:block">${(p.documents || []).length}</strong><span style="font-size:10.5px;color:var(--graphite-500)">Documentos</span></div>
+            <div style="background:var(--muted);padding:10px;border-radius:8px"><strong style="font-size:16px;display:block">${(act.findings || []).length}</strong><span style="font-size:10.5px;color:var(--graphite-500)">Hallazgos</span></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="eyebrow" style="margin-bottom:10px">DOCUMENTACIÓN PENDIENTE</div>
+          ${
+            (p.consolidatedMissingDocs || []).length
+              ? `<ul style="margin:0;padding-left:16px;font-size:12px;color:var(--graphite-700)">${p.consolidatedMissingDocs.map((m) => `<li style="margin-bottom:6px">${escapeHtml(m.doc)}</li>`).join('')}</ul>`
+              : `<p style="margin:0;font-size:12px;color:var(--graphite-500)">Sin documentos críticos pendientes.</p>`
+          }
+        </div>
+
+        <div class="card">
+          <div class="eyebrow" style="margin-bottom:10px">RECOMENDACIONES</div>
+          <ol style="margin:0;padding-left:18px;font-size:12px;color:var(--graphite-700)">
+            ${(act.recommendations || []).map((r) => `<li style="margin-bottom:6px">${escapeHtml(r)}</li>`).join('')}
+          </ol>
+        </div>
+      </div>
+    </div>
+
+    <div class="dashed-note" style="margin-top:22px">${escapeHtml(p.disclaimer)}</div>
+  `;
+}
+
+/* B4: /panel/propiedades & DETALLE DE PASAPORTE */
+function renderPropiedadesPage() {
+  const body =
+    userProperties.length === 0
+      ? `
+      <div class="empty-dashed">
+        <div style="font-size:22px;color:var(--graphite-400)">⌂</div>
+        <h3>Aún no hay propiedades</h3>
+        <p>Cada inmueble que evalúes quedará registrado aquí con sus documentos e historial.</p>
+        <button type="button" class="btn btn-primary" onclick="startFreshWizard()">Evaluar una propiedad</button>
+      </div>`
+      : `
+      <div class="grid-2" style="gap:14px">
+        ${userProperties
+          .map(
+            (p) => `
+          <div class="card card-hover" style="cursor:pointer" onclick="openPropertyDetail('${escapeHtml(p.id)}')">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+              <span class="kpi-icon">⌂</span>
+              ${statusPillHtml(p.overallStatus, p.overallStatusShort)}
+            </div>
+            <h2 style="font-family:var(--font-heading);font-size:16px;font-weight:500;margin:0 0 4px">${escapeHtml(p.property.address)}</h2>
+            <div style="font-size:12.5px;color:var(--graphite-500);margin-bottom:14px">${escapeHtml(p.property.communeName)} · ${escapeHtml(p.property.propertyType)}</div>
+            <div style="padding-top:12px;border-top:1px solid var(--border);display:flex;justify-content:space-between;font-size:11.5px;color:var(--graphite-500)">
+              <span>${(p.activityResults || []).length} evaluación(es) · ${(p.documents || []).length} doc(s)</span>
+              <span style="font-family:var(--font-mono);font-size:10px">ACTUALIZADA ${(p.updatedAt || '').slice(0, 10)}</span>
+            </div>
+          </div>`
+          )
+          .join('')}
+      </div>`;
+
+  return `
+    <div class="page-header">
+      <div>
+        <div class="eyebrow">MIS PROPIEDADES</div>
+        <h1 class="h-panel">Inmuebles analizados.</h1>
+        <p class="page-header-desc">Gestiona las propiedades registradas en tu cuenta y accede a su expediente documental.</p>
+      </div>
+      <button type="button" class="btn btn-primary" onclick="startFreshWizard()">+ Nueva evaluación</button>
+    </div>
+    ${body}
+  `;
+}
+
+function openPropertyDetail(id) {
+  selectedPropertyId = id;
+  currentPanelPage = 'propiedad_detalle';
+  renderCurrentPanelPage();
+}
+
+function renderPropiedadDetallePage() {
+  const p = userProperties.find((x) => x.id === selectedPropertyId) || userProperties[0];
+  if (!p) return renderPropiedadesPage();
+
+  const shareUrl = `${window.location.origin}/informe/${encodeURIComponent(p.slug)}`;
+
+  return `
+    <div style="margin-bottom:14px">
+      <button type="button" class="btn btn-ghost" style="padding:0 8px" onclick="openWorkspace('propiedades')">← Volver a propiedades</button>
+    </div>
+
+    <div class="card-lg" style="margin-bottom:18px;display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:14px">
+      <div>
+        <span style="font-family:var(--font-mono);font-size:10px;padding:3px 8px;border:1px solid var(--border);border-radius:6px">${escapeHtml(p.brokerCode)}</span>
+        <h1 class="h-panel" style="margin:8px 0 4px">${escapeHtml(p.property.address)}</h1>
+        <div style="font-size:13px;color:var(--graphite-500)">${escapeHtml(p.property.communeName)} · ${escapeHtml(p.property.region)}</div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="btn btn-outline" onclick="evaluateAnotherActivityOn('${escapeHtml(p.id)}')">+ Evaluar otro giro</button>
+        <button type="button" class="btn btn-primary" onclick="downloadPassportPdf('${escapeHtml(p.id)}')">↓ Descargar expediente PDF</button>
+      </div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:1.6fr 1fr;gap:18px" class="resp-split">
+      <div style="display:flex;flex-direction:column;gap:16px">
+        <div class="card">
+          <h2 style="font-family:var(--font-heading);font-size:15.5px;font-weight:500;margin:0 0 12px">Evaluaciones de la propiedad</h2>
+          ${(p.activityResults || [])
             .map(
               (a) => `
-            <div style="border:1px solid var(--border-light);border-radius:13px;padding:13px;background:var(--surface-50)">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px">
-                <strong>${escapeHtml(a.activityName)}</strong>
-                <span class="status-badge status-${escapeHtml(a.status)}" style="font-size:10.5px;padding:2px 8px">${escapeHtml(a.statusShort || a.status)}</span>
+            <div style="display:flex;justify-content:space-between;align-items:center;padding:11px 0;border-bottom:1px solid var(--border);cursor:pointer" onclick="openEvaluationDetail('${escapeHtml(p.id)}')">
+              <div>
+                <strong style="font-size:13px">${escapeHtml(a.activityName)}</strong>
+                <div style="font-size:11.5px;color:var(--graphite-500)">${escapeHtml(a.categoryName)} · ${(a.findings || []).length} hallazgos</div>
               </div>
-              <div style="font-size:12.5px;color:var(--ink-700)">${escapeHtml(a.summary)}</div>
+              ${statusPillHtml(a.status, a.statusShort)}
             </div>`
             )
             .join('')}
         </div>
 
-        <h3 style="font-size:15.5px;margin:0 0 10px">Estado de los documentos del inmueble</h3>
-        <div class="table-wrap" style="margin-bottom:16px">
-          <table class="clean-table">
-            <thead>
-              <tr><th>Documento</th><th>Estado actual</th><th>Qué hacer / Referencia</th></tr>
-            </thead>
-            <tbody>${docsRows}</tbody>
-          </table>
+        <div class="card">
+          <h2 style="font-family:var(--font-heading);font-size:15.5px;font-weight:500;margin:0 0 12px">Documentación del expediente</h2>
+          ${
+            (p.documents || []).length
+              ? p.documents
+                  .map(
+                    (d) => `<div style="padding:9px 0;border-bottom:1px solid var(--border);font-size:12.5px"><strong>${escapeHtml(d.name)}</strong> <span style="color:var(--graphite-500)">(${escapeHtml(d.type)})</span></div>`
+                  )
+                  .join('')
+              : `<div class="dashed-note">Aún no se han adjuntado archivos a este pasaporte comercial.</div>`
+          }
         </div>
 
-        <div style="background:var(--gold-50);border:1.5px solid #ead884;padding:16px;border-radius:14px;margin-bottom:18px">
-          <div class="label-with-help" style="margin-bottom:10px">
-            <span>¿Te entregaron un documento nuevo? Actualízalo aquí sin empezar de cero:</span>
-            <button type="button" class="help-q" data-help-title="Actualización rápida" data-help="Cuando el dueño te mande el CIP o la Recepción Definitiva, cambia su estado aquí y presiona 'Actualizar ficha'. El diagnóstico se recalculará al instante.">?</button>
+        <div class="card">
+          <h2 style="font-family:var(--font-heading);font-size:15.5px;font-weight:500;margin:0 0 12px">Historial del pasaporte</h2>
+          <div style="border-left:1px solid var(--border);padding-left:14px">
+            ${(p.revisionHistory || [])
+              .map(
+                (h) => `
+              <div style="margin-bottom:12px">
+                <div style="font-size:12.5px;font-weight:500">${escapeHtml(h.action || h.version)}</div>
+                <div style="font-size:12px;color:var(--graphite-500)">${escapeHtml(h.note)}</div>
+                <div style="font-family:var(--font-mono);font-size:10px;color:var(--graphite-400)">${escapeHtml((h.date || '').slice(0, 16).replace('T', ' '))}</div>
+              </div>`
+              )
+              .join('')}
           </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-            <select id="upd-cip" class="form-control" style="width:auto;flex:1;min-width:210px">
-              <option value="no_aportado" ${p.property.cipStatus === 'no_aportado' ? 'selected' : ''}>CIP todavía pendiente</option>
-              <option value="permitido_cip" ${p.property.cipStatus === 'permitido_cip' ? 'selected' : ''}>CIP confirma uso permitido</option>
-              <option value="condicionado_cip" ${p.property.cipStatus === 'condicionado_cip' ? 'selected' : ''}>CIP permite con condiciones</option>
-              <option value="prohibido_cip" ${p.property.cipStatus === 'prohibido_cip' ? 'selected' : ''}>CIP prohíbe este uso</option>
-            </select>
-            <input id="upd-cip-num" class="form-control" style="width:170px" placeholder="N° CIP (opcional)" value="${escapeHtml(p.property.cipNumber || '')}" />
-            <select id="upd-rec" class="form-control" style="width:auto;flex:1;min-width:210px">
-              <option value="no_comprobada" ${p.property.recepcionStatus === 'no_comprobada' ? 'selected' : ''}>Recepción pendiente</option>
-              <option value="comprobada_comercial" ${p.property.recepcionStatus === 'comprobada_comercial' ? 'selected' : ''}>Recibido como Local Comercial</option>
-              <option value="comprobada_otro_destino" ${p.property.recepcionStatus === 'comprobada_otro_destino' ? 'selected' : ''}>Recibido como Casa / Oficina</option>
-            </select>
-            <button type="button" class="btn btn-primary btn-sm" onclick="updateSavedPassportDocs('${escapeHtml(p.id)}')">
-              Actualizar ficha
-            </button>
+        </div>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:14px">
+        <div class="card">
+          <div class="eyebrow" style="margin-bottom:10px">IDENTIFICACIÓN</div>
+          <div style="font-size:12.5px;line-height:1.85">
+            <div><strong>Tipo:</strong> ${escapeHtml(p.property.propertyType)}</div>
+            <div><strong>Superficie:</strong> ${escapeHtml(p.property.areaM2)} m²</div>
+            <div><strong>Pisos:</strong> ${escapeHtml(p.property.floors || 1)}</div>
+            <div><strong>Recepción DOM:</strong> ${escapeHtml(p.property.hasFinalReception)}</div>
           </div>
         </div>
 
-        <h3 style="font-size:15px;margin:0 0 6px">Historial de cambios de esta propiedad</h3>
-        <ul style="margin:0;padding-left:18px;font-size:12.8px;color:var(--ink-700)">${historyHtml}</ul>
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+            <span class="eyebrow">ENLACE COMPARTIDO</span>
+            <span style="font-size:11px;color:var(--graphite-600)">${p.shared ? 'Activo' : 'Privado'}</span>
+          </div>
+          <input class="input" readonly value="${escapeHtml(shareUrl)}" style="font-size:11.5px;margin-bottom:10px" />
+          <div style="display:flex;gap:8px">
+            <button type="button" class="btn btn-outline" style="flex:1" onclick="copyText('${escapeHtml(shareUrl)}')">Copiar enlace</button>
+            <button type="button" class="btn btn-ghost" onclick="togglePassportShare('${escapeHtml(p.id)}')">${p.shared ? 'Revocar' : 'Activar'}</button>
+          </div>
+        </div>
       </div>
     </div>
   `;
 }
 
-function selectSavedPassport(id) {
-  selectedPassportId = id;
-  renderPassportsWorkspace();
+function evaluateAnotherActivityOn(propId) {
+  wizard = createInitialWizardState();
+  wizard.mode = 'existing';
+  selectExistingPropertyInWizard(propId);
+  wizard.step = 2;
+  openWorkspace('nueva');
 }
 
-function deleteSavedPassport(id) {
-  if (!window.confirm('¿Quieres quitar este local de tus propiedades guardadas?')) return;
-  savedPassports = savedPassports.filter((p) => p.id !== id);
-  selectedPassportId = savedPassports[0]?.id || null;
-  persistPassports();
-  renderPassportsWorkspace();
-  showToast('Local eliminado de tu dispositivo.');
+function togglePassportShare(propId) {
+  const p = userProperties.find((x) => x.id === propId);
+  if (!p) return;
+  p.shared = !p.shared;
+  saveUserWorkspaceData();
+  renderCurrentPanelPage();
+  showToast(p.shared ? 'Enlace compartido activado.' : 'Enlace compartido revocado.');
 }
 
-async function updateSavedPassportDocs(id) {
-  const target = savedPassports.find((p) => p.id === id);
-  if (!target) return;
+function copyText(txt) {
+  if (navigator.clipboard?.writeText) navigator.clipboard.writeText(txt);
+  showToast('Enlace copiado al portapapeles.');
+}
 
-  const patch = {
-    cipStatus: document.getElementById('upd-cip').value,
-    cipNumber: document.getElementById('upd-cip-num').value.trim(),
-    recepcionStatus: document.getElementById('upd-rec').value,
-    note: 'Documentos municipales actualizados en la ficha del local.'
-  };
+/* B5: /panel/pasaportes */
+function renderPasaportesPage() {
+  const body =
+    userProperties.length === 0
+      ? `
+      <div class="empty-dashed">
+        <div style="font-size:22px;color:var(--graphite-400)">❐</div>
+        <h3>Sin pasaportes todavía</h3>
+        <p>Al evaluar un inmueble se genera automáticamente su Pasaporte Comercial reutilizable.</p>
+        <button type="button" class="btn btn-primary" onclick="startFreshWizard()">Crear el primero</button>
+      </div>`
+      : `
+      <div class="grid-3" style="gap:14px">
+        ${userProperties
+          .map(
+            (p) => `
+          <div class="card card-hover" style="cursor:pointer" onclick="openPropertyDetail('${escapeHtml(p.id)}')">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+              <span style="font-family:var(--font-mono);font-size:10px;padding:3px 8px;border:1px solid var(--border);border-radius:6px">${escapeHtml(p.brokerCode)}</span>
+              <span style="font-size:11px;color:var(--graphite-500)">${p.shared ? '● Compartido' : '🔒 Privado'}</span>
+            </div>
+            <h2 style="font-family:var(--font-heading);font-size:15.5px;font-weight:500;margin:0 0 4px">${escapeHtml(p.property.address)}</h2>
+            <div style="font-size:12px;color:var(--graphite-500);margin-bottom:14px">${escapeHtml(p.property.communeName)}</div>
+            <div style="padding-top:10px;border-top:1px solid var(--border);display:flex;justify-content:space-between;font-size:11px;color:var(--graphite-500)">
+              <span>${(p.activityResults || []).length} giro(s) · ${(p.documents || []).length} doc(s)</span>
+              <span>${(p.updatedAt || '').slice(0, 10)}</span>
+            </div>
+          </div>`
+          )
+          .join('')}
+      </div>`;
 
-  try {
-    const res = await fetch('/api/passports/recalculate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ passport: target, patch })
-    });
-    const out = await res.json();
-    if (!out.ok) throw new Error(out.error || 'No se pudo actualizar.');
+  return `
+    <div class="page-header">
+      <div>
+        <div class="eyebrow">PASAPORTES COMERCIALES</div>
+        <h1 class="h-panel">Expedientes digitales por inmueble.</h1>
+        <p class="page-header-desc">Reutiliza antecedentes, documentos y evaluaciones sin investigar la misma propiedad desde cero.</p>
+      </div>
+      <button type="button" class="btn btn-primary" onclick="startFreshWizard()">+ Nueva evaluación</button>
+    </div>
+    ${body}
+  `;
+}
 
-    const idx = savedPassports.findIndex((p) => p.id === id);
-    if (idx >= 0) savedPassports[idx] = out.passport;
-    persistPassports();
-    renderPassportsWorkspace();
-    showToast('Ficha del local actualizada correctamente.');
-  } catch (err) {
-    showToast(err.message);
+/* B6: /panel/comparador */
+function renderComparadorPage() {
+  const allActs = [];
+  BOOT.categories.forEach((c) => c.activities.forEach((a) => allActs.push({ ...a, catName: c.name })));
+
+  const checklistHtml =
+    userProperties.length === 0
+      ? `<div style="padding:18px;text-align:center;font-size:12px;color:var(--graphite-500)">Registra al menos dos propiedades en "Nueva evaluación" para compararlas aquí.</div>`
+      : userProperties
+          .map((p) => {
+            const checked = comparatorSelectedIds.has(p.id);
+            return `
+              <label style="display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;cursor:pointer;font-size:12.5px">
+                <input type="checkbox" ${checked ? 'checked' : ''} onchange="toggleComparatorProp('${escapeHtml(p.id)}', this.checked)" style="accent-color:var(--graphite-900)" />
+                <span><strong>${escapeHtml(p.property.address)}</strong> · <span style="color:var(--graphite-500)">${escapeHtml(p.property.communeName)}</span></span>
+              </label>`;
+          })
+          .join('');
+
+  const matrixHtml = latestComparisonResult
+    ? `
+      <div class="table-card" style="margin-top:20px">
+        <div class="table-scroll">
+          <table class="data-table" style="min-width:900px">
+            <thead>
+              <tr>
+                <th>DIRECCIÓN</th>
+                <th>COMUNA</th>
+                <th>SUPERFICIE</th>
+                <th>ANTECEDENTES</th>
+                <th>COMPATIBILIDAD</th>
+                <th>RESTRICCIONES</th>
+                <th>DOCS. PENDIENTES</th>
+                <th>REQUISITOS</th>
+                <th>NIVEL DE INFORMACIÓN</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${latestComparisonResult.rows
+                .map(
+                  (r) => `
+                <tr>
+                  <td><strong>${escapeHtml(r.address)}</strong></td>
+                  <td>${escapeHtml(r.communeName)}</td>
+                  <td>${r.areaM2 ? `${escapeHtml(r.areaM2)} m²` : '—'}</td>
+                  <td style="font-size:11.5px;color:var(--graphite-600)">${escapeHtml(r.antecedents)}</td>
+                  <td>${statusPillHtml(r.overallStatus, r.overallStatusShort)}</td>
+                  <td>${r.restrictionsCount} (${escapeHtml(r.restrictionsSummary)})</td>
+                  <td>${r.missingDocsCount}</td>
+                  <td>${r.requirementsCount}</td>
+                  <td>${escapeHtml(r.infoLevel)}</td>
+                </tr>`
+                )
+                .join('')}
+            </tbody>
+          </table>
+        </div>
+        <div style="background:var(--muted);padding:11px 16px;font-size:11.5px;color:var(--graphite-500);border-top:1px solid var(--border)">
+          Sin puntuaciones arbitrarias ni ganador inventado: la matriz contrasta antecedentes verificables bajo la actividad "${escapeHtml(latestComparisonResult.activityName)}".
+        </div>
+      </div>`
+    : '';
+
+  const savedHtml =
+    savedComparisons.length > 0
+      ? `
+      <div class="table-card" style="margin-top:20px">
+        <div style="padding:13px 18px;border-bottom:1px solid var(--border);font-weight:500">Comparaciones guardadas</div>
+        ${savedComparisons
+          .map(
+            (c) => `
+          <div style="padding:12px 18px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;font-size:12.5px">
+            <span><strong>${escapeHtml(c.activityName)}</strong> · ${c.count} ubicaciones</span>
+            <span style="font-family:var(--font-mono);font-size:10px;color:var(--graphite-500)">GUARDADA · ${escapeHtml(c.date)}</span>
+          </div>`
+          )
+          .join('')}
+      </div>`
+      : '';
+
+  return `
+    <div class="page-header">
+      <div>
+        <div class="eyebrow">COMPARADOR</div>
+        <h1 class="h-panel">Compara hasta diez ubicaciones.</h1>
+        <p class="page-header-desc">Selecciona una actividad y las propiedades que quieras contrastar. La tabla muestra antecedentes verificables, sin puntuaciones arbitrarias.</p>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="grid-2" style="gap:18px">
+        <div>
+          <label class="field">
+            <span class="field-label">Actividad comercial ${qTip('Todas las ubicaciones seleccionadas se evaluarán bajo este mismo giro.')}</span>
+            <select class="select" onchange="comparatorActivityId=this.value">
+              ${allActs
+                .map(
+                  (a) =>
+                    `<option value="${escapeHtml(a.id)}" ${comparatorActivityId === a.id ? 'selected' : ''}>${escapeHtml(a.name)} (${escapeHtml(a.catName)})</option>`
+                )
+                .join('')}
+            </select>
+          </label>
+          <p style="font-size:11.5px;color:var(--graphite-500);margin:0">Selecciona entre 2 y 10 inmuebles registrados en tu espacio de trabajo.</p>
+        </div>
+
+        <div>
+          <div class="field-label">Propiedades (${comparatorSelectedIds.size}/10)</div>
+          <div style="max-height:190px;overflow-y:auto;border:1px solid var(--border);border-radius:10px;padding:6px">
+            ${checklistHtml}
+          </div>
+        </div>
+      </div>
+
+      <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border);display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="btn btn-primary" onclick="executeComparison()">✦ Comparar</button>
+        ${
+          latestComparisonResult
+            ? `<button type="button" class="btn btn-outline" onclick="saveCurrentComparison()">Guardar comparación</button>`
+            : ''
+        }
+      </div>
+    </div>
+
+    ${matrixHtml}
+    ${savedHtml}
+  `;
+}
+
+function toggleComparatorProp(id, checked) {
+  if (checked) {
+    if (comparatorSelectedIds.size >= 10) {
+      showToast('Máximo 10 propiedades por comparación.');
+      renderCurrentPanelPage();
+      return;
+    }
+    comparatorSelectedIds.add(id);
+  } else {
+    comparatorSelectedIds.delete(id);
   }
+  renderCurrentPanelPage();
 }
 
-async function openPrintablePdf(passportId) {
-  const target = savedPassports.find((p) => p.id === passportId);
-  if (!target) return;
-
-  const win = window.open('', '_blank');
-  if (!win) {
-    showToast('Permite abrir ventanas emergentes para ver e imprimir tu informe PDF.');
+async function executeComparison() {
+  const chosen = userProperties.filter((p) => comparatorSelectedIds.has(p.id));
+  if (chosen.length < 2) {
+    showToast('Selecciona al menos 2 propiedades para comparar.');
     return;
   }
-  win.document.write('<p style="font-family:sans-serif;padding:24px">Preparando tu informe PDF...</p>');
+  const locations = chosen.map((p) => ({
+    ...p.property,
+    id: p.id,
+    documents: p.documents
+  }));
 
+  const res = await fetch('/api/comparisons', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ activityId: comparatorActivityId, locations })
+  });
+  const out = await res.json();
+  if (!out.ok) {
+    showToast(out.error || 'No se pudo comparar.');
+    return;
+  }
+  latestComparisonResult = out.comparison;
+  renderCurrentPanelPage();
+}
+
+function saveCurrentComparison() {
+  if (!latestComparisonResult) return;
+  savedComparisons.unshift({
+    id: `cmp_${Date.now()}`,
+    activityName: latestComparisonResult.activityName,
+    count: latestComparisonResult.totalEvaluated,
+    date: new Date().toISOString().slice(0, 10)
+  });
+  saveUserWorkspaceData();
+  renderCurrentPanelPage();
+  showToast('Comparación guardada.');
+}
+
+/* B7: /panel/informes */
+function renderInformesPage() {
+  const body =
+    emittedReports.length === 0
+      ? `
+      <div class="empty-dashed">
+        <div style="font-size:22px;color:var(--graphite-400)">▤</div>
+        <h3>Aún no has generado informes</h3>
+        <p>Los informes se generan automáticamente al completar una evaluación y aplican tu configuración de marca blanca.</p>
+      </div>`
+      : `
+      <div class="table-card">
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr><th>INFORME</th><th>TIPO</th><th>CÓDIGO</th><th>EMISIÓN</th><th style="text-align:right">ACCIONES</th></tr>
+            </thead>
+            <tbody>
+              ${emittedReports
+                .map(
+                  (r, i) => `
+                <tr>
+                  <td><strong>${escapeHtml(r.title)}</strong><div style="font-size:11px;color:var(--graphite-500)">${escapeHtml(r.brand)}</div></td>
+                  <td><span style="font-size:11px;padding:2px 9px;border-radius:999px;background:var(--secondary)">${escapeHtml(r.type)}</span></td>
+                  <td style="font-family:var(--font-mono);font-size:11px">${escapeHtml(r.code)}</td>
+                  <td>${escapeHtml(r.date)}</td>
+                  <td style="text-align:right">
+                    <button type="button" class="btn btn-outline" style="height:28px;padding:0 10px;font-size:11.5px" onclick="downloadPassportPdf('${escapeHtml(r.passportId)}')">PDF</button>
+                    <button type="button" class="btn btn-ghost" style="height:28px;padding:0 8px" onclick="deleteReportItem(${i})">×</button>
+                  </td>
+                </tr>`
+                )
+                .join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>`;
+
+  return `
+    <div class="page-header">
+      <div>
+        <div class="eyebrow">INFORMES</div>
+        <h1 class="h-panel">Informes emitidos.</h1>
+        <p class="page-header-desc">Todos los informes generados desde tu cuenta. Puedes descargarlos nuevamente en PDF o eliminarlos del historial.</p>
+      </div>
+    </div>
+    ${body}
+  `;
+}
+
+function deleteReportItem(idx) {
+  emittedReports.splice(idx, 1);
+  saveUserWorkspaceData();
+  renderCurrentPanelPage();
+}
+
+async function downloadPassportPdf(passportId) {
+  const target = userProperties.find((p) => p.id === passportId) || userProperties[0];
+  if (!target) return;
+  const win = window.open('', '_blank');
+  if (!win) {
+    showToast('Habilita las ventanas emergentes para abrir el informe PDF.');
+    return;
+  }
+  win.document.write('<p style="font-family:sans-serif;padding:24px">Preparando informe...</p>');
   try {
     const res = await fetch('/api/report-html', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ passport: target, whiteLabel: whiteLabelConfig })
+      body: JSON.stringify({ passport: target, whiteLabel })
     });
     const out = await res.json();
     if (!out.ok) throw new Error(out.error);
     win.document.open();
     win.document.write(out.html);
     win.document.close();
-  } catch (err) {
+  } catch {
     win.close();
-    showToast('No pudimos abrir el informe en este momento.');
+    showToast('No se pudo generar el informe.');
   }
 }
 
-/* =========================================================
-   STEP 3: COMPARATOR (2 TO 10 REAL LOCATIONS)
-   ========================================================= */
-function populateComparatorControls() {
-  const sel = document.getElementById('cmp-activity');
-  const opts = [];
-  BOOT.categories.forEach((c) => {
-    c.activities.forEach((a) => {
-      opts.push(`<option value="${escapeHtml(a.id)}">${escapeHtml(a.name)} (${escapeHtml(c.name)})</option>`);
-    });
-  });
-  sel.innerHTML = opts.join('');
-  renderComparatorRows();
+/* B8: /panel/suscripcion */
+function renderSuscripcionPage() {
+  const used = userProperties.length;
+  return `
+    <div class="page-header">
+      <div>
+        <div class="eyebrow">MI SUSCRIPCIÓN</div>
+        <h1 class="h-panel">Plan contratado y capacidad.</h1>
+      </div>
+    </div>
+
+    <div class="card-lg" style="background:var(--graphite-900);border-color:var(--graphite-900);color:#fff;margin-bottom:22px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:20px">
+      <div>
+        <div class="eyebrow" style="color:rgba(255,255,255,0.5)">PLAN ACTUAL</div>
+        <h2 style="font-family:var(--font-heading);font-weight:400;font-size:22px;margin:6px 0 4px">${escapeHtml(currentUser?.planName || 'Sin plan activo')}</h2>
+        <div style="font-size:12.5px;color:rgba(255,255,255,0.65)">Selecciona un plan comercial para habilitar cupos mensuales y validación asistida.</div>
+      </div>
+      <div style="min-width:240px">
+        <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:6px">
+          <span>Propiedades registradas</span><strong>${used}</strong>
+        </div>
+        <div style="height:6px;border-radius:999px;background:rgba(255,255,255,0.14);overflow:hidden">
+          <div style="height:100%;width:${Math.min(100, used * 10)}%;background:#fff"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid-3">
+      ${BOOT.pricingPlans.map((p) => renderPlanCardHtml(p)).join('')}
+    </div>
+  `;
 }
 
-function renderComparatorRows() {
-  const box = document.getElementById('cmp-editable-rows');
-  if (!box || !BOOT) return;
+async function selectSubscriptionPlan(planName) {
+  if (currentUser && authToken) {
+    try {
+      const r = await fetch('/api/auth/profile', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
+        body: JSON.stringify({ planName: `${planName} (Solicitado)` })
+      });
+      const out = await r.json();
+      if (out.ok) {
+        currentUser = out.user;
+        localStorage.setItem(KEYS.USER, JSON.stringify(currentUser));
+      }
+    } catch {}
+  }
+  openWorkspace('suscripcion');
+  showToast(`Solicitud registrada para ${planName}.`);
+}
 
-  try {
-    localStorage.setItem(STORAGE_KEYS.COMPARATOR, JSON.stringify(comparatorRows));
-  } catch (_) {}
+/* B9: /panel/configuracion */
+function renderConfiguracionPage() {
+  return `
+    <div class="page-header">
+      <div>
+        <div class="eyebrow">CONFIGURACIÓN</div>
+        <h1 class="h-panel">Cuenta y marca de los informes.</h1>
+      </div>
+    </div>
 
-  box.innerHTML =
-    comparatorRows
-      .map(
-        (loc, i) => `
-        <div class="cmp-row-card">
-          <strong style="font-size:12.5px;color:var(--ink-700)">#${i + 1}</strong>
-          <input
-            class="form-control"
-            placeholder="Dirección del local #${i + 1}"
-            value="${escapeHtml(loc.address)}"
-            oninput="comparatorRows[${i}].address=this.value"
-          />
-          <select class="form-control" onchange="comparatorRows[${i}].communeId=this.value">
-            ${BOOT.communes
-              .map(
-                (c) =>
-                  `<option value="${escapeHtml(c.id)}" ${c.id === loc.communeId ? 'selected' : ''}>${escapeHtml(c.name)}</option>`
-              )
+    <div style="display:grid;grid-template-columns:1fr 2fr;gap:18px;margin-bottom:18px" class="resp-split">
+      <div class="card">
+        <div class="eyebrow" style="margin-bottom:10px">CUENTA</div>
+        <div style="font-family:var(--font-heading);font-size:17px;font-weight:500">${escapeHtml(currentUser?.name || 'Sesión local')}</div>
+        <div style="font-size:12.5px;color:var(--graphite-500);margin:3px 0 12px">${escapeHtml(currentUser?.email || 'Inicia sesión para sincronizar tu cuenta')}</div>
+        <span style="display:inline-block;font-size:11px;padding:3px 10px;border-radius:999px;background:var(--secondary);margin-bottom:18px">${escapeHtml(currentUser?.accountType || 'Usuario individual')}</span>
+
+        ${
+          currentUser
+            ? `
+            <button type="button" class="btn btn-outline" style="width:100%;margin-bottom:8px" onclick="logoutSession()">Cerrar sesión</button>
+            <button type="button" class="btn btn-danger-outline" style="width:100%" onclick="deleteMyAccountPermanent()">Eliminar mi cuenta</button>`
+            : `<button type="button" class="btn btn-primary" style="width:100%" onclick="openAuthShell('login')">Iniciar sesión / Crear cuenta</button>`
+        }
+      </div>
+
+      <form class="card" onsubmit="saveProfileForm(event)">
+        <h2 style="font-family:var(--font-heading);font-size:16px;font-weight:500;margin:0 0 14px">Perfil</h2>
+        <label class="field">
+          <span class="field-label">Nombre completo</span>
+          <input id="cfg-name" class="input" value="${escapeHtml(currentUser?.name || '')}" placeholder="Tu nombre completo" />
+        </label>
+        <div class="grid-2" style="gap:14px">
+          <label class="field">
+            <span class="field-label">Teléfono</span>
+            <input id="cfg-phone" class="input" value="${escapeHtml(currentUser?.phone || '')}" placeholder="+56 9 ..." />
+          </label>
+          <label class="field">
+            <span class="field-label">Empresa</span>
+            <input id="cfg-company" class="input" value="${escapeHtml(currentUser?.company || '')}" placeholder="Corredora o empresa" />
+          </label>
+        </div>
+        <label class="field">
+          <span class="field-label">Tipo de cuenta</span>
+          <select id="cfg-type" class="select">
+            ${['Usuario individual', 'Corredor', 'Inmobiliaria']
+              .map((t) => `<option value="${t}" ${currentUser?.accountType === t ? 'selected' : ''}>${t}</option>`)
               .join('')}
           </select>
-          <select class="form-control" onchange="comparatorRows[${i}].cipStatus=this.value">
-            <option value="no_aportado" ${loc.cipStatus === 'no_aportado' ? 'selected' : ''}>Sin CIP aún</option>
-            <option value="permitido_cip" ${loc.cipStatus === 'permitido_cip' ? 'selected' : ''}>CIP permite uso</option>
-            <option value="condicionado_cip" ${loc.cipStatus === 'condicionado_cip' ? 'selected' : ''}>CIP con condiciones</option>
-            <option value="prohibido_cip" ${loc.cipStatus === 'prohibido_cip' ? 'selected' : ''}>CIP prohíbe uso</option>
-          </select>
-          <input
-            type="number"
-            class="form-control"
-            placeholder="m²"
-            value="${escapeHtml(loc.areaM2)}"
-            oninput="comparatorRows[${i}].areaM2=this.value"
-          />
-          <input
-            type="number"
-            class="form-control"
-            placeholder="Arriendo UF"
-            value="${escapeHtml(loc.monthlyRentUf)}"
-            oninput="comparatorRows[${i}].monthlyRentUf=this.value"
-          />
-          <input
-            type="number"
-            class="form-control"
-            placeholder="Arreglos UF"
-            value="${escapeHtml(loc.estimatedCapexUf)}"
-            oninput="comparatorRows[${i}].estimatedCapexUf=this.value"
-          />
-          <button
-            type="button"
-            class="btn btn-outline btn-sm"
-            title="Quitar fila"
-            onclick="removeComparatorRow(${i})"
-            ${comparatorRows.length <= 2 ? 'disabled' : ''}
-          >×</button>
-        </div>`
-      )
-      .join('') +
-    `<div style="font-size:12px;color:var(--ink-500);margin-top:6px">Columnas: Dirección · Comuna · Estado del CIP · Tamaño m² · Arriendo mensual en UF · Inversión inicial estimada en UF.</div>`;
+        </label>
+        <div style="text-align:right">
+          <button type="submit" class="btn btn-primary">Guardar perfil</button>
+        </div>
+      </form>
+    </div>
+
+    <form class="card" onsubmit="saveWhiteLabelForm(event)">
+      <h2 style="font-family:var(--font-heading);font-size:16px;font-weight:500;margin:0 0 4px">Marca blanca para informes</h2>
+      <p style="font-size:12.5px;color:var(--graphite-500);margin:0 0 16px">Personaliza los informes PDF emitidos para tus clientes con los datos de tu corredora o inmobiliaria.</p>
+
+      <div class="grid-2" style="gap:14px">
+        <label class="field">
+          <span class="field-label">Nombre comercial</span>
+          <input id="wl-agency" class="input" value="${escapeHtml(whiteLabel.agencyName)}" placeholder="Nombre de tu corredora o inmobiliaria" />
+        </label>
+        <label class="field">
+          <span class="field-label">Persona de contacto</span>
+          <input id="wl-broker" class="input" value="${escapeHtml(whiteLabel.brokerName)}" placeholder="Nombre del ejecutivo o corredor" />
+        </label>
+        <label class="field">
+          <span class="field-label">Correo de contacto</span>
+          <input id="wl-email" type="email" class="input" value="${escapeHtml(whiteLabel.brokerEmail)}" placeholder="contacto@empresa.cl" />
+        </label>
+        <label class="field">
+          <span class="field-label">Teléfono de contacto</span>
+          <input id="wl-phone" class="input" value="${escapeHtml(whiteLabel.brokerPhone)}" placeholder="+56 9 ..." />
+        </label>
+      </div>
+
+      <label class="field">
+        <span class="field-label">Sitio web</span>
+        <input id="wl-web" class="input" value="${escapeHtml(whiteLabel.website)}" placeholder="https://..." />
+      </label>
+
+      <label class="field">
+        <span class="field-label">Texto del pie de informe</span>
+        <input id="wl-footer" class="input" value="${escapeHtml(whiteLabel.footerNote)}" placeholder="Nota corporativa al pie de cada PDF..." />
+      </label>
+
+      <div style="text-align:right">
+        <button type="submit" class="btn btn-primary">Guardar marca blanca</button>
+      </div>
+    </form>
+  `;
 }
 
-function addComparatorRow() {
-  if (comparatorRows.length >= 10) {
-    showToast('Puedes comparar hasta un máximo de 10 locales a la vez.');
+async function saveProfileForm(e) {
+  e.preventDefault();
+  if (!currentUser || !authToken) {
+    showToast('Inicia sesión para guardar tu perfil de cuenta.');
     return;
   }
-  comparatorRows.push(createEmptyComparatorRow(comparatorRows.length + 1));
-  renderComparatorRows();
-}
-
-function removeComparatorRow(idx) {
-  if (comparatorRows.length <= 2) return;
-  comparatorRows.splice(idx, 1);
-  renderComparatorRows();
-}
-
-function importSavedToComparator() {
-  if (savedPassports.length === 0) {
-    showToast('Primero revisa y guarda locales en el Paso 1 para traerlos aquí.');
-    return;
-  }
-  comparatorRows = savedPassports.slice(0, 10).map((p, idx) => ({
-    label: `Opción ${idx + 1}`,
-    address: p.property.address,
-    communeId: p.property.communeId,
-    cipStatus: p.property.cipStatus,
-    recepcionStatus: p.property.recepcionStatus,
-    areaM2: p.property.areaM2 || '',
-    monthlyRentUf: p.property.monthlyRentUf || '',
-    estimatedCapexUf: p.property.estimatedCapexUf || ''
-  }));
-  while (comparatorRows.length < 2) {
-    comparatorRows.push(createEmptyComparatorRow(comparatorRows.length + 1));
-  }
-  renderComparatorRows();
-  showToast('Tus locales guardados se cargaron en la tabla comparativa.');
-}
-
-async function runComparisonNow() {
-  try {
-    localStorage.setItem(STORAGE_KEYS.COMPARATOR, JSON.stringify(comparatorRows));
-  } catch (_) {}
-
-  const filled = comparatorRows.filter((r) => String(r.address || '').trim().length >= 3);
-  if (filled.length < 2) {
-    showToast('Escribe la dirección de al menos 2 locales reales para compararlos.');
-    return;
-  }
-
-  const activityId = document.getElementById('cmp-activity').value || 'cafeteria';
-  const targetOpenings = Number(document.getElementById('cmp-openings').value) || 3;
-  const wNormTotal = Number(document.getElementById('cmp-w-norm').value) || 65;
-  const wCostTotal = Number(document.getElementById('cmp-w-cost').value) || 35;
-
-  const payload = {
-    projectTitle: `Comparación de ${filled.length} locales candidatos`,
-    targetOpenings,
-    activityIds: [activityId],
-    weights: {
-      normativa: Math.round(wNormTotal * 0.6),
-      documentacion: Math.round(wNormTotal * 0.4),
-      riesgoTecnico: Math.round(wCostTotal * 0.5),
-      costoComercial: Math.round(wCostTotal * 0.5)
-    },
-    locations: filled
+  const patch = {
+    name: document.getElementById('cfg-name').value.trim(),
+    phone: document.getElementById('cfg-phone').value.trim(),
+    company: document.getElementById('cfg-company').value.trim(),
+    accountType: document.getElementById('cfg-type').value
   };
-
-  const res = await fetch('/api/comparisons', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload)
+  const r = await fetch('/api/auth/profile', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
+    body: JSON.stringify(patch)
   });
-  const out = await res.json();
-  if (!out.ok) {
-    showToast(out.error || 'No se pudo realizar la comparación.');
-    return;
+  const out = await r.json();
+  if (out.ok) {
+    currentUser = out.user;
+    localStorage.setItem(KEYS.USER, JSON.stringify(currentUser));
+    renderAuthChrome();
+    showToast('Perfil actualizado.');
   }
-  renderComparisonResult(out.comparison);
-  showToast(`Comparación lista: ${out.comparison.totalEvaluated} locales ordenados por conveniencia.`);
 }
 
-function renderComparisonResult(cmp) {
-  const box = document.getElementById('comparison-results-box');
-  const shortlistHtml = (cmp.recommendedShortlist || [])
-    .map(
-      (s) => `
-      <div class="card tilt-3d" data-tilt style="border:2px solid var(--gold-600);background:var(--gold-50)">
-        <span class="price-badge">Recomendado #${s.rank}</span>
-        <h3 style="margin:4px 0">${escapeHtml(s.address)}</h3>
-        <div style="font-size:13.5px;color:var(--ink-700)">${escapeHtml(s.communeName)} · Puntaje total: <strong>${s.weightedScore}/100</strong></div>
-        <div style="font-size:12.5px;color:var(--ink-500);margin-top:4px">${escapeHtml(s.overallStatusLabel)}</div>
-      </div>`
-    )
-    .join('');
+function saveWhiteLabelForm(e) {
+  e.preventDefault();
+  whiteLabel = {
+    ...whiteLabel,
+    agencyName: document.getElementById('wl-agency').value.trim(),
+    brokerName: document.getElementById('wl-broker').value.trim(),
+    brokerEmail: document.getElementById('wl-email').value.trim(),
+    brokerPhone: document.getElementById('wl-phone').value.trim(),
+    website: document.getElementById('wl-web').value.trim(),
+    footerNote: document.getElementById('wl-footer').value.trim()
+  };
+  saveUserWorkspaceData();
+  showToast('Configuración de marca blanca guardada.');
+}
 
-  const rowsHtml = (cmp.ranking || [])
-    .map(
-      (r) => `
-      <tr style="${r.recommendedForOpening ? 'background:var(--gold-50)' : ''}">
-        <td><strong>#${r.rank}</strong> ${r.recommendedForOpening ? '<span class="price-badge" style="margin:0">Prioridad</span>' : ''}</td>
-        <td>
-          <strong>${escapeHtml(r.address)}</strong><br>
-          <span style="font-size:12px;color:var(--ink-500)">${escapeHtml(r.communeName)}${r.areaM2 ? ` · ${r.areaM2} m²` : ''}</span>
-        </td>
-        <td><span class="status-badge status-${escapeHtml(r.overallStatus)}" style="font-size:11px">${escapeHtml(r.overallStatusLabel)}</span></td>
-        <td><strong style="font-size:17px">${r.weightedScore}</strong><span style="color:var(--ink-500);font-size:11.5px">/100</span></td>
-        <td>
-          <strong>${r.monthlyRentUf ? `${r.monthlyRentUf} UF/mes` : 'Sin dato UF'}</strong><br>
-          <span style="font-size:11.5px;color:var(--ink-500)">Arreglos: ${r.estimatedCapexUf || 0} UF · Año 1: ${r.firstYearInvestmentUf || 0} UF</span>
-        </td>
-        <td style="font-size:12.3px">
-          <strong>${r.missingDocsCount} documento(s) por pedir</strong><br>
-          <span style="color:var(--ink-500)">${r.keyRisks[0] ? escapeHtml(r.keyRisks[0].title) : 'Sin bloqueo crítico informado'}</span>
-        </td>
-      </tr>`
-    )
-    .join('');
+async function deleteMyAccountPermanent() {
+  if (!currentUser || !authToken) return;
+  if (!window.confirm(`¿Confirmas eliminar permanentemente tu cuenta (${currentUser.email}) y todos tus expedientes?`)) {
+    return;
+  }
+  await fetch('/api/auth/delete-account', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${authToken}` }
+  });
+  const scope = getStorageScope();
+  localStorage.removeItem(KEYS.PROPERTIES + scope);
+  localStorage.removeItem(KEYS.REPORTS + scope);
+  localStorage.removeItem(KEYS.COMPARISONS + scope);
+  localStorage.removeItem(KEYS.WHITELABEL + scope);
+  logoutSession();
+  showToast('Tu cuenta fue eliminada permanentemente.');
+}
 
-  box.innerHTML = `
-    ${shortlistHtml ? `<div class="grid-3" style="margin-bottom:20px">${shortlistHtml}</div>` : ''}
-    <div class="card">
-      <h3 style="margin-top:0">${escapeHtml(cmp.projectTitle)}</h3>
-      <div class="table-wrap">
-        <table class="clean-table">
-          <thead>
-            <tr>
-              <th>Posición</th>
-              <th>Dirección y Comuna</th>
-              <th>Estado actual</th>
-              <th>Puntaje</th>
-              <th>Costo estimado (UF)</th>
-              <th>Documentos faltantes y principal cuidado</th>
-            </tr>
-          </thead>
-          <tbody>${rowsHtml}</tbody>
+/* C1: /admin — PANEL ADMINISTRATIVO (ACCESO GRATIS ILIMITADO + DESPACHO CORREOS) */
+async function loadAdminOperations() {
+  if (!authToken || !currentUser?.unlimitedFreeAccess) return;
+  try {
+    const res = await fetch('/api/admin/operations', { headers: apiHeaders() });
+    const out = await res.json();
+    if (out.ok) {
+      adminOpsData = out;
+      if (currentPanelPage === 'admin') renderCurrentPanelPage();
+    }
+  } catch {}
+}
+
+async function adminApproveOrderAndDispatch(orderId, sendToPublicEntities = false) {
+  showToast('Confirmando pago y preparando despacho de correos desde msepulvedavargass@gmail.com…');
+  try {
+    const res = await fetch(`/api/orders/${encodeURIComponent(orderId)}/confirm-payment`, {
+      method: 'POST',
+      headers: apiHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ sendToPublicEntities })
+    });
+    const out = await res.json();
+    if (!out.ok) throw new Error(out.error || 'No se pudo aprobar.');
+    showToast(`Orden ${out.order.code} desbloqueada · ${out.emailDispatch?.dispatches?.length || 0} correo(s) procesados.`);
+    await loadAdminOperations();
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+function renderPaywallDeliveryBox({
+  title,
+  priceFormatted,
+  message,
+  timeline,
+  extraTimeline = '',
+  summaryLine = '',
+  order = null,
+  onPayClick,
+  intakeFieldsHtml = ''
+}) {
+  const entities = timeline?.institutionalRouting?.entities || [];
+  return `
+    <div class="card-lg" style="margin:18px 0;background:linear-gradient(145deg,#111318 0%,#1e293b 100%);color:#fff;border-color:#334155">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px;margin-bottom:12px">
+        <div>
+          <span style="font-family:var(--font-mono);font-size:9.5px;letter-spacing:0.15em;padding:4px 10px;border-radius:999px;background:rgba(37,99,235,0.28);color:#bfdbfe">RESPUESTA VERIFICADA TRAS EL PAGO</span>
+          <h3 style="font-family:var(--font-heading);font-size:20px;font-weight:500;margin:8px 0 4px;color:#fff">${escapeHtml(title)}</h3>
+          <p style="font-size:13px;color:rgba(255,255,255,0.8);margin:0;max-width:650px">${escapeHtml(message || summaryLine)}</p>
+        </div>
+        <div style="text-align:right">
+          <div style="font-family:var(--font-mono);font-size:10px;color:#93c5fd">VALOR ÚNICO</div>
+          <div style="font-family:var(--font-heading);font-size:32px;font-weight:500;color:#fff;line-height:1.1">${escapeHtml(priceFormatted)}</div>
+        </div>
+      </div>
+
+      ${
+        timeline
+          ? `
+        <div style="padding:12px 14px;border-radius:11px;background:rgba(16,185,129,0.16);border:1px solid rgba(52,211,153,0.45);margin-bottom:12px">
+          <div style="font-family:var(--font-mono);font-size:10px;letter-spacing:0.14em;color:#6ee7b7">PLAZO ESTIMADO DE ENTREGA · ${escapeHtml(timeline.daysLabel.toUpperCase())}</div>
+          <div style="font-size:13px;color:#ffffff;margin-top:4px">${escapeHtml(timeline.clientPromise)}</div>
+          <div style="font-size:11.5px;color:rgba(255,255,255,0.72);margin-top:4px">${escapeHtml(timeline.reason)} ${extraTimeline ? ' · ' + escapeHtml(extraTimeline) : ''}</div>
+        </div>`
+          : ''
+      }
+
+      ${
+        entities.length
+          ? `
+        <div style="padding:10px 13px;border-radius:10px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.12);margin-bottom:12px;font-size:12px;color:rgba(255,255,255,0.82)">
+          <strong style="display:block;margin-bottom:5px;color:#93c5fd">Entidades oficiales consultadas para tu informe:</strong>
+          ${entities
+            .map(
+              (e) =>
+                `<div style="margin-bottom:3px">• <strong>${escapeHtml(e.entityName)}</strong>${e.email ? ` (${escapeHtml(e.email)})` : ''} — ${escapeHtml(e.channel)}</div>`
+            )
+            .join('')}
+        </div>`
+          : ''
+      }
+
+      ${intakeFieldsHtml}
+
+      ${
+        order
+          ? `
+        <div style="padding:11px 14px;border-radius:10px;background:rgba(59,130,246,0.2);border:1px solid rgba(147,197,253,0.5);margin-bottom:12px;font-size:12.5px">
+          <strong>Orden registrada: ${escapeHtml(order.code)}</strong> · Estado: <strong>${escapeHtml(order.status)}</strong>.
+          ${order.mpCheckoutUrl ? `<div style="margin-top:8px"><a class="btn btn-white" href="${escapeHtml(order.mpCheckoutUrl)}" target="_blank" rel="noopener">Ir a pagar seguro con MercadoPago (${escapeHtml(priceFormatted)}) →</a></div>` : `<div style="margin-top:4px;color:rgba(255,255,255,0.8)">Completa el pago por transferencia o WhatsApp (+56 9 4453 2346) indicando el código <strong>${escapeHtml(order.code)}</strong> para desbloquear tu informe y despachar los correos oficiales.</div>`}
+        </div>`
+          : ''
+      }
+
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+        <button type="button" class="btn btn-white btn-lg" onclick="${onPayClick}">
+          ${order ? `Generar nuevo enlace de pago (${escapeHtml(priceFormatted)})` : `Pagar ${escapeHtml(priceFormatted)} y activar gestión →`}
+        </button>
+        <span style="font-size:11.5px;color:rgba(255,255,255,0.65)">Cuenta administradora (${escapeHtml(BOOT?.adminEmail || 'msepulvedavargass@gmail.com')}) tiene acceso gratis e ilimitado.</span>
+      </div>
+    </div>
+  `;
+}
+
+async function startDomicilioPaymentCheckout() {
+  const name = (wizard.applicantName || currentUser?.name || '').trim();
+  const email = (wizard.applicantEmail || currentUser?.email || '').trim();
+  if (!name || !email) {
+    showToast('Completa tu nombre y correo arriba para registrar tu orden y enviarte el informe.');
+    return;
+  }
+  try {
+    const res = await fetch('/api/services/orders', {
+      method: 'POST',
+      headers: apiHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({
+        serviceId: 'evaluacion_domicilio_50k',
+        priceClp: 50000,
+        applicantName: name,
+        applicantRut: wizard.applicantRut,
+        applicantEmail: email,
+        applicantPhone: wizard.applicantPhone || currentUser?.phone || '',
+        rolSii: wizard.rolSii,
+        communeId: wizard.communeId,
+        address: [wizard.street, wizard.streetNumber].filter(Boolean).join(' '),
+        businessIdea: wizard.customRubro || wizard.activityId,
+        hasCipAlready: wizard.cipStatus === 'permitido_cip' || wizard.cipStatus === 'condicionado_cip',
+        uploadedDocs: wizard.documents
+      })
+    });
+    const out = await res.json();
+    if (!out.ok) throw new Error(out.error || 'No se pudo generar la orden.');
+    wizard.paywallOrder = out.order;
+    if (out.checkoutUrl) window.open(out.checkoutUrl, '_blank', 'noopener');
+    showToast(`Orden ${out.order.code} creada · Plazo: ${out.timeline.daysLabel}.`);
+    renderCurrentPanelPage();
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+async function startEmprende100kCheckout() {
+  const name = (emprendeState.applicantName || currentUser?.name || '').trim();
+  const email = (emprendeState.applicantEmail || currentUser?.email || '').trim();
+  if (!name || !email) {
+    showToast('Completa tu nombre y correo electrónico arriba antes de continuar al pago.');
+    return;
+  }
+  try {
+    const res = await fetch('/api/services/orders', {
+      method: 'POST',
+      headers: apiHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({
+        serviceId: 'inicio_actividades_100k',
+        priceClp: 100000,
+        acceptedProposal: true,
+        applicantName: name,
+        applicantRut: emprendeState.applicantRut,
+        applicantEmail: email,
+        applicantPhone: emprendeState.applicantPhone || currentUser?.phone || '',
+        communeId: emprendeState.communeId,
+        address: emprendeState.address,
+        businessIdea: emprendeState.businessIdea,
+        hasSiiKey: emprendeState.hasSiiKey,
+        uploadedDocs: emprendeState.uploadedDocs
+      })
+    });
+    const out = await res.json();
+    if (!out.ok) throw new Error(out.error || 'No se pudo crear la orden.');
+    emprendeState.lastOrder = out.order;
+    if (out.checkoutUrl) window.open(out.checkoutUrl, '_blank', 'noopener');
+    showToast(`Orden ${out.order.code} creada ($100.000) · Plazo: ${out.timeline.daysLabel}.`);
+    renderCurrentPanelPage();
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+function renderAdminPage() {
+  const allActs = [];
+  BOOT.categories.forEach((c) => c.activities.forEach((a) => allActs.push({ ...a, catName: c.name })));
+  if (!adminOpsData && currentUser?.unlimitedFreeAccess) {
+    setTimeout(() => loadAdminOperations(), 40);
+  }
+  const orders = adminOpsData?.orders || [];
+  const emails = adminOpsData?.emailDispatches || [];
+
+  return `
+    <div class="page-header">
+      <div>
+        <div class="eyebrow" style="color:var(--emerald)">PANEL ADMINISTRATIVO · ACCESO GRATIS ILIMITADO</div>
+        <h1 class="h-panel">Órdenes, Correos Oficiales y Gobernanza.</h1>
+        <p class="page-header-desc">Control de solicitudes pagadas/pendientes, envío de correos desde ${escapeHtml(BOOT?.adminEmail || 'msepulvedavargass@gmail.com')} a clientes y municipalidades (DOM/MOP), y catálogo nacional de 346 comunas.</p>
+      </div>
+      <button type="button" class="btn btn-outline" onclick="loadAdminOperations()">↻ Actualizar órdenes y correos</button>
+    </div>
+
+    <div class="grid-4" style="margin-bottom:20px">
+      <div class="kpi-card"><div class="eyebrow">COMUNAS</div><div class="kpi-number">${BOOT.communes.length}</div><div class="kpi-sub">16 regiones de Chile</div></div>
+      <div class="kpi-card"><div class="eyebrow">ÓRDENES</div><div class="kpi-number">${orders.length}</div><div class="kpi-sub">Solicitudes registradas</div></div>
+      <div class="kpi-card"><div class="eyebrow">CORREOS</div><div class="kpi-number">${emails.length}</div><div class="kpi-sub">SMTP: ${adminOpsData?.smtp?.configured ? 'Activo' : 'Listo (falta SMTP_PASS)'}</div></div>
+      <div class="kpi-card"><div class="eyebrow">ACTIVIDADES</div><div class="kpi-number">${allActs.length}</div><div class="kpi-sub">+ rubros libres</div></div>
+    </div>
+
+    <div class="table-card" style="margin-bottom:20px">
+      <div style="padding:14px 18px;border-bottom:1px solid var(--border);font-weight:500">Órdenes de Clientes y Desbloqueo Post-Pago (${orders.length})</div>
+      <div class="table-scroll">
+        <table class="data-table">
+          <thead><tr><th>CÓDIGO</th><th>CLIENTE</th><th>TRÁMITE / COMUNA</th><th>PLAZO</th><th>PAGO</th><th>ACCIÓN</th></tr></thead>
+          <tbody>
+            ${
+              orders.length
+                ? orders
+                    .map(
+                      (o) => `
+                  <tr>
+                    <td><strong>${escapeHtml(o.code)}</strong></td>
+                    <td>${escapeHtml(o.applicantName || 'Sin nombre')}<div style="font-size:11px;color:var(--graphite-500)">${escapeHtml(o.applicantEmail || '')} ${o.applicantRut ? '· ' + escapeHtml(o.applicantRut) : ''}</div></td>
+                    <td><strong>${escapeHtml(o.serviceName)}</strong><div style="font-size:11px;color:var(--graphite-500)">${escapeHtml(o.communeName || '')} ${o.address ? '· ' + escapeHtml(o.address) : ''}</div></td>
+                    <td>${escapeHtml(o.timeline?.daysLabel || '2 a 5 días hábiles')}</td>
+                    <td><span class="status-pill ${o.paymentStatus === 'PAID' || o.paymentStatus === 'ADMIN_FREE_UNLOCKED' ? 'st-FAVORABLE' : 'st-CONDICIONADO'}">${escapeHtml(o.paymentStatus)}</span></td>
+                    <td>
+                      ${
+                        o.paymentStatus === 'PENDING_PAYMENT'
+                          ? `<button type="button" class="btn btn-primary" style="height:30px;padding:0 10px;font-size:11.5px" onclick="adminApproveOrderAndDispatch('${escapeHtml(o.id)}', false)">Aprobar pago + correo</button>`
+                          : `<span style="font-size:11.5px;color:var(--emerald)">✓ Desbloqueada</span>`
+                      }
+                    </td>
+                  </tr>`
+                    )
+                    .join('')
+                : `<tr><td colspan="6" style="text-align:center;color:var(--graphite-500);padding:20px">Aún no hay órdenes de clientes registradas.</td></tr>`
+            }
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="table-card" style="margin-bottom:20px">
+      <div style="padding:14px 18px;border-bottom:1px solid var(--border);font-weight:500">Registro de Correos desde ${escapeHtml(BOOT?.adminEmail || 'msepulvedavargass@gmail.com')} (${emails.length})</div>
+      <div class="table-scroll">
+        <table class="data-table">
+          <thead><tr><th>ORDEN</th><th>DESTINATARIO</th><th>ASUNTO</th><th>ESTADO</th></tr></thead>
+          <tbody>
+            ${
+              emails.length
+                ? emails
+                    .slice(0, 15)
+                    .map(
+                      (em) => `
+                  <tr>
+                    <td>${escapeHtml(em.orderCode || 'Manual')}</td>
+                    <td>${escapeHtml(em.to)}</td>
+                    <td>${escapeHtml(em.subject)}</td>
+                    <td><span class="status-pill ${em.status === 'SENT' ? 'st-FAVORABLE' : 'st-CONDICIONADO'}">${escapeHtml(em.status)}</span></td>
+                  </tr>`
+                    )
+                    .join('')
+                : `<tr><td colspan="4" style="text-align:center;color:var(--graphite-500);padding:18px">Sin correos despachados aún.</td></tr>`
+            }
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="table-card" style="margin-bottom:20px">
+      <div style="padding:14px 18px;border-bottom:1px solid var(--border);font-weight:500">Fuentes normativas (${BOOT.sources.length})</div>
+      <div class="table-scroll">
+        <table class="data-table">
+          <thead><tr><th>FUENTE</th><th>ORGANISMO</th><th>ALCANCE</th><th>ESTADO</th></tr></thead>
+          <tbody>
+            ${BOOT.sources
+              .map(
+                (s) => `
+              <tr>
+                <td><strong>${escapeHtml(s.title)}</strong><div><a href="${escapeHtml(s.referenceUrl)}" target="_blank" rel="noopener" style="font-size:11px;color:var(--graphite-500)">Abrir enlace oficial ↗</a></div></td>
+                <td>${escapeHtml(s.authority)}</td>
+                <td>${escapeHtml(s.commune)}</td>
+                <td><span class="status-pill st-FAVORABLE">${escapeHtml(s.status)}</span></td>
+              </tr>`
+              )
+              .join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="table-card">
+      <div style="padding:14px 18px;border-bottom:1px solid var(--border);font-weight:500">Reglas estructuradas de evaluación (${BOOT.rules.length})</div>
+      <div class="table-scroll">
+        <table class="data-table">
+          <thead><tr><th>REGLA</th><th>CONDICIÓN</th><th>TIPO</th><th>FUENTE</th></tr></thead>
+          <tbody>
+            ${BOOT.rules
+              .map(
+                (r) => `
+              <tr>
+                <td><strong>${escapeHtml(r.title)}</strong></td>
+                <td style="font-family:var(--font-mono);font-size:11px">${escapeHtml(r.expression)}</td>
+                <td>${escapeHtml(r.type)}</td>
+                <td>${escapeHtml(r.source)}</td>
+              </tr>`
+              )
+              .join('')}
+          </tbody>
         </table>
       </div>
     </div>
   `;
-  bind3DTiltEffects();
 }
 
 /* =========================================================
-   STEP 4: WHITE LABEL / CUSTOM REPORT HEADER
+   PAQUETE EMPRENDE TODO-EN-UNO ($100.000) + VENTA CRUZADA INTEGRAL
    ========================================================= */
-function populateWhiteLabelForm() {
-  document.getElementById('wl-name').value = whiteLabelConfig.agencyName || '';
-  document.getElementById('wl-broker').value = whiteLabelConfig.brokerName || '';
-  document.getElementById('wl-phone').value = whiteLabelConfig.brokerPhone || '';
-  document.getElementById('wl-email').value = whiteLabelConfig.brokerEmail || '';
-  document.getElementById('wl-footer').value = whiteLabelConfig.footerNote || '';
-  updateWhiteLabelPreview();
-}
-
-function updateWhiteLabelPreview() {
-  const agEl = document.getElementById('preview-wl-agency');
-  const ctEl = document.getElementById('preview-wl-contact');
-  if (!agEl || !ctEl) return;
-  agEl.textContent = whiteLabelConfig.agencyName.trim() || 'LOCALCHECK';
-  const parts = [
-    whiteLabelConfig.brokerName.trim(),
-    whiteLabelConfig.brokerPhone.trim(),
-    whiteLabelConfig.brokerEmail.trim()
-  ].filter(Boolean);
-  ctEl.textContent = parts.length
-    ? `Contacto comercial: ${parts.join(' · ')}`
-    : 'Completa tus datos a la izquierda para mostrarlos en cada PDF.';
-}
-
-function saveWhiteLabelLocal(event) {
-  event.preventDefault();
-  whiteLabelConfig = {
-    agencyName: document.getElementById('wl-name').value.trim(),
-    brokerName: document.getElementById('wl-broker').value.trim(),
-    brokerPhone: document.getElementById('wl-phone').value.trim(),
-    brokerEmail: document.getElementById('wl-email').value.trim(),
-    footerNote: document.getElementById('wl-footer').value.trim()
-  };
-  try {
-    localStorage.setItem(STORAGE_KEYS.WHITELABEL, JSON.stringify(whiteLabelConfig));
-  } catch (_) {}
-  updateWhiteLabelPreview();
-  showToast('Tus datos comerciales quedaron listos para los próximos informes PDF.');
-}
-
-function clearAllLocalData() {
-  if (!window.confirm('¿Confirmas borrar todos los locales guardados y tus datos de contacto de este navegador?')) {
+function handleCrossSellAction(actionType, serviceId, activityName, address, communeId) {
+  if (actionType === 'open_comparador') {
+    openWorkspace('comparador');
     return;
   }
-  savedPassports = [];
-  selectedPassportId = null;
-  whiteLabelConfig = { agencyName: '', brokerName: '', brokerPhone: '', brokerEmail: '', footerNote: '' };
-  comparatorRows = [createEmptyComparatorRow(1), createEmptyComparatorRow(2)];
+  if (actionType === 'open_carpeta') {
+    const commObj = BOOT?.communes?.find((c) => c.id === communeId);
+    if (commObj) {
+      carpetaState.region = commObj.region;
+      carpetaState.communeId = commObj.id;
+    }
+    if (address) carpetaState.address = address;
+    if (activityName) carpetaState.customRubro = activityName;
+    openWorkspace('carpeta');
+    loadPatentFolderRequirements();
+    return;
+  }
+  if (activityName) emprendeState.businessIdea = activityName;
+  if (address) emprendeState.address = address;
+  if (communeId) emprendeState.communeId = communeId;
+  if (actionType === 'request_service') {
+    requestQuickComplementService(serviceId, activityName, address, communeId);
+    return;
+  }
+  openWorkspace('emprende');
+}
+
+async function requestQuickComplementService(serviceId, activityName, address, communeId) {
+  const comm = BOOT.communes.find((c) => c.id === communeId);
   try {
-    localStorage.removeItem(STORAGE_KEYS.PASSPORTS);
-    localStorage.removeItem(STORAGE_KEYS.WHITELABEL);
-    localStorage.removeItem(STORAGE_KEYS.COMPARATOR);
-  } catch (_) {}
-  updatePassportCounters();
-  populateWhiteLabelForm();
-  renderPassportsWorkspace();
-  renderComparatorRows();
-  showToast('Todos tus datos locales fueron eliminados.');
+    const res = await fetch('/api/services/orders', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(authToken ? { Authorization: `Bearer ${authToken}` } : {})
+      },
+      body: JSON.stringify({
+        serviceId,
+        businessIdea: activityName || emprendeState.businessIdea,
+        address: address || emprendeState.address,
+        communeName: comm?.name || '',
+        applicantName: currentUser?.name || emprendeState.applicantName,
+        applicantEmail: currentUser?.email || emprendeState.applicantEmail
+      })
+    });
+    const out = await res.json();
+    if (!out.ok) throw new Error(out.error || 'No se pudo registrar.');
+    emprendeState.lastOrder = out.order;
+    showToast(`Solicitud registrada (${out.order.code}). Te mostramos el detalle en Emprende.`);
+    openWorkspace('emprende');
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+async function handleEmprendeDocAutofill(ev) {
+  const file = ev.target.files?.[0];
+  if (!file) return;
+  showToast('Leyendo tu archivo para autollenar el formulario…');
+  const parsed = await parseFileViaAutofillApi(file);
+  emprendeState.uploadedDocs.push({
+    name: file.name,
+    type: parsed?.documentType || 'Documento de respaldo',
+    sizeKb: Math.max(1, Math.round(file.size / 1024))
+  });
+  if (parsed?.detectedFields) {
+    const f = parsed.detectedFields;
+    if (f.rut) emprendeState.applicantRut = f.rut;
+    if (f.companyName && !emprendeState.applicantName) emprendeState.applicantName = f.companyName;
+    if (f.communeId) emprendeState.communeId = f.communeId;
+    if (f.street) emprendeState.address = [f.street, f.streetNumber].filter(Boolean).join(' ');
+    if (f.suggestedActivityId && !emprendeState.businessIdea) emprendeState.businessIdea = f.suggestedActivityId;
+    emprendeState.autofillSummary = parsed.plainSummary;
+    showToast(`Autollenado aplicado (${parsed.fieldsDetectedCount} campos detectados).`);
+  }
+  renderCurrentPanelPage();
+}
+
+async function generateEmprendeProposal() {
+  if (emprendeState.businessIdea.trim().length < 3) {
+    showToast('Cuéntanos brevemente de qué se trata tu negocio o idea.');
+    return;
+  }
+  try {
+    const res = await fetch('/api/emprende/proposal', {
+      method: 'POST',
+      headers: apiHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({
+        communeId: emprendeState.communeId,
+        businessIdea: emprendeState.businessIdea,
+        personType: emprendeState.personType,
+        worksFromHome: emprendeState.worksFromHome,
+        sellsPhysicalProducts: emprendeState.sellsPhysicalProducts,
+        expectsInvoices: emprendeState.expectsInvoices,
+        annualSalesBracket: emprendeState.annualSalesBracket,
+        hasSiiKey: emprendeState.hasSiiKey,
+        paidOrderId: emprendeState.lastOrder?.id || null
+      })
+    });
+    const out = await res.json();
+    if (!out.ok) throw new Error(out.error || 'No se pudo analizar la propuesta.');
+    emprendeState.proposal = out;
+    emprendeState.acceptedProposal = false;
+    showToast(out.unlocked ? 'Propuesta tributaria desbloqueada.' : 'Plazo calculado. Paga $100.000 para desbloquear tu propuesta e iniciar el trámite.');
+    renderCurrentPanelPage();
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+async function acceptAndOrder100kPackage() {
+  if (!emprendeState.proposal) {
+    showToast('Primero genera tu propuesta inteligente para revisarla.');
+    return;
+  }
+  if (!emprendeState.acceptedProposal) {
+    showToast('Marca que aceptas la propuesta antes de continuar.');
+    return;
+  }
+  if (!emprendeState.applicantName.trim() || !emprendeState.applicantEmail.trim()) {
+    showToast('Completa tu nombre y correo para enviarte el enlace de pago y seguimiento.');
+    return;
+  }
+  emprendeState.submitting = true;
+  renderCurrentPanelPage();
+  try {
+    const comm = BOOT.communes.find((c) => c.id === emprendeState.communeId);
+    const res = await fetch('/api/services/orders', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(authToken ? { Authorization: `Bearer ${authToken}` } : {})
+      },
+      body: JSON.stringify({
+        serviceId: 'inicio_actividades_100k',
+        priceClp: 100000,
+        priceFormatted: '$100.000',
+        acceptedProposal: true,
+        applicantName: emprendeState.applicantName,
+        applicantRut: emprendeState.applicantRut,
+        applicantEmail: emprendeState.applicantEmail,
+        applicantPhone: emprendeState.applicantPhone,
+        businessIdea: emprendeState.businessIdea,
+        communeName: comm?.name || 'Santiago',
+        address: emprendeState.address,
+        hasSiiKey: emprendeState.hasSiiKey,
+        siiKeyConsentProvided: emprendeState.siiKeyConsentProvided,
+        proposal: emprendeState.proposal,
+        uploadedDocs: emprendeState.uploadedDocs
+      })
+    });
+    const out = await res.json();
+    if (!out.ok) throw new Error(out.error || 'Error registrando el paquete.');
+    emprendeState.lastOrder = out.order;
+    showToast(`¡Propuesta aceptada! Orden ${out.order.code} creada por $100.000.`);
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    emprendeState.submitting = false;
+    renderCurrentPanelPage();
+  }
+}
+
+function renderEmprendePage() {
+  if (currentUser) {
+    if (!emprendeState.applicantName) emprendeState.applicantName = currentUser.name || '';
+    if (!emprendeState.applicantEmail) emprendeState.applicantEmail = currentUser.email || '';
+  }
+  const prop = emprendeState.proposal;
+  const services = BOOT.entrepreneurServices || [];
+
+  return `
+    <div class="page-header">
+      <div>
+        <div class="eyebrow" style="color:var(--cobalt)">DE LA IDEA A TU NEGOCIO FUNCIONANDO</div>
+        <h1 class="h-panel">Emprende Todo-en-Uno: Inicio de Actividades SII ($100.000) y Permisos.</h1>
+        <p class="page-header-desc">No necesitas saber de impuestos ni trámites municipales. Sube tus documentos para autollenar tus datos, te recomendamos la mejor categoría del SII en palabras simples y cuando aceptes lo hacemos por ti.</p>
+      </div>
+    </div>
+
+    ${
+      emprendeState.lastOrder
+        ? `
+      <div class="card" style="margin-bottom:18px;border-color:rgba(16,185,129,0.5);background:var(--emerald-soft)">
+        <div class="eyebrow" style="color:#065f46">SOLICITUD REGISTRADA · ${escapeHtml(emprendeState.lastOrder.code)}</div>
+        <strong style="font-size:15px;display:block;margin:4px 0;color:#064e3b">${escapeHtml(emprendeState.lastOrder.serviceName)} (${escapeHtml(emprendeState.lastOrder.priceFormatted)})</strong>
+        <p style="font-size:12.5px;color:#065f46;margin:0">
+          ${
+            emprendeState.lastOrder.needsSiiKeyCreation
+              ? 'Incluimos la creación de tu Clave Tributaria del SII dentro del mismo paquete de $100.000. Un especialista te contactará con el enlace de pago y la guía simple para iniciar.'
+              : 'Te enviaremos el enlace de pago y el acceso seguro para ingresar tu Clave SII y ejecutar el trámite con tus datos autollenados.'
+          }
+        </p>
+      </div>`
+        : ''
+    }
+
+    <!-- PAQUETE ESTRELLA $100.000 -->
+    <div class="card-lg" style="margin-bottom:22px;border-color:rgba(37,99,235,0.32)">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px;margin-bottom:16px">
+        <div>
+          <span class="status-pill st-FAVORABLE">PAQUETE COMPLETO · $100.000 PAGO ÚNICO</span>
+          <h2 style="font-family:var(--font-heading);font-size:21px;font-weight:500;margin:8px 0 4px">Inicio de Actividades SII + Propuesta Tributaria Inteligente</h2>
+          <p style="font-size:13px;color:var(--graphite-500);margin:0">Incluye autollenado con tus archivos, análisis de Primera vs Segunda Categoría, códigos SII exactos y <strong>creación de Clave del SII sin costo extra si aún no tienes</strong>.</p>
+        </div>
+        <label class="btn btn-primary" style="cursor:pointer">
+          <span>↑ Subir archivo para autollenar</span>
+          <input type="file" accept=".pdf,.txt,.png,.jpg,.jpeg,.doc,.docx" style="display:none" onchange="handleEmprendeDocAutofill(event)" />
+        </label>
+      </div>
+
+      ${emprendeState.autofillSummary ? `<div style="margin-bottom:14px;padding:9px 13px;border-radius:9px;background:var(--emerald-soft);color:#065f46;font-size:12px">✓ ${escapeHtml(emprendeState.autofillSummary)}</div>` : ''}
+
+      <div class="grid-2" style="gap:14px">
+        <label class="field">
+          <span class="field-label">¿Qué negocio quieres abrir? (en tus propias palabras) ${qTip('Ej: cafetería, barbería, tienda online de ropa, taller mecánico, servicios de marketing, pastelería desde casa...')}</span>
+          <input class="input" type="text" placeholder="Ej: Quiero abrir una cafetería con pastelería en Providencia" value="${escapeHtml(emprendeState.businessIdea)}" oninput="emprendeState.businessIdea=this.value" />
+        </label>
+
+        <label class="field">
+          <span class="field-label">¿Cómo vas a trabajar? ${qTip('Si aún no tienes empresa creada, te orientamos si te conviene partir con tu RUT personal o crear una SpA/EIRL.')}</span>
+          <select class="select" onchange="emprendeState.personType=this.value">
+            <option value="persona_natural" ${emprendeState.personType === 'persona_natural' ? 'selected' : ''}>Con mi propio RUT (Persona Natural)</option>
+            <option value="empresa_spa" ${emprendeState.personType === 'empresa_spa' ? 'selected' : ''}>Ya tengo una Empresa (SpA / EIRL / Ltda.)</option>
+            <option value="no_tengo_empresa" ${emprendeState.personType === 'no_tengo_empresa' ? 'selected' : ''}>Aún no sé — quiero que me recomienden qué conviene</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span class="field-label">¿Tienes Clave Tributaria del SII? ${qTip('La Clave del SII es obligatoria para hacer el Inicio de Actividades. Si no la tienes, te la creamos incluida dentro de los $100.000.')}</span>
+          <select class="select" onchange="emprendeState.hasSiiKey=this.value;renderCurrentPanelPage();">
+            <option value="si" ${emprendeState.hasSiiKey === 'si' ? 'selected' : ''}>Sí, tengo mi Clave del SII (o ClaveÚnica)</option>
+            <option value="no" ${emprendeState.hasSiiKey === 'no' ? 'selected' : ''}>No tengo clave del SII — créenmela dentro del paquete de $100.000</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span class="field-label">Comuna donde funcionará el negocio (346 comunas de Chile)</span>
+          <select class="select" onchange="emprendeState.communeId=this.value">
+            ${renderGroupedCommuneOptions(emprendeState.communeId)}
+          </select>
+        </label>
+
+        <label class="field">
+          <span class="field-label">Tu nombre o Razón Social</span>
+          <input class="input" type="text" placeholder="Se autollena al subir tu cédula o escritura" value="${escapeHtml(emprendeState.applicantName)}" oninput="emprendeState.applicantName=this.value" />
+        </label>
+
+        <label class="field">
+          <span class="field-label">RUT (persona o empresa)</span>
+          <input class="input" type="text" placeholder="Ej: 12.345.678-9" value="${escapeHtml(emprendeState.applicantRut)}" oninput="emprendeState.applicantRut=this.value" />
+        </label>
+
+        <label class="field">
+          <span class="field-label">Correo electrónico de contacto</span>
+          <input class="input" type="email" placeholder="tu@correo.cl" value="${escapeHtml(emprendeState.applicantEmail)}" oninput="emprendeState.applicantEmail=this.value" />
+        </label>
+
+        <label class="field">
+          <span class="field-label">Dirección del local o domicilio tributario</span>
+          <input class="input" type="text" placeholder="Se autollena al subir tu arriendo o escritura" value="${escapeHtml(emprendeState.address)}" oninput="emprendeState.address=this.value" />
+        </label>
+      </div>
+
+      <div style="display:flex;gap:18px;flex-wrap:wrap;margin:6px 0 16px;font-size:12.5px">
+        <label style="display:flex;align-items:center;gap:7px;cursor:pointer">
+          <input type="checkbox" ${emprendeState.sellsPhysicalProducts ? 'checked' : ''} onchange="emprendeState.sellsPhysicalProducts=this.checked" />
+          <span>Venderé productos, alimentos o mercadería</span>
+        </label>
+        <label style="display:flex;align-items:center;gap:7px;cursor:pointer">
+          <input type="checkbox" ${emprendeState.expectsInvoices ? 'checked' : ''} onchange="emprendeState.expectsInvoices=this.checked" />
+          <span>Necesito dar boletas o facturas con IVA</span>
+        </label>
+        <label style="display:flex;align-items:center;gap:7px;cursor:pointer">
+          <input type="checkbox" ${emprendeState.worksFromHome ? 'checked' : ''} onchange="emprendeState.worksFromHome=this.checked" />
+          <span>Empezaré desde mi casa (evaluar Microempresa Familiar)</span>
+        </label>
+      </div>
+
+      <button type="button" class="btn btn-primary btn-lg" onclick="generateEmprendeProposal()">
+        ✦ Analizar mi idea y generar propuesta inteligente →
+      </button>
+
+      ${
+        prop
+          ? prop.unlocked === false
+            ? renderPaywallDeliveryBox({
+                title: 'Tu Propuesta Tributaria e Inicio de Actividades SII está lista',
+                priceFormatted: '$100.000',
+                serviceId: 'inicio_actividades_100k',
+                message: prop.paywallMessage,
+                timeline: prop.timeline,
+                summaryLine: prop.siiKeyCreationIncluded
+                  ? 'Incluye creación de Clave Tributaria del SII sin costo extra + categoría tributaria + códigos SII + gestión completa.'
+                  : 'Incluye análisis de categoría SII + régimen tributario + códigos CIIU exactos + ejecución de tu Inicio de Actividades.',
+                order: emprendeState.lastOrder,
+                onPayClick: 'startEmprende100kCheckout()'
+              })
+            : `
+        <div class="card" style="margin-top:20px;background:var(--muted);border:1.5px solid var(--cobalt)">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+            <div class="eyebrow" style="color:var(--cobalt)">PROPUESTA VERIFICADA PARA TU INICIO DE ACTIVIDADES</div>
+            ${prop.timeline ? `<span class="status-pill st-FAVORABLE">Plazo estimado: ${escapeHtml(prop.timeline.daysLabel)}</span>` : ''}
+          </div>
+          <h3 style="font-family:var(--font-heading);font-size:18px;font-weight:500;margin:6px 0 10px">${escapeHtml(prop.recommendedCategory)}</h3>
+          <dl class="dl-box" style="background:#fff;margin-bottom:14px">
+            <div class="dl-row"><dt>FIGURA SUGERIDA</dt><dd>${escapeHtml(prop.recommendedEntity)}</dd></div>
+            <div class="dl-row"><dt>RÉGIMEN TRIBUTARIO</dt><dd>${escapeHtml(prop.recommendedRegime)}</dd></div>
+            <div class="dl-row"><dt>CÓDIGO SII PROPUESTO</dt><dd>${escapeHtml(prop.siiCodes[0].code)} — ${escapeHtml(prop.siiCodes[0].name)} (${escapeHtml(prop.siiCodes[0].iva)})</dd></div>
+            <div class="dl-row"><dt>CLAVE DEL SII</dt><dd>${prop.siiKeyCreationIncluded ? 'Incluimos la creación de tu Clave SII dentro de los $100.000' : 'Se solicitará tu Clave Tributaria SII como requisito al aprobar'}</dd></div>
+            ${prop.timeline ? `<div class="dl-row"><dt>ENTREGA ESTIMADA</dt><dd>${escapeHtml(prop.timeline.daysLabel)} (${escapeHtml(prop.timeline.estimatedDateFrom)} al ${escapeHtml(prop.timeline.estimatedDateTo)})</dd></div>` : ''}
+          </dl>
+
+          <div style="font-size:12.5px;color:var(--graphite-700);margin-bottom:14px">
+            <strong style="display:block;margin-bottom:6px">Explicación paso a paso en palabras simples:</strong>
+            ${prop.plainSteps.map((s) => `<div style="margin-bottom:5px">• ${escapeHtml(s)}</div>`).join('')}
+          </div>
+
+          <label style="display:flex;align-items:flex-start;gap:9px;font-size:12.5px;margin-bottom:10px;cursor:pointer">
+            <input type="checkbox" ${emprendeState.acceptedProposal ? 'checked' : ''} onchange="emprendeState.acceptedProposal=this.checked" style="margin-top:3px" />
+            <span><strong>Acepto esta propuesta de Inicio de Actividades</strong> y confirmo que quiero avanzar con el trámite.</span>
+          </label>
+
+          <label style="display:flex;align-items:flex-start;gap:9px;font-size:12px;color:var(--graphite-600);margin-bottom:16px;cursor:pointer">
+            <input type="checkbox" ${emprendeState.siiKeyConsentProvided ? 'checked' : ''} onchange="emprendeState.siiKeyConsentProvided=this.checked" style="margin-top:3px" />
+            <span>${prop.siiKeyCreationIncluded ? 'Entiendo que me ayudarán a crear mi Clave del SII sin costo adicional dentro de este paquete.' : 'Entiendo que como requisito del trámite deberé entregar mi Clave del SII en el canal seguro luego del pago.'}</span>
+          </label>
+
+          <button type="button" class="btn btn-primary btn-lg" ${emprendeState.submitting ? 'disabled' : ''} onclick="acceptAndOrder100kPackage()">
+            ${emprendeState.submitting ? 'Registrando tu paquete…' : currentUser?.unlimitedFreeAccess ? 'Confirmar gestión (Admin Gratis) →' : 'Aceptar propuesta y activar gestión ($100.000) →'}
+          </button>
+        </div>`
+          : ''
+      }
+    </div>
+
+    <!-- SERVICIOS INTEGRALES COMPLEMENTARIOS -->
+    <div style="margin-bottom:12px">
+      <div class="eyebrow" style="color:var(--emerald)">SOLUCIÓN INTEGRAL PARA EMPRENDEDORES</div>
+      <h2 style="font-family:var(--font-heading);font-size:20px;font-weight:400;margin:4px 0 0">Todo lo que necesitas para abrir y vender legalmente</h2>
+    </div>
+
+    <div class="grid-2" style="gap:14px">
+      ${services
+        .filter((s) => s.id !== 'inicio_actividades_100k')
+        .map(
+          (s) => `
+        <div class="card card-hover" style="display:flex;flex-direction:column;justify-content:space-between">
+          <div>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px">
+              <span class="eyebrow" style="color:var(--cobalt)">${escapeHtml(s.badge)}</span>
+              <strong style="font-family:var(--font-heading);font-size:17px">${escapeHtml(s.priceFormatted)}</strong>
+            </div>
+            <h3 style="font-family:var(--font-heading);font-size:15.5px;font-weight:500;margin:0 0 6px">${escapeHtml(s.name)}</h3>
+            <p style="font-size:12.5px;color:var(--graphite-600);margin:0 0 12px">${escapeHtml(s.plainSummary)}</p>
+            <ul style="margin:0 0 14px;padding-left:16px;font-size:12px;color:var(--graphite-600)">
+              ${s.includes.map((i) => `<li style="margin-bottom:4px">${escapeHtml(i)}</li>`).join('')}
+            </ul>
+          </div>
+          <button type="button" class="btn btn-outline" style="width:100%" onclick="requestQuickComplementService('${escapeHtml(s.id)}', emprendeState.businessIdea || '${escapeHtml(s.shortName)}', emprendeState.address, emprendeState.communeId)">
+            Solicitar ${escapeHtml(s.shortName)} (${escapeHtml(s.priceFormatted)}) →
+          </button>
+        </div>`
+        )
+        .join('')}
+    </div>
+  `;
 }
 
 /* =========================================================
-   GLOBAL EVENT LISTENERS
+   ESCALÓN 2: CONSTRUCCIÓN Y REVISIÓN DE CARPETA DE PATENTE ($50.000)
+   (346 comunas de Chile · 1 a 1 con fuentes oficiales actualizadas a diario)
+   ========================================================= */
+async function loadPatentFolderRequirements() {
+  carpetaState.loading = true;
+  renderCurrentPanelPage();
+  try {
+    const res = await fetch('/api/patent-folder/requirements', {
+      method: 'POST',
+      headers: apiHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({
+        communeId: carpetaState.communeId,
+        address: carpetaState.address,
+        patentTypeId: carpetaState.patentTypeId,
+        activityId: carpetaState.customRubro.trim().length >= 3 ? 'rubro_personalizado' : carpetaState.activityId,
+        customRubro: carpetaState.customRubro,
+        applicantType: carpetaState.applicantType,
+        occupancyType: carpetaState.address.trim().length >= 3 ? carpetaState.occupancyType : 'sin_local_aun',
+        paidOrderId: carpetaState.lastOrder?.id || null
+      })
+    });
+    const out = await res.json();
+    if (!out.ok) throw new Error(out.error || 'No se pudo generar la lista.');
+    carpetaState.folderData = out;
+    carpetaState.uploadedByReq = {};
+    carpetaState.qualificationSummary = null;
+    showToast(
+      out.unlocked
+        ? `Lista 1 a 1 desbloqueada: ${out.totalRequirements} requisitos oficiales para ${out.commune.name}.`
+        : `${out.totalRequirements} requisitos identificados para ${out.commune.name}. Paga $50.000 para desbloquear y auditar tu carpeta.`
+    );
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    carpetaState.loading = false;
+    renderCurrentPanelPage();
+  }
+}
+
+async function handleCarpetaDocUpload(reqId, ev) {
+  const file = ev.target.files?.[0];
+  if (!file || !carpetaState.folderData) return;
+  showToast(`Auditando "${file.name}" contra los requisitos oficiales…`);
+  try {
+    const contentBase64 = await new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || '').slice(0, 2600000));
+      reader.onerror = () => resolve('');
+      reader.readAsDataURL(file);
+    });
+    const res = await fetch('/api/patent-folder/audit-document', {
+      method: 'POST',
+      headers: apiHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({
+        requirementId: reqId,
+        communeId: carpetaState.communeId,
+        fileName: file.name,
+        mimeType: file.type,
+        contentBase64,
+        requirements: carpetaState.folderData.requirements,
+        uploadedByReq: carpetaState.uploadedByReq,
+        paidOrderId: carpetaState.lastOrder?.id || null
+      })
+    });
+    const out = await res.json();
+    if (!out.ok) throw new Error(out.error || 'No se pudo revisar el archivo.');
+    carpetaState.uploadedByReq[reqId] = out;
+    if (out.qualificationSummary) carpetaState.qualificationSummary = out.qualificationSummary;
+    showToast(out.verdictLabel);
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    renderCurrentPanelPage();
+  }
+}
+
+async function triggerDailySourcesRefresh() {
+  showToast('Verificando portales y normas oficiales de Chile en vivo…');
+  try {
+    const res = await fetch('/api/normativa/sync-daily', { method: 'POST' });
+    const out = await res.json();
+    if (out.ok && out.dailySync) {
+      BOOT.dailySync = out.dailySync;
+      if (carpetaState.folderData) {
+        carpetaState.folderData.dailyVerification = {
+          lastVerifiedAt: out.dailySync.lastRunAt,
+          cadenceHours: out.dailySync.cadenceHours,
+          totalOfficialSources: out.dailySync.totalSources,
+          confirmedReachableCount: out.dailySync.confirmedReachableCount
+        };
+      }
+      showToast(`Fuentes oficiales verificadas hoy (${out.dailySync.confirmedReachableCount}/${out.dailySync.totalSources} activas).`);
+      renderCurrentPanelPage();
+    }
+  } catch {
+    showToast('No se pudo actualizar en este instante.');
+  }
+}
+
+async function contractCarpeta50kService() {
+  const fd = carpetaState.folderData;
+  if (!fd) {
+    showToast('Primero genera tu lista 1 a 1 de requisitos arriba.');
+    return;
+  }
+  const name = carpetaState.applicantName.trim() || currentUser?.name || '';
+  const email = carpetaState.applicantEmail.trim() || currentUser?.email || '';
+  if (!name || !email) {
+    showToast('Ingresa tu nombre y correo para enviarte el enlace de pago ($50.000) y seguimiento.');
+    return;
+  }
+  carpetaState.submitting = true;
+  renderCurrentPanelPage();
+  try {
+    const uploadedDocs = Object.values(carpetaState.uploadedByReq).map((u) => ({
+      requirementId: u.requirementId,
+      fileName: u.fileName,
+      status: u.status,
+      verdictLabel: u.verdictLabel
+    }));
+    const res = await fetch('/api/services/orders', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(authToken ? { Authorization: `Bearer ${authToken}` } : {})
+      },
+      body: JSON.stringify({
+        serviceId: 'carpeta_patente_50k',
+        priceClp: 50000,
+        priceFormatted: '$50.000',
+        acceptedProposal: true,
+        applicantName: name,
+        applicantEmail: email,
+        businessIdea: `${fd.patentType.name} — ${fd.activity.name}`,
+        communeName: `${fd.commune.name} (${fd.commune.region})`,
+        address: fd.address || 'Aún sin local arrendado',
+        uploadedDocs
+      })
+    });
+    const out = await res.json();
+    if (!out.ok) throw new Error(out.error || 'No se pudo registrar el servicio.');
+    carpetaState.lastOrder = out.order;
+    showToast(`¡Evaluación de Carpeta registrada (${out.order.code}) por $50.000!`);
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    carpetaState.submitting = false;
+    renderCurrentPanelPage();
+  }
+}
+
+function renderCarpetaPatentePage() {
+  if (currentUser) {
+    if (!carpetaState.applicantName) carpetaState.applicantName = currentUser.name || '';
+    if (!carpetaState.applicantEmail) carpetaState.applicantEmail = currentUser.email || '';
+  }
+  const regionCommunes = BOOT.communes.filter((c) => c.region === carpetaState.region);
+  if (!regionCommunes.some((c) => c.id === carpetaState.communeId) && regionCommunes[0]) {
+    carpetaState.communeId = regionCommunes[0].id;
+  }
+
+  const patentTypes = BOOT.patentTypes || [];
+  const allActs = BOOT.categories.flatMap((c) => c.activities.map((a) => ({ ...a, catName: c.name })));
+  const fd = carpetaState.folderData;
+  const sync = BOOT.dailySync || {};
+  const qual = carpetaState.qualificationSummary;
+
+  const lastCheckedStr = (fd?.dailyVerification?.lastVerifiedAt || sync.lastRunAt || new Date().toISOString()).slice(0, 10);
+
+  return `
+    <div class="page-header">
+      <div>
+        <div class="eyebrow" style="color:var(--emerald)">ESCALÓN 2 · PRECISIÓN 1 A 1 EN LAS 346 COMUNAS DE CHILE</div>
+        <h1 class="h-panel">Construcción y Revisión de Carpeta de Patente Municipal.</h1>
+        <p class="page-header-desc">Ingresa tu comuna (aunque aún no arriendes local) y la patente que buscas. Te entregamos la lista exacta 1 a 1 con fuentes oficiales verificadas todos los días, puedes subir lo que ya tienes y te decimos al instante si calificas y qué te falta.</p>
+      </div>
+      <button type="button" class="btn btn-outline" onclick="triggerDailySourcesRefresh()">↻ Verificar fuentes hoy (${escapeHtml(lastCheckedStr)})</button>
+    </div>
+
+    ${
+      carpetaState.lastOrder
+        ? `
+      <div class="card" style="margin-bottom:18px;border-color:rgba(16,185,129,0.5);background:var(--emerald-soft)">
+        <div class="eyebrow" style="color:#065f46">SERVICIO SOLICITADO · ${escapeHtml(carpetaState.lastOrder.code)}</div>
+        <strong style="font-size:15px;display:block;margin:4px 0;color:#064e3b">Evaluación de Carpeta de Patente (${escapeHtml(carpetaState.lastOrder.priceFormatted)})</strong>
+        <p style="font-size:12.5px;color:#065f46;margin:0 0 10px">Recibimos tus antecedentes y archivos cargados para la evaluación 1 a 1 de tu carpeta. Te enviaremos el enlace de pago ($50.000). Si además necesitas evaluar el domicilio donde instalarás el negocio, corresponde a un servicio aparte de $50.000.</p>
+        <button type="button" class="btn btn-primary" onclick="openWorkspace('emprende')">Subir al Escalón 3: Inicio de Actividades →</button>
+      </div>`
+        : ''
+    }
+
+    <!-- CONFIGURADOR DE COMUNA + PATENTE + RUBRO -->
+    <div class="card-lg" style="margin-bottom:20px">
+      <div class="grid-2" style="gap:14px">
+        <label class="field">
+          <span class="field-label">Región (16 regiones de Chile) ${qTip('Cobertura nacional completa en las 16 regiones y 346 comunas de Chile.')}</span>
+          <select class="select" onchange="carpetaState.region=this.value;const first=BOOT.communes.find(c=>c.region===this.value);if(first)carpetaState.communeId=first.id;renderCurrentPanelPage();">
+            ${BOOT.regions.map((r) => `<option value="${escapeHtml(r)}" ${r === carpetaState.region ? 'selected' : ''}>${escapeHtml(r)}</option>`).join('')}
+          </select>
+        </label>
+
+        <label class="field">
+          <span class="field-label">Comuna ${qTip('Selecciona cualquiera de las 346 comunas de Chile donde pedirás la patente.')}</span>
+          <select class="select" onchange="carpetaState.communeId=this.value">
+            ${regionCommunes.map((c) => `<option value="${escapeHtml(c.id)}" ${c.id === carpetaState.communeId ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}
+          </select>
+        </label>
+
+        <label class="field">
+          <span class="field-label">Dirección del local (opcional si aún no arriendas) ${qTip('Si todavía no tienes un local arrendado, déjalo vacío: igual te entregamos la lista exacta 1 a 1 para tu comuna.')}</span>
+          <input class="input" type="text" placeholder="Ej: Av. Providencia 1234 (o déjalo vacío)" value="${escapeHtml(carpetaState.address)}" oninput="carpetaState.address=this.value" />
+        </label>
+
+        <label class="field">
+          <span class="field-label">Patente municipal que necesitas ${qTip('Elige el tipo exacto de patente según la Ley de Rentas Municipales (D.L. 3.063), Alcoholes (19.925) o MEF (19.749).')}</span>
+          <select class="select" onchange="carpetaState.patentTypeId=this.value">
+            ${patentTypes.map((pt) => `<option value="${escapeHtml(pt.id)}" ${pt.id === carpetaState.patentTypeId ? 'selected' : ''}>${escapeHtml(pt.name)}</option>`).join('')}
+          </select>
+        </label>
+
+        <label class="field">
+          <span class="field-label">Rubro o actividad comercial ${qTip('Selecciona el rubro principal o escríbelo con tus palabras en el campo de al lado.')}</span>
+          <select class="select" onchange="carpetaState.activityId=this.value;carpetaState.customRubro='';">
+            ${allActs.map((a) => `<option value="${escapeHtml(a.id)}" ${a.id === carpetaState.activityId ? 'selected' : ''}>${escapeHtml(a.name)} (${escapeHtml(a.catName)})</option>`).join('')}
+          </select>
+        </label>
+
+        <label class="field">
+          <span class="field-label">O escribe cualquier rubro específico (opcional)</span>
+          <input class="input" type="text" placeholder="Ej: Pizzería, clínica dental, taller mecánico, botillería..." value="${escapeHtml(carpetaState.customRubro)}" oninput="carpetaState.customRubro=this.value" />
+        </label>
+
+        <label class="field">
+          <span class="field-label">¿Quién solicita la patente?</span>
+          <select class="select" onchange="carpetaState.applicantType=this.value">
+            <option value="persona_natural" ${carpetaState.applicantType === 'persona_natural' ? 'selected' : ''}>Persona Natural (mi RUT personal)</option>
+            <option value="sociedad" ${carpetaState.applicantType === 'sociedad' ? 'selected' : ''}>Empresa / Sociedad (SpA, EIRL, Ltda.)</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span class="field-label">Situación del inmueble</span>
+          <select class="select" onchange="carpetaState.occupancyType=this.value">
+            <option value="arriendo" ${carpetaState.occupancyType === 'arriendo' ? 'selected' : ''}>Local arrendado</option>
+            <option value="sin_local_aun" ${carpetaState.occupancyType === 'sin_local_aun' ? 'selected' : ''}>Aún no arriendo local</option>
+            <option value="propio" ${carpetaState.occupancyType === 'propio' ? 'selected' : ''}>Inmueble propio</option>
+            <option value="comodato" ${carpetaState.occupancyType === 'comodato' ? 'selected' : ''}>Prestado / Comodato / Autorización familiar</option>
+          </select>
+        </label>
+      </div>
+
+      <button type="button" class="btn btn-primary btn-lg" ${carpetaState.loading ? 'disabled' : ''} onclick="loadPatentFolderRequirements()">
+        ${carpetaState.loading ? 'Consultando requisitos oficiales…' : 'Generar lista exacta 1 a 1 de requisitos →'}
+      </button>
+    </div>
+
+    ${
+      fd
+        ? fd.unlocked === false
+          ? renderPaywallDeliveryBox({
+              title: `Carpeta de ${fd.patentType.name} — ${fd.commune.name} (${fd.totalRequirements} requisitos detectados)`,
+              priceFormatted: '$50.000',
+              serviceId: 'carpeta_patente_50k',
+              message: fd.paywallMessage,
+              timeline: fd.timeline,
+              extraTimeline: fd.municipalPatentTimeline
+                ? `Plazo municipal estimado de la patente una vez completa tu carpeta: ${fd.municipalPatentTimeline.daysLabel} (${fd.municipalPatentTimeline.legalRef}).`
+                : '',
+              summaryLine: `Incluye la lista 1 a 1 verificada con fuentes oficiales, auditoría de los archivos que subas y dictamen de calificación. (La evaluación del domicilio son $50.000 aparte).`,
+              order: carpetaState.lastOrder,
+              onPayClick: 'contractCarpeta50kService()',
+              intakeFieldsHtml: `
+                <div class="grid-2" style="gap:10px;margin:12px 0">
+                  <label class="field" style="margin:0"><span class="field-label" style="color:rgba(255,255,255,0.75)">Tu nombre completo</span><input class="input" type="text" placeholder="Ej: Marcelo Sepúlveda" value="${escapeHtml(carpetaState.applicantName)}" oninput="carpetaState.applicantName=this.value" /></label>
+                  <label class="field" style="margin:0"><span class="field-label" style="color:rgba(255,255,255,0.75)">Correo para recibir tu informe</span><input class="input" type="email" placeholder="tu@correo.cl" value="${escapeHtml(carpetaState.applicantEmail)}" oninput="carpetaState.applicantEmail=this.value" /></label>
+                </div>`
+            })
+          : `
+      <!-- PANEL EN VIVO DE CALIFICACIÓN Y AVANCE DE LA CARPETA -->
+      <div class="card-lg" style="margin-bottom:20px;border-color:${qual?.overallCode === 'NO_CALIFICA' ? '#fda4af' : qual?.overallCode === 'CALIFICA_LISTA' ? '#6ee7b7' : 'rgba(37,99,235,0.32)'}">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:14px;margin-bottom:14px">
+          <div>
+            <div class="eyebrow" style="color:var(--cobalt)">CARPETA 1 A 1 · ${escapeHtml(fd.commune.name.toUpperCase())} (${escapeHtml(fd.commune.region.toUpperCase())})</div>
+            <h2 style="font-family:var(--font-heading);font-size:20px;font-weight:500;margin:4px 0">${escapeHtml(fd.patentType.name)} — ${escapeHtml(fd.activity.name)}</h2>
+            <div style="font-size:12.5px;color:var(--graphite-500)">
+              ${fd.address ? `Dirección: <strong>${escapeHtml(fd.address)}</strong> · ` : '<em>Sin dirección arrendada aún — guía preventiva exacta</em> · '}
+              Código SII: <strong>${escapeHtml(fd.activity.siiCode)}</strong> · Normativa verificada: <strong>${escapeHtml(lastCheckedStr)}</strong>
+            </div>
+          </div>
+          <span class="status-pill ${qual?.overallCode === 'NO_CALIFICA' ? 'st-INCOMPATIBLE' : qual?.overallCode === 'CALIFICA_LISTA' ? 'st-FAVORABLE' : 'st-CONDICIONADO'}">
+            ${escapeHtml(qual ? qual.overallLabel : `0/${fd.totalRequirements} documentos cargados`)}
+          </span>
+        </div>
+
+        <div class="wizard-progress-rail" style="height:6px;margin-bottom:10px">
+          <div class="wizard-progress-fill" style="width:${qual ? qual.completionPct : 0}%"></div>
+        </div>
+        <p style="font-size:12.5px;color:var(--graphite-600);margin:0 0 12px">
+          ${escapeHtml(qual ? qual.plainExplanation : `Sube los archivos que ya tengas en cada fila de abajo: el sistema auditará automáticamente si cumplen, si calificas o qué te falta para tramitar sin rechazos en ${fd.commune.name}.`)}
+        </p>
+
+        <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:11.5px">
+          <a href="${escapeHtml(fd.commune.rentasPortal)}" target="_blank" rel="noopener" style="color:var(--cobalt);text-decoration:underline">Portal Rentas / Patentes ${escapeHtml(fd.commune.name)} ↗</a>
+          <a href="${escapeHtml(fd.commune.domPortal)}" target="_blank" rel="noopener" style="color:var(--cobalt);text-decoration:underline">Dirección de Obras (DOM) ↗</a>
+          <a href="${escapeHtml(fd.commune.seremiPortal)}" target="_blank" rel="noopener" style="color:var(--emerald);text-decoration:underline">SEREMI de Salud ${escapeHtml(fd.commune.region)} ↗</a>
+        </div>
+      </div>
+
+      <!-- LISTA 1 A 1 CON SUBIDA Y AUDITORÍA POR DOCUMENTO -->
+      <div style="margin-bottom:22px">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+          <strong style="font-family:var(--font-heading);font-size:16px">Requisitos obligatorios 1 a 1 (${fd.totalRequirements})</strong>
+          <span class="eyebrow">SUBE LO QUE YA TENGAS PARA REVISIÓN</span>
+        </div>
+
+        ${fd.requirements
+          .map((r, idx) => {
+            const up = carpetaState.uploadedByReq[r.id];
+            const cardCls = up ? `st-${up.status}` : '';
+            return `
+            <div class="req-audit-card ${cardCls}">
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap">
+                <div style="flex:1;min-width:240px">
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:5px">
+                    <span class="eyebrow" style="color:var(--cobalt)">#${String(idx + 1).padStart(2, '0')} · ${escapeHtml(r.category)}</span>
+                    ${
+                      up
+                        ? `<span class="status-pill ${up.status === 'APROBADO' ? 'st-FAVORABLE' : up.status === 'NO_CALIFICA' ? 'st-INCOMPATIBLE' : 'st-CONDICIONADO'}">${escapeHtml(up.verdictLabel)}</span>`
+                        : `<span class="status-pill st-INSUFICIENTE">Pendiente</span>`
+                    }
+                  </div>
+                  <strong style="font-size:14px;display:block;margin-bottom:4px">${escapeHtml(r.title)}</strong>
+                  <p style="font-size:12.5px;color:var(--graphite-600);margin:0 0 6px">${escapeHtml(r.plainWhatIsIt)}</p>
+                  <div style="font-size:11.5px;color:var(--graphite-500);line-height:1.6">
+                    <div><strong>Dónde se obtiene:</strong> ${escapeHtml(r.whereToGet)} · <strong>Vigencia:</strong> ${escapeHtml(r.validity)}</div>
+                    <div><strong>Fuente legal confirmada:</strong> <a href="${escapeHtml(r.sourceUrl)}" target="_blank" rel="noopener" style="color:var(--cobalt);text-decoration:underline">${escapeHtml(r.legalSource)} ↗</a></div>
+                    <div style="color:#92400e"><strong>⚠ Ojo para evitar rechazo:</strong> ${escapeHtml(r.rejectionTrap)}</div>
+                  </div>
+                  ${
+                    up
+                      ? `<div style="margin-top:8px;padding:8px 11px;border-radius:8px;background:#fff;border:1px solid var(--border);font-size:12px">
+                          <strong>Archivo revisado (${escapeHtml(up.fileName)}):</strong> ${escapeHtml(up.plainVerdict)}
+                        </div>`
+                      : ''
+                  }
+                </div>
+
+                <label class="btn ${up ? 'btn-outline' : 'btn-primary'}" style="cursor:pointer;flex-shrink:0">
+                  <span>${up ? '↻ Reemplazar archivo' : '↑ Subir y revisar'}</span>
+                  <input type="file" accept=".pdf,.png,.jpg,.jpeg,.txt,.doc,.docx" style="display:none" onchange="handleCarpetaDocUpload('${escapeHtml(r.id)}', event)" />
+                </label>
+              </div>
+            </div>`;
+          })
+          .join('')}
+      </div>
+
+      <!-- SERVICIO DE EVALUACIÓN DE CARPETA ($50.000 — SOLO EVALUACIÓN DE CARPETA; DOMICILIO $50.000 APARTE) -->
+      <div class="card-lg" style="background:linear-gradient(145deg,#111318 0%,#1e293b 100%);color:#fff;border-color:#334155">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:14px;margin-bottom:14px">
+          <div>
+            <span style="font-family:var(--font-mono);font-size:9.5px;letter-spacing:0.16em;padding:4px 10px;border-radius:999px;background:rgba(16,185,129,0.2);color:#6ee7b7">ESCALÓN 2 · SOLO EVALUACIÓN DE CARPETA</span>
+            <h2 style="font-family:var(--font-heading);font-size:22px;font-weight:400;margin:8px 0 4px;color:#fff">Evaluación Profesional de tu Carpeta de Patente</h2>
+            <p style="font-size:13px;color:rgba(255,255,255,0.75);margin:0;max-width:660px">
+              Este valor de <strong>$50.000 corresponde exclusivamente a la evaluación 1 a 1 de tu carpeta</strong> en ${escapeHtml(fd.commune.name)}: auditamos los documentos que subiste, te confirmamos si calificas o no y te entregamos el detalle exacto de qué corregir o completar. <em>La evaluación del domicilio donde pondrás el negocio es un servicio aparte de $50.000.</em>
+            </p>
+          </div>
+          <div style="text-align:right">
+            <div style="font-family:var(--font-mono);font-size:10px;color:#93c5fd">SOLO EVALUACIÓN CARPETA</div>
+            <div style="font-family:var(--font-heading);font-size:34px;font-weight:500;color:#fff;line-height:1.1">$50.000</div>
+            <div style="font-size:11px;color:rgba(255,255,255,0.6)">Evaluación domicilio: $50.000 aparte</div>
+          </div>
+        </div>
+
+        <div class="grid-2" style="gap:12px;margin-bottom:14px">
+          <label class="field" style="margin:0">
+            <span class="field-label" style="color:rgba(255,255,255,0.75)">Tu nombre completo</span>
+            <input class="input" type="text" placeholder="Ej: Marcelo Sepúlveda" value="${escapeHtml(carpetaState.applicantName)}" oninput="carpetaState.applicantName=this.value" />
+          </label>
+          <label class="field" style="margin:0">
+            <span class="field-label" style="color:rgba(255,255,255,0.75)">Correo para seguimiento y dictamen</span>
+            <input class="input" type="email" placeholder="tu@correo.cl" value="${escapeHtml(carpetaState.applicantEmail)}" oninput="carpetaState.applicantEmail=this.value" />
+          </label>
+        </div>
+
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+          <button type="button" class="btn btn-white btn-lg" ${carpetaState.submitting ? 'disabled' : ''} onclick="contractCarpeta50kService()">
+            ${carpetaState.submitting ? 'Registrando solicitud…' : 'Contratar Evaluación de Carpeta ($50.000) →'}
+          </button>
+          <button type="button" class="btn btn-dark-ghost btn-lg" onclick="requestQuickComplementService('evaluacion_domicilio_50k', '${escapeHtml(fd.activity.name)}', '${escapeHtml(fd.address || '')}', '${escapeHtml(fd.commune.id)}')">
+            + Evaluar también el domicilio ($50.000 aparte)
+          </button>
+        </div>
+      </div>`
+        : `
+      <div class="empty-dashed">
+        <div style="font-size:22px;color:var(--emerald)">📋</div>
+        <h3>Selecciona tu comuna y tipo de patente arriba</h3>
+        <p>En segundos te mostraremos la lista 1 a 1 exacta con fuentes oficiales verificadas hoy para cualquiera de las 346 comunas de Chile.</p>
+      </div>`
+    }
+  `;
+}
+
+/* =========================================================
+   ESCALÓN 4 (CIMA DE LA PIRÁMIDE): PATENTES, PERMISOS Y APERTURA
+   ========================================================= */
+function renderPermisosPage() {
+  const services = (BOOT.entrepreneurServices || []).filter(
+    (s) =>
+      s.id !== 'evaluacion_domicilio_50k' &&
+      s.id !== 'carpeta_patente_50k' &&
+      s.id !== 'inicio_actividades_100k'
+  );
+  return `
+    <div class="page-header">
+      <div>
+        <div class="eyebrow" style="color:var(--emerald)">ESCALÓN 4 · CIMA DE LA PIRÁMIDE</div>
+        <h1 class="h-panel">Tramitación Integral de Patentes, Permisos y Apertura.</h1>
+        <p class="page-header-desc">Una vez validado tu local, tu carpeta de documentos y tu Inicio de Actividades SII, aquí dejas operando tu negocio legalmente en cualquiera de las 346 comunas de Chile.</p>
+      </div>
+      <button type="button" class="btn btn-outline" onclick="openWorkspace('carpeta')">← Volver a Carpeta de Patente</button>
+    </div>
+
+    <div class="grid-2" style="gap:16px">
+      ${services
+        .map(
+          (s) => `
+        <div class="card-lg card-hover" style="display:flex;flex-direction:column;justify-content:space-between">
+          <div>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px">
+              <span class="eyebrow" style="color:var(--cobalt)">${escapeHtml(s.badge)}</span>
+              <strong style="font-family:var(--font-heading);font-size:19px">${escapeHtml(s.priceFormatted)}</strong>
+            </div>
+            <h3 style="font-family:var(--font-heading);font-size:16.5px;font-weight:500;margin:0 0 6px">${escapeHtml(s.name)}</h3>
+            <p style="font-size:12.5px;color:var(--graphite-600);margin:0 0 12px">${escapeHtml(s.plainSummary)}</p>
+            <ul style="margin:0 0 16px;padding-left:16px;font-size:12px;color:var(--graphite-600)">
+              ${s.includes.map((i) => `<li style="margin-bottom:5px">${escapeHtml(i)}</li>`).join('')}
+            </ul>
+          </div>
+          <button type="button" class="btn btn-primary" style="width:100%" onclick="requestQuickComplementService('${escapeHtml(s.id)}', '${escapeHtml(s.shortName)}', carpetaState.address || emprendeState.address, carpetaState.communeId || emprendeState.communeId)">
+            Solicitar ${escapeHtml(s.shortName)} (${escapeHtml(s.priceFormatted)}) →
+          </button>
+        </div>`
+        )
+        .join('')}
+    </div>
+  `;
+}
+
+/* =========================================================
+   GLOSARIO COMPLETO EN LENGUAJE SENCILLO (CON LUPA Y CATEGORÍAS)
+   ========================================================= */
+function normSearch(s) {
+  return String(s || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+function updateGlossarySearch(val, targetId) {
+  glossaryState.query = val;
+  rerenderGlossaryTargets(targetId);
+}
+
+function setGlossaryCategory(catId, targetId) {
+  glossaryState.categoryId = catId;
+  rerenderGlossaryTargets(targetId);
+}
+
+function rerenderGlossaryTargets(keepFocusId) {
+  const pub = document.getElementById('pub-glossary-root');
+  if (pub) pub.innerHTML = buildGlossaryInnerHtml('pub');
+  const pan = document.getElementById('panel-glossary-root');
+  if (pan) pan.innerHTML = buildGlossaryInnerHtml('panel');
+  if (keepFocusId) {
+    const inp = document.getElementById(keepFocusId);
+    if (inp) {
+      inp.focus();
+      const len = inp.value.length;
+      inp.setSelectionRange(len, len);
+    }
+  }
+}
+
+function renderPublicGlossary() {
+  const pub = document.getElementById('pub-glossary-root');
+  if (pub) pub.innerHTML = buildGlossaryInnerHtml('pub');
+}
+
+function buildGlossaryInnerHtml(ctx) {
+  const cats = BOOT?.glossary || [];
+  const q = normSearch(glossaryState.query.trim());
+  const inputId = `glossary-input-${ctx}`;
+
+  const pills = [
+    `<button type="button" class="btn btn-pill ${glossaryState.categoryId === 'todas' ? 'btn-primary' : 'btn-outline'}" style="height:32px;font-size:12px" onclick="setGlossaryCategory('todas','')">Todas las categorías (${BOOT?.glossaryCount || 43})</button>`,
+    ...cats.map(
+      (c) =>
+        `<button type="button" class="btn btn-pill ${glossaryState.categoryId === c.id ? 'btn-primary' : 'btn-outline'}" style="height:32px;font-size:12px" onclick="setGlossaryCategory('${escapeHtml(c.id)}','')">${escapeHtml(c.name)} (${c.terms.length})</button>`
+    )
+  ].join('');
+
+  let totalMatches = 0;
+  const sectionsHtml = cats
+    .filter((c) => glossaryState.categoryId === 'todas' || glossaryState.categoryId === c.id)
+    .map((c) => {
+      const matched = c.terms.filter((t) => {
+        if (!q) return true;
+        const hay = normSearch(`${t.term} ${t.aka} ${t.simple} ${t.example} ${t.where} ${c.name}`);
+        return hay.includes(q);
+      });
+      if (!matched.length) return '';
+      totalMatches += matched.length;
+      return `
+        <div class="glossary-cat-section">
+          <div class="glossary-cat-head">
+            <div>
+              <h3 style="font-family:var(--font-heading);font-size:18px;font-weight:500;margin:0">${escapeHtml(c.name)}</h3>
+              <p style="font-size:12.5px;color:var(--graphite-500);margin:2px 0 0">${escapeHtml(c.description)}</p>
+            </div>
+            <span class="eyebrow">${matched.length} CONCEPTO(S)</span>
+          </div>
+          <div class="glossary-grid">
+            ${matched
+              .map(
+                (t) => `
+              <article class="glossary-card">
+                <h4 class="glossary-term">${escapeHtml(t.term)}</h4>
+                <div class="glossary-aka">${escapeHtml(t.aka)}</div>
+                <p class="glossary-simple">${escapeHtml(t.simple)}</p>
+                <div class="glossary-meta">
+                  <div><strong>Ejemplo simple:</strong> ${escapeHtml(t.example)}</div>
+                  <div style="margin-top:4px"><strong>Dónde se ve o tramita:</strong> ${escapeHtml(t.where)}</div>
+                </div>
+              </article>`
+              )
+              .join('')}
+          </div>
+        </div>`;
+    })
+    .filter(Boolean)
+    .join('');
+
+  return `
+    <div class="glossary-search-box">
+      <span class="glossary-search-icon" aria-hidden="true">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7.5"/><path d="M20 20l-3.6-3.6"/></svg>
+      </span>
+      <input
+        id="${inputId}"
+        type="search"
+        class="glossary-search-input"
+        placeholder="Buscar palabra o concepto... Ej: CIP, Recepción Definitiva, SEREMI, TE1, MEF, Primera Categoría..."
+        value="${escapeHtml(glossaryState.query)}"
+        oninput="updateGlossarySearch(this.value, '${inputId}')"
+      />
+      ${
+        glossaryState.query
+          ? `<button type="button" class="glossary-clear-btn" aria-label="Limpiar búsqueda" onclick="updateGlossarySearch('', '${inputId}')">×</button>`
+          : ''
+      }
+    </div>
+
+    <div style="display:flex;flex-wrap:wrap;gap:7px;margin-bottom:10px">${pills}</div>
+    <div style="font-size:12px;color:var(--graphite-500);margin-bottom:6px">
+      ${q ? `Mostrando <strong>${totalMatches}</strong> concepto(s) para "${escapeHtml(glossaryState.query)}".` : `Explora <strong>${totalMatches}</strong> conceptos explicados en palabras sencillas, ordenados por categoría.`}
+    </div>
+
+    ${
+      sectionsHtml ||
+      `<div class="empty-dashed" style="margin-top:16px">
+        <h3>No encontramos esa palabra exacta</h3>
+        <p>Prueba con otra palabra clave como "CIP", "patente", "SEREMI", "arriendo", "SII", "SpA" o "alcoholes".</p>
+        <button type="button" class="btn btn-outline" onclick="glossaryState.query='';glossaryState.categoryId='todas';rerenderGlossaryTargets('${inputId}')">Ver todo el glosario</button>
+      </div>`
+    }
+  `;
+}
+
+function renderPanelGlossaryPage() {
+  return `
+    <div class="page-header">
+      <div>
+        <div class="eyebrow" style="color:var(--cobalt)">VOCABULARIO EN PALABRAS SENCILLAS</div>
+        <h1 class="h-panel">Glosario completo del rubro comercial y municipal.</h1>
+        <p class="page-header-desc">Todos los términos, siglas y certificados que aparecen al arrendar un local, armar una carpeta de patente, iniciar actividades en el SII o tramitar permisos, explicados con ejemplos claros.</p>
+      </div>
+    </div>
+    <div id="panel-glossary-root">${buildGlossaryInnerHtml('panel')}</div>
+  `;
+}
+
+/* =========================================================
+   SUBTLE (?) TOOLTIP LISTENER
    ========================================================= */
 document.addEventListener('click', (e) => {
-  const helpBtn = e.target.closest('.help-q');
-  if (helpBtn) {
+  const qBtn = e.target.closest('.q-tip');
+  const pop = document.getElementById('q-popover');
+  if (!pop) return;
+  if (qBtn) {
     e.preventDefault();
     e.stopPropagation();
-    openFloatingHelp(helpBtn);
+    const txt = qBtn.getAttribute('data-q') || '';
+    pop.textContent = txt;
+    pop.classList.add('open');
+    const r = qBtn.getBoundingClientRect();
+    const w = pop.offsetWidth || 280;
+    const left = Math.max(12, Math.min(window.innerWidth - w - 12, r.left + r.width / 2 - w / 2));
+    const top = r.bottom + 8 + 100 > window.innerHeight ? Math.max(12, r.top - 90) : r.bottom + 8;
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.top = `${Math.round(top)}px`;
     return;
   }
-  if (!e.target.closest('#help-floating-bubble')) {
-    closeFloatingHelp();
-  }
+  pop.classList.remove('open');
 });
 
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') {
-    closeFloatingHelp();
-    toggleDrawer(false);
-  }
-});
+/* =========================================================
+   3D ARCHITECTURAL CANVAS, ISOMETRIC 3D CHARTS & MOTION (70% LANDING)
+   ========================================================= */
+let hero3DStageIndex = 0;
+let hero3DInitialized = false;
+let hero3DMouse = { x: 0, y: 0, tx: 0, ty: 0 };
+let hero3DAutoTimer = null;
 
-window.addEventListener('scroll', () => {
-  if (activeHelpBtn) closeFloatingHelp();
-}, { passive: true });
+const HERO_3D_STAGES = [
+  {
+    label: 'CAPA 01 · PREDIO Y COMUNA',
+    accent: '#3B82F6',
+    note: 'Identificación de dirección en cualquiera de las 52 comunas de Santiago y la Región Metropolitana sin inferencias inventadas.'
+  },
+  {
+    label: 'CAPA 02 · ACTIVIDAD COMERCIAL',
+    accent: '#0D9488',
+    note: 'Selección estructurada entre 17 giros comerciales en Gastronomía, Salud, Comercio y Servicios.'
+  },
+  {
+    label: 'CAPA 03 · VOLUMETRÍA E INMUEBLE',
+    accent: '#6366F1',
+    note: 'Superficie total, área de atención, destino comercial, recepción definitiva y régimen de copropiedad.'
+  },
+  {
+    label: 'CAPA 04 · RESPALDO DOCUMENTAL',
+    accent: '#2563EB',
+    note: 'Integración de CIP, Recepción Definitiva DOM y planos. Si falta un documento, el motor declara explícitamente la brecha.'
+  },
+  {
+    label: 'CAPA 05 · CRUCE NORMATIVO',
+    accent: '#10B981',
+    note: 'Contraste trazable frente a OGUC, Rentas Municipales y permisos sectoriales SEREMI con fuentes y fecha.'
+  },
+  {
+    label: 'CAPA 06 · PASAPORTE COMERCIAL ✓',
+    accent: '#10B981',
+    note: 'Emisión de expediente digital reutilizable en 4 estados claros e informe PDF listo con marca blanca.'
+  }
+];
+
+function selectHeroStage(idx, fromUser = true) {
+  hero3DStageIndex = idx % HERO_3D_STAGES.length;
+  const st = HERO_3D_STAGES[hero3DStageIndex];
+  document.querySelectorAll('#hero-stage-pills .stage-pill-btn').forEach((btn) => {
+    btn.classList.toggle('active', Number(btn.dataset.stage) === hero3DStageIndex);
+  });
+  const lbl = document.getElementById('hero-3d-layer-label');
+  const note = document.getElementById('hero-3d-stage-note');
+  if (lbl) lbl.textContent = st.label;
+  if (note) note.textContent = st.note;
+  if (fromUser && hero3DAutoTimer) {
+    clearInterval(hero3DAutoTimer);
+    hero3DAutoTimer = setInterval(() => selectHeroStage(hero3DStageIndex + 1, false), 5200);
+  }
+}
+
+function initHero3DScene() {
+  if (hero3DInitialized) return;
+  const canvas = document.getElementById('hero-3d-canvas');
+  if (!canvas) return;
+  hero3DInitialized = true;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  const wrap = canvas.parentElement;
+  const resize = () => {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const rect = wrap.getBoundingClientRect();
+    canvas.width = Math.max(300, Math.floor(rect.width * dpr));
+    canvas.height = Math.max(220, Math.floor(rect.height * dpr));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  };
+  resize();
+  window.addEventListener('resize', resize);
+
+  wrap.addEventListener('mousemove', (e) => {
+    const r = wrap.getBoundingClientRect();
+    hero3DMouse.tx = ((e.clientX - r.left) / r.width - 0.5) * 2;
+    hero3DMouse.ty = ((e.clientY - r.top) / r.height - 0.5) * 2;
+  });
+  wrap.addEventListener('mouseleave', () => {
+    hero3DMouse.tx = 0;
+    hero3DMouse.ty = 0;
+  });
+
+  hero3DAutoTimer = setInterval(() => {
+    if (!document.getElementById('shell-public').classList.contains('hidden')) {
+      selectHeroStage(hero3DStageIndex + 1, false);
+    }
+  }, 4600);
+
+  let t = 0;
+  const isoProject = (x, y, z, cx, cy, scale, yaw, pitch) => {
+    const cosY = Math.cos(yaw);
+    const sinY = Math.sin(yaw);
+    const rx = x * cosY - z * sinY;
+    const rz = x * sinY + z * cosY;
+    const sx = cx + rx * scale;
+    const sy = cy + (rz * pitch - y) * scale;
+    return { x: sx, y: sy, depth: rz };
+  };
+
+  const drawPrism = (cx, cy, scale, yaw, pitch, bx, bz, w, d, h, baseY, colors, glow) => {
+    const p = (dx, dy, dz) => isoProject(bx + dx, baseY + dy, bz + dz, cx, cy, scale, yaw, pitch);
+    const b0 = p(-w / 2, 0, -d / 2);
+    const b1 = p(w / 2, 0, -d / 2);
+    const b2 = p(w / 2, 0, d / 2);
+    const b3 = p(-w / 2, 0, d / 2);
+    const t0 = p(-w / 2, h, -d / 2);
+    const t1 = p(w / 2, h, -d / 2);
+    const t2 = p(w / 2, h, d / 2);
+    const t3 = p(-w / 2, h, d / 2);
+
+    const poly = (pts, fill, stroke) => {
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+      ctx.closePath();
+      if (fill) {
+        ctx.fillStyle = fill;
+        ctx.fill();
+      }
+      if (stroke) {
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = glow ? 1.25 : 0.85;
+        ctx.stroke();
+      }
+    };
+
+    poly([b3, b2, t2, t3], colors.front, colors.edge);
+    poly([b2, b1, t1, t2], colors.side, colors.edge);
+    poly([t0, t1, t2, t3], colors.top, colors.edge);
+  };
+
+  const loop = () => {
+    t += 0.014;
+    hero3DMouse.x += (hero3DMouse.tx - hero3DMouse.x) * 0.07;
+    hero3DMouse.y += (hero3DMouse.ty - hero3DMouse.y) * 0.07;
+
+    const w = wrap.clientWidth || 440;
+    const h = wrap.clientHeight || 270;
+    ctx.clearRect(0, 0, w, h);
+
+    const cx = w * 0.5;
+    const cy = h * 0.64;
+    const scale = Math.min(w, h) * 0.21;
+    const yaw = 0.62 + Math.sin(t * 0.45) * 0.14 + hero3DMouse.x * 0.28;
+    const pitch = 0.48 + hero3DMouse.y * 0.08;
+
+    // 1. 3D Architectural Ground Parcel Grid
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+    ctx.lineWidth = 0.8;
+    for (let g = -3; g <= 3; g++) {
+      const a = isoProject(g * 0.85, 0, -2.55, cx, cy, scale, yaw, pitch);
+      const b = isoProject(g * 0.85, 0, 2.55, cx, cy, scale, yaw, pitch);
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+
+      const c = isoProject(-2.55, 0, g * 0.85, cx, cy, scale, yaw, pitch);
+      const d = isoProject(2.55, 0, g * 0.85, cx, cy, scale, yaw, pitch);
+      ctx.beginPath();
+      ctx.moveTo(c.x, c.y);
+      ctx.lineTo(d.x, d.y);
+      ctx.stroke();
+    }
+
+    // 2. Orbiting Zoning Radar Ring on ground plane
+    const pulseR = 1.65 + Math.sin(t * 1.8) * 0.12;
+    ctx.beginPath();
+    for (let i = 0; i <= 48; i++) {
+      const ang = (i / 48) * Math.PI * 2;
+      const pt = isoProject(Math.cos(ang) * pulseR, 0.02, Math.sin(ang) * pulseR, cx, cy, scale, yaw, pitch);
+      if (i === 0) ctx.moveTo(pt.x, pt.y);
+      else ctx.lineTo(pt.x, pt.y);
+    }
+    ctx.strokeStyle = 'rgba(59, 130, 246, 0.42)';
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+
+    // 3. Surrounding context low-rise buildings (matte graphite)
+    const ctxCol = {
+      front: 'rgba(39, 39, 42, 0.72)',
+      side: 'rgba(24, 24, 27, 0.85)',
+      top: 'rgba(63, 63, 70, 0.75)',
+      edge: 'rgba(255, 255, 255, 0.11)'
+    };
+    drawPrism(cx, cy, scale, yaw, pitch, -1.65, -1.1, 0.82, 0.75, 0.58, 0, ctxCol, false);
+    drawPrism(cx, cy, scale, yaw, pitch, 1.55, -0.95, 0.78, 0.85, 0.82, 0, ctxCol, false);
+    drawPrism(cx, cy, scale, yaw, pitch, -1.45, 1.25, 0.72, 0.7, 0.44, 0, ctxCol, false);
+    drawPrism(cx, cy, scale, yaw, pitch, 1.5, 1.15, 0.68, 0.68, 0.52, 0, ctxCol, false);
+
+    // 4. Center Hero Commercial Building (3 animated architectural glass-graphite tiers)
+    const breathe = Math.sin(t * 1.6) * 0.06;
+    const stageH = 1.55 + (hero3DStageIndex * 0.08) + breathe;
+    const mainCol = {
+      front: 'rgba(37, 99, 235, 0.34)',
+      side: 'rgba(15, 23, 42, 0.82)',
+      top: 'rgba(96, 165, 250, 0.46)',
+      edge: 'rgba(147, 197, 253, 0.72)'
+    };
+    drawPrism(cx, cy, scale, yaw, pitch, 0, 0, 1.15, 1.15, 0.55, 0, {
+      front: 'rgba(30, 41, 59, 0.88)',
+      side: 'rgba(15, 23, 42, 0.94)',
+      top: 'rgba(51, 65, 85, 0.9)',
+      edge: 'rgba(148, 163, 184, 0.45)'
+    }, true);
+    drawPrism(cx, cy, scale, yaw, pitch, 0, 0, 0.92, 0.92, stageH, 0.56, mainCol, true);
+
+    // Floating verification cap (Emerald / Cobalt glow)
+    const capFloat = 0.56 + stageH + 0.24 + Math.sin(t * 2.2) * 0.07;
+    drawPrism(cx, cy, scale, yaw, pitch, 0, 0, 0.76, 0.76, 0.12, capFloat, {
+      front: 'rgba(16, 185, 129, 0.5)',
+      side: 'rgba(13, 148, 136, 0.68)',
+      top: 'rgba(110, 231, 183, 0.62)',
+      edge: 'rgba(167, 243, 208, 0.9)'
+    }, true);
+
+    // 5. Floating Telemetry Nodes (CIP, DOM, SEREMI, OGUC)
+    const pins = [
+      { x: -1.15, y: 1.55, z: -0.6, tag: 'CIP', col: '#60A5FA' },
+      { x: 1.25, y: 1.8, z: -0.35, tag: 'DOM', col: '#34D399' },
+      { x: -1.05, y: 1.05, z: 0.95, tag: 'OGUC', col: '#818CF8' },
+      { x: 1.12, y: 1.25, z: 0.85, tag: 'SEREMI', col: '#34D399' }
+    ];
+    pins.forEach((pin, idx) => {
+      const bob = Math.sin(t * 2 + idx * 1.4) * 0.09;
+      const pt = isoProject(pin.x, pin.y + bob, pin.z, cx, cy, scale, yaw, pitch);
+      const anchor = isoProject(pin.x * 0.45, 0.9, pin.z * 0.45, cx, cy, scale, yaw, pitch);
+      ctx.beginPath();
+      ctx.moveTo(anchor.x, anchor.y);
+      ctx.lineTo(pt.x, pt.y);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 3.2, 0, Math.PI * 2);
+      ctx.fillStyle = pin.col;
+      ctx.fill();
+
+      ctx.font = '500 9px "JetBrains Mono", monospace';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.fillText(pin.tag, pt.x + 7, pt.y + 3);
+    });
+
+    requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
+}
+
+function renderIsoCommunesChart() {
+  const stage = document.getElementById('iso-communes-stage');
+  if (!stage || !BOOT) return;
+
+  const macroGroups = [
+    {
+      label: 'Norte',
+      defaultId: 'antofagasta',
+      zones: ['Norte Grande', 'Norte Chico'],
+      top: '#0284c7',
+      bot: '#18181b',
+      side: '#0c4a6e',
+      cap: '#38bdf8'
+    },
+    {
+      label: 'Reg. Metrop.',
+      defaultId: 'providencia',
+      zones: ['Región Metropolitana'],
+      top: '#2563eb',
+      bot: '#18181b',
+      side: '#1e3a8a',
+      cap: '#60a5fa'
+    },
+    {
+      label: 'Zona Central',
+      defaultId: 'vina_del_mar',
+      zones: ['Zona Central'],
+      top: '#0d9488',
+      bot: '#18181b',
+      side: '#115e59',
+      cap: '#5eead4'
+    },
+    {
+      label: 'Zona Sur',
+      defaultId: 'concepcion',
+      zones: ['Zona Sur'],
+      top: '#4f46e5',
+      bot: '#18181b',
+      side: '#312e81',
+      cap: '#818cf8'
+    },
+    {
+      label: 'Zona Austral',
+      defaultId: 'punta_arenas',
+      zones: ['Zona Austral'],
+      top: '#3f3f46',
+      bot: '#111113',
+      side: '#18181b',
+      cap: '#a1a1aa'
+    }
+  ];
+
+  stage.innerHTML = macroGroups
+    .map((g) => {
+      const list = BOOT.communes.filter((c) => g.zones.includes(c.macroZona));
+      const regs = Array.from(new Set(list.map((c) => c.region.replace('Región de ', '').replace('Región del ', '')))).join(', ');
+      const h = Math.max(82, Math.min(156, 65 + Math.round(list.length * 0.72)));
+      return `
+        <div class="iso-col"
+             onmouseenter="setIsoHoverDetail('${escapeHtml(g.label)} (${list.length} comunas): ${escapeHtml(regs)}')"
+             onclick="carpetaState.communeId='${escapeHtml(g.defaultId)}';const cc=BOOT.communes.find(x=>x.id==='${escapeHtml(g.defaultId)}');if(cc)carpetaState.region=cc.region;openWorkspace('carpeta');loadPatentFolderRequirements();">
+          <span class="iso-val">${list.length}</span>
+          <div class="iso-pillar-wrap" style="--bar-h:${h}px;--c-top:${g.top};--c-bot:${g.bot};--c-side:${g.side};--c-cap:${g.cap}">
+            <div class="iso-face iso-front"></div>
+            <div class="iso-face iso-side"></div>
+            <div class="iso-face iso-top"></div>
+          </div>
+          <span class="iso-lbl">${escapeHtml(g.label)}</span>
+        </div>`;
+    })
+    .join('');
+}
+
+function setIsoHoverDetail(text) {
+  const el = document.getElementById('iso-hover-detail');
+  if (el) el.textContent = text;
+}
+
+function init3DInteractions() {
+  // 1. 3D Cursor Tilt & Spotlight Glare
+  document.querySelectorAll('.tilt-3d').forEach((card) => {
+    if (card.dataset.tiltBound === '1') return;
+    card.dataset.tiltBound = '1';
+    card.addEventListener('mousemove', (e) => {
+      const rect = card.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      const rx = ((y / rect.height) - 0.5) * -7;
+      const ry = ((x / rect.width) - 0.5) * 7;
+      card.style.setProperty('--mx', `${x}px`);
+      card.style.setProperty('--my', `${y}px`);
+      card.style.transform = `perspective(1000px) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg) translateY(-3px)`;
+    });
+    card.addEventListener('mouseleave', () => {
+      card.style.transform = '';
+    });
+  });
+
+  // 2. Scroll Reveal Choreography
+  const revealEls = document.querySelectorAll('.reveal-up');
+  if ('IntersectionObserver' in window) {
+    const io = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            entry.target.classList.add('is-visible');
+            io.unobserve(entry.target);
+          }
+        });
+      },
+      { threshold: 0.1 }
+    );
+    revealEls.forEach((el) => io.observe(el));
+  } else {
+    revealEls.forEach((el) => el.classList.add('is-visible'));
+  }
+
+  // 3. Smooth Counter Animation on Hero Stats
+  document.querySelectorAll('[data-count-to]').forEach((el) => {
+    if (el.dataset.counted === '1') return;
+    el.dataset.counted = '1';
+    const target = Number(el.dataset.countTo || 0);
+    const start = performance.now();
+    const dur = 900;
+    const step = (now) => {
+      const p = Math.min(1, (now - start) / dur);
+      const eased = 1 - Math.pow(1 - p, 3);
+      el.textContent = String(Math.max(1, Math.round(target * eased)));
+      if (p < 1) requestAnimationFrame(step);
+      else el.textContent = String(target);
+    };
+    requestAnimationFrame(step);
+  });
+}
+
+function dismissIosInstallBanner() {
+  const b = document.getElementById('ios-install-banner');
+  if (b) b.classList.add('hidden');
+  try {
+    localStorage.setItem('lc_ios_banner_dismissed', '1');
+  } catch {}
+}
+
+function initPwaAndIosHomeScreen() {
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  }
+  const ua = navigator.userAgent || '';
+  const isIos = /iPhone|iPad|iPod/i.test(ua);
+  const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+  let dismissed = false;
+  try {
+    dismissed = localStorage.getItem('lc_ios_banner_dismissed') === '1';
+  } catch {}
+
+  // If opened from iPhone Home Screen icon, land directly inside the interactive workspace!
+  if (isStandalone && new URLSearchParams(window.location.search).get('source') === 'pwa') {
+    openWorkspace('resumen');
+  } else if (isIos && !isStandalone && !dismissed) {
+    const b = document.getElementById('ios-install-banner');
+    if (b) b.classList.remove('hidden');
+  }
+}
 
 window.addEventListener('DOMContentLoaded', () => {
-  loadBootstrap().catch((err) => {
-    console.error(err);
-    showToast('No pudimos cargar la guía inicial. Recarga la página.');
-  });
+  initApp()
+    .then(() => initPwaAndIosHomeScreen())
+    .catch((err) => {
+      console.error(err);
+      showToast('Error iniciando aplicación.');
+    });
 });

@@ -1,15 +1,22 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localcheck_app/main.dart';
 
 void main() {
-  testWidgets('LOCALCHECK mobile app renders clean corporate shell, 3-line menu, and (?) helpers', (WidgetTester tester) async {
+  testWidgets('LOCALCHECK White & Graphite workspace renders cleanly with zero fake records', (WidgetTester tester) async {
     await tester.pumpWidget(const LocalCheckApp());
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 400));
 
-    expect(find.text('LOCALCHECK'), findsOneWidget);
-    expect(find.text('Inicio'), findsOneWidget);
-    expect(find.text('Revisar'), findsOneWidget);
-    expect(find.text('Mis locales'), findsOneWidget);
-    expect(find.text('Comparar'), findsOneWidget);
+    expect(find.text('LOCAL'), findsOneWidget);
+    expect(find.text('CHECK'), findsOneWidget);
+    expect(find.text('RESUMEN'), findsOneWidget);
+    expect(find.text('Nueva evaluación'), findsOneWidget);
+
+    await tester.scrollUntilVisible(
+      find.text('Aún no has realizado evaluaciones.'),
+      200.0,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Aún no has realizado evaluaciones.'), findsOneWidget);
   });
 }

@@ -1,22 +1,39 @@
 import 'dart:convert';
+import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-const String kDefaultWebOrigin = String.fromEnvironment(
+const String kApiBase = String.fromEnvironment(
   'LOCALCHECK_API_URL',
   defaultValue: 'https://localcheck-production.up.railway.app',
 );
 
-const Color kObsidian = Color(0xFF0B0B0A);
-const Color kObsidianSoft = Color(0xFF171714);
-const Color kGold = Color(0xFFFFD000);
-const Color kGoldDeep = Color(0xFFD9AE00);
-const Color kIvoryBg = Color(0xFFF7F6F1);
+const String kGoogleWebClientId =
+    '3357726680-6he2hok3m45vlfm7g8jqju2haei721ss.apps.googleusercontent.com';
 
-const String kClientDisclaimer =
-    'Guía orientativa previa: ordena los documentos y permisos habituales en Chile según los datos que ingresas. Confirma siempre los certificados finales directamente en la municipalidad.';
+// Pure White & Graphite Gray Palette
+const Color kWhite = Color(0xFFFFFFFF);
+const Color kMutedBg = Color(0xFFFAFAFA);
+const Color kSecondaryBg = Color(0xFFF4F4F5);
+const Color kBorder = Color(0xFFE4E4E7);
+const Color kInputBorder = Color(0xFFD4D4D8);
+const Color kGraphite900 = Color(0xFF18181B);
+const Color kGraphite800 = Color(0xFF27272A);
+const Color kGraphite600 = Color(0xFF52525B);
+const Color kGraphite500 = Color(0xFF71717A);
+
+// Refined Executive Vitality Accents (Minimalist Corporate)
+const Color kCobalt = Color(0xFF2563EB);
+const Color kCobaltLight = Color(0xFF3B82F6);
+const Color kEmerald = Color(0xFF0D9488);
+const Color kEmeraldBright = Color(0xFF10B981);
+const Color kIndigo = Color(0xFF4F46E5);
+const Color kAmber = Color(0xFFD97706);
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -42,537 +59,732 @@ class LocalCheckApp extends StatelessWidget {
       builder: previewBuilder,
       theme: ThemeData(
         useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: kGold,
-          primary: kObsidian,
-          secondary: kGoldDeep,
-          surface: Colors.white,
+        scaffoldBackgroundColor: kWhite,
+        colorScheme: const ColorScheme.light(
+          primary: kGraphite900,
+          onPrimary: kWhite,
+          secondary: kGraphite800,
+          surface: kWhite,
+          onSurface: kGraphite900,
         ),
-        scaffoldBackgroundColor: kIvoryBg,
         appBarTheme: const AppBarTheme(
-          backgroundColor: kObsidian,
-          foregroundColor: Colors.white,
+          backgroundColor: kWhite,
+          foregroundColor: kGraphite900,
           elevation: 0,
+          scrolledUnderElevation: 0,
         ),
         inputDecorationTheme: InputDecorationTheme(
           filled: true,
-          fillColor: Colors.white,
-          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+          fillColor: kWhite,
+          isDense: true,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
           border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: const BorderSide(color: Color(0xFFD5D2C8)),
+            borderRadius: BorderRadius.circular(8),
+            borderSide: const BorderSide(color: kInputBorder),
           ),
           enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: const BorderSide(color: Color(0xFFD5D2C8)),
+            borderRadius: BorderRadius.circular(8),
+            borderSide: const BorderSide(color: kInputBorder),
           ),
           focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: const BorderSide(color: kObsidian, width: 1.6),
+            borderRadius: BorderRadius.circular(8),
+            borderSide: const BorderSide(color: kGraphite900, width: 1.4),
           ),
         ),
       ),
-      home: const LocalCheckHomeShell(),
+      home: const LocalCheckWorkspaceShell(),
     );
   }
 }
 
-class LocalCheckHomeShell extends StatefulWidget {
-  const LocalCheckHomeShell({super.key});
+class LocalCheckWorkspaceShell extends StatefulWidget {
+  const LocalCheckWorkspaceShell({super.key});
 
   @override
-  State<LocalCheckHomeShell> createState() => _LocalCheckHomeShellState();
+  State<LocalCheckWorkspaceShell> createState() => _LocalCheckWorkspaceShellState();
 }
 
-class _LocalCheckHomeShellState extends State<LocalCheckHomeShell> {
+class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell>
+    with SingleTickerProviderStateMixin {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
-  int _sectionIndex = 0;
+  late final AnimationController _anim3D;
+  int _heroLayerIdx = 0;
 
-  // Clean real user data stored only on device — ZERO fictitious seed properties
-  List<Map<String, dynamic>> _savedProperties = [];
-  Map<String, String> _profileBrand = {
-    'agencyName': '',
-    'brokerName': '',
-    'phone': '',
-    'email': '',
-  };
+  // Navigation pages matching Base44 Panel exactly:
+  // 0 Resumen | 1 Nueva evaluación (6 steps) | 2 Mis propiedades | 3 Pasaportes | 4 Comparador | 5 Informes | 6 Suscripción | 7 Configuración
+  int _pageIndex = 0;
 
-  // Step 1: Evaluator Form State (clean inputs, no fake addresses)
-  String _selectedCommuneId = 'providencia';
-  final TextEditingController _addressCtrl = TextEditingController();
-  final TextEditingController _areaCtrl = TextEditingController();
-  final TextEditingController _rolCtrl = TextEditingController();
-  final Set<String> _selectedActivities = {'cafeteria'};
-  String _cipStatus = 'no_aportado';
-  String _recepcionStatus = 'no_comprobada';
-  String _copropiedadStatus = 'no_revisado';
-  String _ductoStatus = 'por_verificar';
-  String _accesibilidadStatus = 'por_verificar';
-  bool _isPatrimonial = false;
-  Map<String, dynamic>? _currentResult;
+  // Auth state
+  String? _authToken;
+  Map<String, dynamic>? _user;
+  Map<String, dynamic> _authConfig = {};
+  GoogleSignIn? _googleSignIn;
+  List<Map<String, String>> _liveCommunes = List<Map<String, String>>.from(_communesList);
 
-  // Step 3: Comparator State (2 clean empty rows initially)
+  // Carpeta de Patente ($50.000) state
+  String _carpetaCommuneId = 'providencia';
+  final TextEditingController _carpetaAddrCtrl = TextEditingController();
+  final TextEditingController _carpetaRubroCtrl = TextEditingController();
+  String _carpetaPatentType = 'comercial';
+  String _carpetaApplicantType = 'persona_natural';
+  bool _carpetaLoading = false;
+  Map<String, dynamic>? _carpetaData;
+  String? _carpetaOrderCode;
+
+  // Glosario state
+  List<Map<String, dynamic>> _glossaryCats = _defaultGlossaryCats;
+  final TextEditingController _glossarySearchCtrl = TextEditingController();
+  String _glossaryCatFilter = 'todas';
+
+  // Workspace data (scoped per user/device, zero fictitious data)
+  List<Map<String, dynamic>> _properties = [];
+  List<Map<String, dynamic>> _reports = [];
+  final Set<String> _cmpSelectedIds = {};
   String _cmpActivityId = 'cafeteria';
-  List<Map<String, String>> _cmpRows = [
-    {'address': '', 'communeId': 'providencia', 'cipStatus': 'no_aportado', 'rentUf': '', 'capexUf': ''},
-    {'address': '', 'communeId': 'las_condes', 'cipStatus': 'no_aportado', 'rentUf': '', 'capexUf': ''},
-  ];
-  List<Map<String, dynamic>> _cmpRanked = [];
+  List<Map<String, dynamic>> _cmpMatrix = [];
 
-  // Step 4: Custom report profile controllers
-  final TextEditingController _agencyCtrl = TextEditingController();
-  final TextEditingController _brokerCtrl = TextEditingController();
-  final TextEditingController _phoneCtrl = TextEditingController();
-  final TextEditingController _emailCtrl = TextEditingController();
+  // 6-Step Wizard State
+  int _wizStep = 1;
+  final TextEditingController _streetCtrl = TextEditingController();
+  final TextEditingController _numCtrl = TextEditingController();
+  final TextEditingController _customRubroCtrl = TextEditingController();
+  String _communeId = 'providencia';
+  String _catFilter = 'gastronomia';
+  String _activityId = 'cafeteria';
+  bool _lookupLoading = false;
+  String? _liveLookupSummary;
+
+  // Emprende $100.000 SII state
+  final TextEditingController _empIdeaCtrl = TextEditingController();
+  final TextEditingController _empRutCtrl = TextEditingController();
+  final TextEditingController _empEmailCtrl = TextEditingController();
+  String _empHasSiiKey = 'si';
+  bool _empWorksHome = false;
+  bool _empAccepted = false;
+  Map<String, dynamic>? _empProposal;
+  String? _empOrderCode;
+  final TextEditingController _areaCtrl = TextEditingController(text: '120');
+  final TextEditingController _pubAreaCtrl = TextEditingController(text: '80');
+  String _propertyType = 'Local comercial';
+  String _cipStatus = 'no_aportado';
+  String _hasReception = 'por_confirmar';
+  String _isCommercial = 'por_confirmar';
+  String _copropiedad = 'no_aplica';
+  final TextEditingController _obsCtrl = TextEditingController();
+  final List<Map<String, String>> _wizDocs = [];
+  String _docTypeDraft = 'CIP';
+  bool _includeSynthesis = true;
+  bool _evaluating = false;
+  Map<String, dynamic>? _activePassport;
+
+  // Config / White-label controllers
+  final TextEditingController _wlNameCtrl = TextEditingController();
+  final TextEditingController _wlBrokerCtrl = TextEditingController();
+  final TextEditingController _wlEmailCtrl = TextEditingController();
+  final TextEditingController _wlPhoneCtrl = TextEditingController();
 
   @override
   void initState() {
     super.initState();
-    _loadSavedDeviceData();
+    _anim3D = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 10),
+    )..repeat();
+    _bootstrapSession();
   }
 
   @override
   void dispose() {
-    _addressCtrl.dispose();
+    _anim3D.dispose();
+    _streetCtrl.dispose();
+    _numCtrl.dispose();
+    _customRubroCtrl.dispose();
+    _empIdeaCtrl.dispose();
+    _empRutCtrl.dispose();
+    _empEmailCtrl.dispose();
+    _carpetaAddrCtrl.dispose();
+    _carpetaRubroCtrl.dispose();
+    _glossarySearchCtrl.dispose();
     _areaCtrl.dispose();
-    _rolCtrl.dispose();
-    _agencyCtrl.dispose();
-    _brokerCtrl.dispose();
-    _phoneCtrl.dispose();
-    _emailCtrl.dispose();
+    _pubAreaCtrl.dispose();
+    _obsCtrl.dispose();
+    _wlNameCtrl.dispose();
+    _wlBrokerCtrl.dispose();
+    _wlEmailCtrl.dispose();
+    _wlPhoneCtrl.dispose();
     super.dispose();
   }
 
-  Future<void> _loadSavedDeviceData() async {
+  String get _resolvedApi => kApiBase;
+
+  Future<void> _bootstrapSession() async {
+    final prefs = await SharedPreferences.getInstance();
+    _authToken = prefs.getString('lc_token_v3');
+    final savedU = prefs.getString('lc_user_v3');
+    if (savedU != null) {
+      try {
+        _user = jsonDecode(savedU) as Map<String, dynamic>;
+      } catch (_) {}
+    }
+
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final rawProps = prefs.getString('lc_saved_props_v2');
-      if (rawProps != null && rawProps.isNotEmpty) {
-        final decoded = jsonDecode(rawProps) as List;
-        setState(() {
-          _savedProperties = decoded.map((e) => Map<String, dynamic>.from(e as Map)).toList();
-        });
+      final cfgRes = await http
+          .get(Uri.parse('$_resolvedApi/api/auth/config'))
+          .timeout(const Duration(seconds: 4));
+      if (cfgRes.statusCode == 200) {
+        _authConfig = jsonDecode(cfgRes.body) as Map<String, dynamic>;
       }
-      final rawBrand = prefs.getString('lc_profile_brand_v2');
-      if (rawBrand != null && rawBrand.isNotEmpty) {
-        final b = Map<String, String>.from(jsonDecode(rawBrand) as Map);
-        setState(() {
-          _profileBrand = b;
-          _agencyCtrl.text = b['agencyName'] ?? '';
-          _brokerCtrl.text = b['brokerName'] ?? '';
-          _phoneCtrl.text = b['phone'] ?? '';
-          _emailCtrl.text = b['email'] ?? '';
-        });
+      final bootRes = await http
+          .get(Uri.parse('$_resolvedApi/api/bootstrap'))
+          .timeout(const Duration(seconds: 5));
+      if (bootRes.statusCode == 200) {
+        final b = jsonDecode(bootRes.body) as Map<String, dynamic>;
+        final rawC = b['communes'];
+        if (rawC is List && rawC.isNotEmpty) {
+          _liveCommunes = rawC
+              .map((c) => {
+                    'id': c['id'].toString(),
+                    'name': '${c['name']} (${c['region'].toString().replaceFirst('Región de ', '').replaceFirst('Región del ', '')})',
+                  })
+              .toList();
+        }
+        final rawG = b['glossary'];
+        if (rawG is List && rawG.isNotEmpty) {
+          _glossaryCats = rawG.map((g) => Map<String, dynamic>.from(g as Map)).toList();
+        }
       }
     } catch (_) {}
+
+    await _loadScopedData();
+    if (mounted) setState(() {});
   }
 
-  Future<void> _persistProperties() async {
+  Map<String, String> _authHeaders({bool json = false}) {
+    return {
+      if (json) 'Content-Type': 'application/json',
+      if (_authToken != null && _authToken!.isNotEmpty) 'Authorization': 'Bearer $_authToken',
+    };
+  }
+
+  bool get _isAdminFree => _user?['unlimitedFreeAccess'] == true || _user?['role'] == 'admin';
+
+  String get _scopeKey => _user != null ? '_${_user!['id']}' : '_guest';
+
+  Future<void> _loadScopedData() async {
+    final prefs = await SharedPreferences.getInstance();
     try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('lc_saved_props_v2', jsonEncode(_savedProperties));
-    } catch (_) {}
+      final rawP = prefs.getString('lc_props_v3$_scopeKey');
+      _properties = rawP != null
+          ? (jsonDecode(rawP) as List).map((e) => Map<String, dynamic>.from(e as Map)).toList()
+          : [];
+      final rawR = prefs.getString('lc_reps_v3$_scopeKey');
+      _reports = rawR != null
+          ? (jsonDecode(rawR) as List).map((e) => Map<String, dynamic>.from(e as Map)).toList()
+          : [];
+      final rawW = prefs.getString('lc_wl_v3$_scopeKey');
+      if (rawW != null) {
+        final w = jsonDecode(rawW) as Map<String, dynamic>;
+        _wlNameCtrl.text = (w['agencyName'] ?? '').toString();
+        _wlBrokerCtrl.text = (w['brokerName'] ?? '').toString();
+        _wlEmailCtrl.text = (w['brokerEmail'] ?? '').toString();
+        _wlPhoneCtrl.text = (w['brokerPhone'] ?? '').toString();
+      }
+    } catch (_) {
+      _properties = [];
+      _reports = [];
+    }
+  }
+
+  Future<void> _saveScopedData() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('lc_props_v3$_scopeKey', jsonEncode(_properties));
+    await prefs.setString('lc_reps_v3$_scopeKey', jsonEncode(_reports));
+    await prefs.setString(
+      'lc_wl_v3$_scopeKey',
+      jsonEncode({
+        'agencyName': _wlNameCtrl.text.trim(),
+        'brokerName': _wlBrokerCtrl.text.trim(),
+        'brokerEmail': _wlEmailCtrl.text.trim(),
+        'brokerPhone': _wlPhoneCtrl.text.trim(),
+      }),
+    );
   }
 
   void _toast(String msg) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        backgroundColor: kObsidian,
-        content: Text(msg, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+        backgroundColor: kGraphite900,
+        content: Text(msg, style: const TextStyle(color: kWhite, fontSize: 12.5)),
         behavior: SnackBarBehavior.floating,
       ),
     );
   }
 
-  void _showSimpleHelp(String title, String explanation) {
+  /* =========================================================
+     REAL GOOGLE & APPLE & EMAIL AUTHENTICATION
+     ========================================================= */
+  Future<String?> _signInWithGoogle() async {
+    try {
+      final clientId = (_authConfig['googleClientId'] ?? kGoogleWebClientId).toString().trim();
+      _googleSignIn ??= GoogleSignIn(
+        scopes: const ['email', 'profile'],
+        clientId: kIsWeb ? clientId : null,
+        serverClientId: !kIsWeb ? clientId : null,
+      );
+      final acc = await _googleSignIn!.signIn();
+      if (acc == null) return 'Inicio con Google cancelado.';
+      final auth = await acc.authentication;
+      final resp = await http.post(
+        Uri.parse('$_resolvedApi/api/auth/google'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'idToken': auth.idToken, 'accessToken': auth.accessToken}),
+      ).timeout(const Duration(seconds: 15));
+      final j = jsonDecode(resp.body) as Map<String, dynamic>;
+      if (j['ok'] == true) {
+        await _setLoggedInUser(Map<String, dynamic>.from(j['user'] as Map), j['token'].toString());
+        return null;
+      }
+      return (j['error'] ?? 'No se pudo autenticar con Google.').toString();
+    } catch (e) {
+      final msg = e.toString();
+      if (msg.contains('popup_closed')) {
+        return 'La ventana de Google se cerró antes de completar el acceso. Si estás en el visor dentro de un panel, abre http://127.0.0.1:5176 directo en Chrome.';
+      }
+      return 'Error Google Sign-In: $e';
+    }
+  }
+
+  Future<String?> _signInWithApple() async {
+    try {
+      final isAppleNative = !kIsWeb &&
+          (defaultTargetPlatform == TargetPlatform.iOS ||
+              defaultTargetPlatform == TargetPlatform.macOS);
+      final appleClientId = (_authConfig['appleClientId'] ?? '').toString().trim();
+      if (!isAppleNative && (_authConfig['appleWebEnabled'] != true || appleClientId.isEmpty)) {
+        return 'Sign in with Apple está activo nativamente en iPhone/iOS. En el visor web ingresa con Google o correo.';
+      }
+      final redirectUri =
+          (_authConfig['appleRedirectUri'] ?? '$_resolvedApi/api/auth/apple/callback').toString();
+      final cred = await SignInWithApple.getAppleIDCredential(
+        scopes: [AppleIDAuthorizationScopes.email, AppleIDAuthorizationScopes.fullName],
+        webAuthenticationOptions: !isAppleNative
+            ? WebAuthenticationOptions(
+                clientId: appleClientId,
+                redirectUri: Uri.parse(redirectUri),
+              )
+            : null,
+      );
+      final resp = await http.post(
+        Uri.parse('$_resolvedApi/api/auth/apple'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'identityToken': cred.identityToken,
+          'givenName': cred.givenName,
+          'familyName': cred.familyName,
+          'email': cred.email,
+        }),
+      );
+      final j = jsonDecode(resp.body) as Map<String, dynamic>;
+      if (j['ok'] == true) {
+        await _setLoggedInUser(Map<String, dynamic>.from(j['user'] as Map), j['token'].toString());
+        return null;
+      }
+      return (j['error'] ?? 'No se pudo iniciar con Apple.').toString();
+    } catch (e) {
+      return 'Error Apple Sign-In: $e';
+    }
+  }
+
+  Future<void> _setLoggedInUser(Map<String, dynamic> user, String token) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('lc_token_v3', token);
+    await prefs.setString('lc_user_v3', jsonEncode(user));
+    _authToken = token;
+    _user = user;
+    await _loadScopedData();
+    if (mounted) setState(() {});
+    _toast('Sesión iniciada: ${user['name']}');
+  }
+
+  Future<void> _logout() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('lc_token_v3');
+    await prefs.remove('lc_user_v3');
+    _authToken = null;
+    _user = null;
+    await _loadScopedData();
+    if (mounted) setState(() {});
+    _toast('Sesión cerrada.');
+  }
+
+  void _openAuthModal() {
+    final nameCtrl = TextEditingController();
+    final emailCtrl = TextEditingController();
+    final passCtrl = TextEditingController();
+    bool isRegister = false;
+    String errText = '';
+
     showDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: kObsidianSoft,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
-          side: const BorderSide(color: kGold, width: 1.5),
-        ),
-        title: Row(
-          children: [
-            Container(
-              width: 26,
-              height: 26,
-              decoration: const BoxDecoration(color: kGold, shape: BoxShape.circle),
-              alignment: Alignment.center,
-              child: const Text('?', style: TextStyle(color: kObsidian, fontWeight: FontWeight.w900, fontSize: 15)),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                title,
-                style: const TextStyle(color: kGold, fontSize: 16, fontWeight: FontWeight.w800),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          backgroundColor: kWhite,
+          surfaceTintColor: Colors.transparent,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: const BorderSide(color: kBorder),
+          ),
+          contentPadding: const EdgeInsets.all(24),
+          content: SizedBox(
+            width: 360,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ClipOval(
+                    child: Image.asset('assets/localcheck_logo_round.png', width: 48, height: 48),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    isRegister ? 'Crear cuenta' : 'Bienvenido a LOCALCHECK',
+                    style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w400, letterSpacing: -0.4),
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'Accede con Google, Apple o tu correo electrónico',
+                    style: TextStyle(fontSize: 12.5, color: kGraphite500),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 18),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 42,
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: kGraphite900,
+                        side: const BorderSide(color: kInputBorder),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
+                      onPressed: () async {
+                        final err = await _signInWithGoogle();
+                        if (err == null && ctx.mounted) {
+                          Navigator.pop(ctx);
+                        } else {
+                          setS(() => errText = err ?? '');
+                        }
+                      },
+                      icon: const Icon(Icons.g_mobiledata_rounded, size: 22),
+                      label: const Text('Continuar con Google', style: TextStyle(fontSize: 13)),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 42,
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: kGraphite900,
+                        side: const BorderSide(color: kInputBorder),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
+                      onPressed: () async {
+                        final err = await _signInWithApple();
+                        if (err == null && ctx.mounted) {
+                          Navigator.pop(ctx);
+                        } else {
+                          setS(() => errText = err ?? '');
+                        }
+                      },
+                      icon: const Icon(Icons.apple, size: 19),
+                      label: const Text('Continuar con Apple', style: TextStyle(fontSize: 13)),
+                    ),
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 14),
+                    child: Divider(color: kBorder, height: 1),
+                  ),
+                  if (isRegister) ...[
+                    TextField(
+                      controller: nameCtrl,
+                      decoration: const InputDecoration(labelText: 'Nombre completo'),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                  TextField(
+                    controller: emailCtrl,
+                    decoration: const InputDecoration(labelText: 'Correo electrónico'),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: passCtrl,
+                    obscureText: true,
+                    decoration: const InputDecoration(labelText: 'Contraseña'),
+                  ),
+                  if (errText.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    Text(errText, style: const TextStyle(color: Color(0xFFBE123C), fontSize: 12)),
+                  ],
+                  const SizedBox(height: 14),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 40,
+                    child: FilledButton(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: kGraphite900,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
+                      onPressed: () async {
+                        try {
+                          final ep = isRegister ? '/api/auth/register' : '/api/auth/login';
+                          final r = await http.post(
+                            Uri.parse('$_resolvedApi$ep'),
+                            headers: {'Content-Type': 'application/json'},
+                            body: jsonEncode({
+                              'name': nameCtrl.text.trim(),
+                              'email': emailCtrl.text.trim(),
+                              'password': passCtrl.text,
+                            }),
+                          );
+                          final j = jsonDecode(r.body) as Map<String, dynamic>;
+                          if (j['ok'] == true) {
+                            await _setLoggedInUser(
+                              Map<String, dynamic>.from(j['user'] as Map),
+                              j['token'].toString(),
+                            );
+                            if (ctx.mounted) Navigator.pop(ctx);
+                          } else {
+                            setS(() => errText = (j['error'] ?? 'Error de acceso').toString());
+                          }
+                        } catch (e) {
+                          setS(() => errText = 'No se pudo conectar al servicio de acceso.');
+                        }
+                      },
+                      child: Text(isRegister ? 'Crear cuenta' : 'Iniciar sesión'),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextButton(
+                    onPressed: () => setS(() {
+                      isRegister = !isRegister;
+                      errText = '';
+                    }),
+                    child: Text(
+                      isRegister ? '¿Ya tienes cuenta? Inicia sesión' : '¿No tienes cuenta? Crear cuenta',
+                      style: const TextStyle(fontSize: 12, color: kGraphite600),
+                    ),
+                  ),
+                ],
               ),
             ),
-          ],
-        ),
-        content: Text(
-          explanation,
-          style: const TextStyle(color: Color(0xFFF5F4EF), fontSize: 14, height: 1.48),
-        ),
-        actions: [
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: kGold, foregroundColor: kObsidian),
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Entendido', style: TextStyle(fontWeight: FontWeight.w800)),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _helpIconButton(String title, String explanation, {bool darkSurface = false}) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(99),
-      onTap: () => _showSimpleHelp(title, explanation),
-      child: Container(
-        width: 23,
-        height: 23,
-        margin: const EdgeInsets.only(left: 6),
-        decoration: BoxDecoration(
-          color: darkSurface ? kGold.withValues(alpha: 0.2) : const Color(0xFFFFF3B0),
-          shape: BoxShape.circle,
-          border: Border.all(color: kGoldDeep, width: 1.3),
-        ),
-        alignment: Alignment.center,
-        child: Text(
-          '?',
-          style: TextStyle(
-            color: darkSurface ? kGold : kObsidian,
-            fontSize: 12,
-            fontWeight: FontWeight.w900,
           ),
         ),
       ),
     );
   }
 
-  Widget _labelWithHelp(String text, String helpTitle, String helpBody) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              text,
-              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.8, color: kObsidian),
-            ),
-          ),
-          _helpIconButton(helpTitle, helpBody),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _evaluatePropertyNow() async {
-    final addr = _addressCtrl.text.trim();
-    if (addr.length < 4) {
-      _toast('Escribe la calle y el número del local que quieres revisar.');
+  /* =========================================================
+     EVALUATION EXECUTION
+     ========================================================= */
+  Future<void> _executeWizard() async {
+    if (_streetCtrl.text.trim().length < 3) {
+      _toast('Ingresa la dirección del inmueble en la Etapa 1.');
+      setState(() => _wizStep = 1);
       return;
     }
-    if (_selectedActivities.isEmpty) {
-      _toast('Marca al menos un tipo de negocio.');
-      return;
-    }
-
+    setState(() => _evaluating = true);
     final payload = {
-      'communeId': _selectedCommuneId,
-      'address': addr,
+      'street': _streetCtrl.text.trim(),
+      'streetNumber': _numCtrl.text.trim(),
+      'communeId': _communeId,
+      'activityIds': [_customRubroCtrl.text.trim().length >= 3 ? 'rubro_personalizado' : _activityId],
+      'customRubro': _customRubroCtrl.text.trim(),
       'areaM2': int.tryParse(_areaCtrl.text.trim()) ?? 0,
-      'rolSii': _rolCtrl.text.trim(),
-      'activityIds': _selectedActivities.toList(),
+      'publicAreaM2': int.tryParse(_pubAreaCtrl.text.trim()) ?? 0,
+      'propertyType': _propertyType,
       'cipStatus': _cipStatus,
-      'recepcionStatus': _recepcionStatus,
-      'isCopropiedad': _copropiedadStatus != 'no_aplica',
-      'copropiedadStatus': _copropiedadStatus,
-      'extractionDuctStatus': _ductoStatus,
-      'universalAccessStatus': _accesibilidadStatus,
-      'isPatrimonial': _isPatrimonial,
+      'hasFinalReception': _hasReception,
+      'isCommercialUnit': _isCommercial,
+      'copropiedadStatus': _copropiedad,
+      'observations': _obsCtrl.text.trim(),
+      'documents': _wizDocs,
+      'includeAiSummary': _includeSynthesis,
+      'fetchLiveContext': true,
     };
 
-    Map<String, dynamic>? resultPassport;
+    Map<String, dynamic>? passport;
     try {
       final res = await http
           .post(
-            Uri.parse('$kDefaultWebOrigin/api/evaluations'),
-            headers: {'Content-Type': 'application/json'},
+            Uri.parse('$_resolvedApi/api/evaluations'),
+            headers: _authHeaders(json: true),
             body: jsonEncode(payload),
           )
-          .timeout(const Duration(seconds: 4));
+          .timeout(const Duration(seconds: 5));
       if (res.statusCode == 201) {
-        final data = jsonDecode(res.body) as Map<String, dynamic>;
-        resultPassport = Map<String, dynamic>.from(data['passport'] as Map);
+        final j = jsonDecode(res.body) as Map<String, dynamic>;
+        if (j['unlocked'] == false) {
+          setState(() => _evaluating = false);
+          final tl = j['timeline'] as Map<String, dynamic>?;
+          _toast(
+            'Evaluación lista (${tl?['daysLabel'] ?? '7 a 10 días hábiles'}). Paga \$50.000 para desbloquear tu informe verificado.',
+          );
+          return;
+        }
+        passport = Map<String, dynamic>.from(j['passport'] as Map);
       }
     } catch (_) {}
 
-    resultPassport ??= _evaluateOnDevice(payload);
+    passport ??= _fallbackLocalEvaluate(payload);
 
     setState(() {
-      _currentResult = resultPassport;
-      final idx = _savedProperties.indexWhere(
-        (p) =>
-            p['property']?['communeId'] == resultPassport!['property']?['communeId'] &&
-            p['property']?['address'].toString().toLowerCase() == addr.toLowerCase(),
-      );
-      if (idx >= 0) {
-        _savedProperties[idx] = resultPassport!;
-      } else {
-        _savedProperties.insert(0, resultPassport!);
-      }
+      _evaluating = false;
+      _activePassport = passport;
+      _properties.insert(0, passport!);
+      _reports.insert(0, {
+        'title': '${passport['activityResults'][0]['activityName']} — ${passport['property']['address']}',
+        'type': 'Evaluación',
+        'code': passport['brokerCode'],
+        'date': DateTime.now().toIso8601String().substring(0, 10),
+      });
+      _wizStep = 6;
     });
-    await _persistProperties();
-    _toast('Diagnóstico listo y guardado en Mis Locales.');
+    await _saveScopedData();
+    _toast('Evaluación completada.');
   }
 
-  Map<String, dynamic> _evaluateOnDevice(Map<String, dynamic> p) {
-    final commune = _communesCatalog.firstWhere(
-      (c) => c['id'] == p['communeId'],
-      orElse: () => _communesCatalog.first,
-    );
-    final cip = p['cipStatus'].toString();
-    final rec = p['recepcionStatus'].toString();
-    final cop = p['copropiedadStatus'].toString();
-    final duct = p['extractionDuctStatus'].toString();
-
-    final acts = (p['activityIds'] as List).map((id) {
-      final actMeta = _activitiesCatalog.firstWhere(
-        (a) => a['id'] == id,
-        orElse: () => _activitiesCatalog.first,
-      );
-      String status = 'FAVORABLE';
-      final restrictions = <String>[];
-      final missing = <String>[];
-
-      if (cip == 'prohibido_cip' || cop == 'prohibe_giro') {
-        status = 'INCOMPATIBLE';
-        restrictions.add('El certificado municipal o el reglamento del edificio prohíbe este rubro.');
-      } else if (actMeta['needsDuct'] == true && duct == 'no_factible') {
-        status = 'INCOMPATIBLE';
-        restrictions.add('Un restaurante con cocina caliente necesita salida de humos y olores.');
-      } else {
-        if (cip == 'condicionado_cip') {
-          status = 'CONDICIONADO';
-          restrictions.add('Cumplir condiciones indicadas en el CIP (como estacionamientos o vía principal).');
-        }
-        if (rec == 'comprobada_otro_destino') {
-          status = 'CONDICIONADO';
-          restrictions.add('El inmueble figura como vivienda u oficina: requiere trámite de Cambio de Destino.');
-        }
-        if (cop == 'no_revisado') {
-          status = 'CONDICIONADO';
-          missing.add('Pedir y leer el Reglamento de Copropiedad del edificio.');
-        }
-        if (actMeta['needsDuct'] == true && duct != 'instalado_aprobado') {
-          status = 'CONDICIONADO';
-          restrictions.add('Confirmar por dónde subirá el ducto de extracción de cocina.');
-        }
-        if (_isPatrimonial) {
-          status = 'CONDICIONADO';
-          restrictions.add('Zona o edificio histórico: remodelaciones y letreros requieren permiso adicional.');
-        }
-        if (cip == 'no_aportado' || cip == 'en_tramite') {
-          status = 'INSUFICIENTE';
-          missing.add('Solicitar el Certificado de Informaciones Previas (CIP) en la Municipalidad de ${commune['name']}.');
-        }
-        if (rec == 'no_comprobada') {
-          if (status == 'FAVORABLE') status = 'CONDICIONADO';
-          missing.add('Pedir el Certificado de Recepción Definitiva Municipal al propietario.');
-        }
-      }
-
-      return {
-        'activityId': actMeta['id'],
-        'activityName': actMeta['name'],
-        'categoryName': actMeta['category'],
-        'status': status,
-        'statusLabel': _statusLabel(status),
-        'summary': _statusSummary(status, actMeta['name'].toString(), commune['name'].toString()),
-        'restrictions': restrictions,
-        'missing': missing,
-      };
-    }).toList();
-
-    const order = ['FAVORABLE', 'CONDICIONADO', 'INSUFICIENTE', 'INCOMPATIBLE'];
-    acts.sort((a, b) => order.indexOf(a['status'].toString()).compareTo(order.indexOf(b['status'].toString())));
-    final bestStatus = acts.first['status'].toString();
-
+  Map<String, dynamic> _fallbackLocalEvaluate(Map<String, dynamic> p) {
+    final addr = [p['street'], p['streetNumber']].where((s) => s.toString().isNotEmpty).join(' ');
+    final commName = _communesList.firstWhere((c) => c['id'] == p['communeId'])['name']!;
+    final act = _allActivities.firstWhere((a) => a['id'] == p['activityIds'][0]);
+    String st = 'INSUFICIENTE';
+    String lbl = 'Información insuficiente';
+    if (p['cipStatus'] == 'prohibido_cip' || p['copropiedadStatus'] == 'prohibe_giro') {
+      st = 'INCOMPATIBLE';
+      lbl = 'Incompatibilidad detectada';
+    } else if (p['cipStatus'] == 'permitido_cip' && p['hasFinalReception'] == 'si') {
+      st = 'FAVORABLE';
+      lbl = 'Favorable según antecedentes encontrados';
+    } else if (p['cipStatus'] == 'condicionado_cip' || p['cipStatus'] == 'permitido_cip') {
+      st = 'CONDICIONADO';
+      lbl = 'Condicionado';
+    }
     return {
-      'id': 'loc_${DateTime.now().millisecondsSinceEpoch}',
-      'overallStatus': bestStatus,
-      'overallStatusLabel': _statusLabel(bestStatus),
+      'id': 'pas_${DateTime.now().millisecondsSinceEpoch}',
+      'brokerCode': 'PAS-2026-${1000 + DateTime.now().second * 17}',
       'updatedAt': DateTime.now().toIso8601String().substring(0, 10),
+      'overallStatus': st,
+      'overallStatusShort': st == 'INSUFICIENTE' ? 'Información insuficiente' : lbl,
+      'overallStatusLabel': lbl,
       'property': {
-        'address': p['address'],
-        'communeId': commune['id'],
-        'communeName': commune['name'],
+        'address': addr,
+        'communeId': p['communeId'],
+        'communeName': commName,
         'areaM2': p['areaM2'],
-        'rolSii': p['rolSii'].toString().isEmpty ? 'No informado' : p['rolSii'],
-        'cipStatus': cip,
-        'recepcionStatus': rec,
+        'propertyType': p['propertyType'],
+        'cipStatus': p['cipStatus'],
       },
-      'domPortal': commune['domPortal'],
-      'activityResults': acts,
+      'documents': p['documents'],
+      'activityResults': [
+        {
+          'activityId': act['id'],
+          'activityName': act['name'],
+          'categoryName': act['cat'],
+          'status': st,
+          'statusShort': st == 'INSUFICIENTE' ? 'Información insuficiente' : lbl,
+          'statusLabel': lbl,
+          'summary':
+              'Evaluación preliminar basada en antecedentes declarados para ${act['name']} en $commName. No reemplaza CIP ni certificados oficiales.',
+          'findings': [
+            {
+              'kind': 'Antecedente revisado',
+              'title': 'Verificación documental preliminar',
+              'evidence': 'Estado CIP declarado: ${p['cipStatus']} · Tipo: ${p['propertyType']}.',
+              'source': 'Ordenanza Local PRC $commName / OGUC',
+            }
+          ],
+        }
+      ],
+      'consolidatedMissingDocs': st == 'FAVORABLE'
+          ? []
+          : [
+              {'doc': 'Certificado de Informaciones Previas (CIP) y Recepción Definitiva DOM'}
+            ],
     };
   }
 
-  String _statusLabel(String code) {
-    switch (code) {
-      case 'FAVORABLE':
-        return 'Viable según los documentos indicados';
-      case 'CONDICIONADO':
-        return 'Posible, resolviendo puntos pendientes';
-      case 'INCOMPATIBLE':
-        return 'Restricción importante detectada';
-      default:
-        return 'Faltan documentos básicos para confirmar';
-    }
-  }
-
-  String _statusSummary(String code, String actName, String communeName) {
-    switch (code) {
-      case 'FAVORABLE':
-        return 'Tus documentos declarados en $communeName son compatibles con "$actName". Gestiona tu patente y permisos del rubro antes de abrir.';
-      case 'CONDICIONADO':
-        return 'Podría servir para "$actName", pero conviene aclarar o presupuestar los puntos pendientes antes de firmar.';
-      case 'INCOMPATIBLE':
-        return 'Atención: existe una restricción para "$actName". No firmes ni entregues garantía sin aclarar este bloqueo.';
-      default:
-        return 'Aún faltan certificados municipales clave en $communeName (especialmente el CIP) para confirmar con seguridad.';
-    }
-  }
-
-  Color _statusBg(String code) {
-    switch (code) {
-      case 'FAVORABLE':
-        return const Color(0xFFF0FDF4);
-      case 'CONDICIONADO':
-        return const Color(0xFFFFFBEB);
-      case 'INCOMPATIBLE':
-        return const Color(0xFFFEF2F2);
-      default:
-        return const Color(0xFFF3F2EC);
-    }
-  }
-
-  Color _statusFg(String code) {
-    switch (code) {
-      case 'FAVORABLE':
-        return const Color(0xFF166534);
-      case 'CONDICIONADO':
-        return const Color(0xFF92400E);
-      case 'INCOMPATIBLE':
-        return const Color(0xFF991B1B);
-      default:
-        return const Color(0xFF3B3A34);
-    }
-  }
-
-  Widget _statusPill(String code, String label) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
-      decoration: BoxDecoration(
-        color: _statusBg(code),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: _statusFg(code).withValues(alpha: 0.45)),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(color: _statusFg(code), fontSize: 11.5, fontWeight: FontWeight.w800),
+  /* =========================================================
+     UI PRIMITIVES (PURE WHITE & GRAPHITE)
+     ========================================================= */
+  Widget _eyebrow(String text) {
+    return Text(
+      text.toUpperCase(),
+      style: const TextStyle(
+        fontFamily: 'monospace',
+        fontSize: 9.5,
+        letterSpacing: 1.8,
+        color: kGraphite500,
+        fontWeight: FontWeight.w500,
       ),
     );
   }
 
-  void _runMobileComparison() {
-    final valid = _cmpRows.where((r) => (r['address'] ?? '').trim().length >= 3).toList();
-    if (valid.length < 2) {
-      _toast('Escribe la dirección de al menos 2 locales para compararlos.');
-      return;
+  Widget _statusBadge(String code, String label) {
+    Color bg = kSecondaryBg;
+    Color bd = kBorder;
+    Color fg = kGraphite600;
+    Color dot = kGraphite500;
+    if (code == 'FAVORABLE') {
+      bg = const Color(0xFFECFDF5);
+      bd = const Color(0xFFA7F3D0);
+      fg = const Color(0xFF065F46);
+      dot = const Color(0xFF10B981);
+    } else if (code == 'CONDICIONADO') {
+      bg = const Color(0xFFFFFBEB);
+      bd = const Color(0xFFFDE68A);
+      fg = const Color(0xFF92400E);
+      dot = const Color(0xFFF59E0B);
+    } else if (code == 'INCOMPATIBLE') {
+      bg = const Color(0xFFFFF1F2);
+      bd = const Color(0xFFFECDD3);
+      fg = const Color(0xFF9F1239);
+      dot = const Color(0xFFF43F5E);
     }
-
-    final scored = valid.map((row) {
-      final cip = row['cipStatus'] ?? 'no_aportado';
-      final rent = double.tryParse(row['rentUf'] ?? '') ?? 0;
-      final capex = double.tryParse(row['capexUf'] ?? '') ?? 0;
-      final firstYearUf = rent * 12 + capex;
-
-      int score = 50;
-      String status = 'INSUFICIENTE';
-      if (cip == 'prohibido_cip') {
-        score = 16;
-        status = 'INCOMPATIBLE';
-      } else if (cip == 'permitido_cip') {
-        score = 90;
-        status = 'FAVORABLE';
-      } else if (cip == 'condicionado_cip') {
-        score = 72;
-        status = 'CONDICIONADO';
-      }
-      if (firstYearUf > 0 && status != 'INCOMPATIBLE') {
-        score = (score - (firstYearUf / 180).clamp(0, 14)).round();
-      }
-      final communeName = _communesCatalog
-          .firstWhere((c) => c['id'] == row['communeId'], orElse: () => _communesCatalog.first)['name'];
-
-      return {
-        'address': row['address']!.trim(),
-        'communeName': communeName,
-        'status': status,
-        'statusLabel': _statusLabel(status),
-        'score': score,
-        'rentUf': rent,
-        'firstYearUf': firstYearUf.round(),
-      };
-    }).toList();
-
-    scored.sort((a, b) => (b['score'] as int).compareTo(a['score'] as int));
-    setState(() => _cmpRanked = scored);
-    _toast('Comparación ordenada de mejor a menor opción.');
-  }
-
-  Future<void> _deleteAllUserData() async {
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Eliminar mis datos guardados'),
-        content: const Text(
-          '¿Confirmas borrar permanentemente todos tus locales guardados y tus datos de perfil de este dispositivo?',
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancelar')),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: const Color(0xFFDC2626)),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Eliminar todo'),
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: bd),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(width: 6, height: 6, decoration: BoxDecoration(color: dot, shape: BoxShape.circle)),
+          const SizedBox(width: 5),
+          Flexible(
+            child: Text(
+              label,
+              style: TextStyle(color: fg, fontSize: 11, fontWeight: FontWeight.w500),
+              overflow: TextOverflow.ellipsis,
+            ),
           ),
         ],
       ),
     );
-    if (confirm != true) return;
-
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove('lc_saved_props_v2');
-    await prefs.remove('lc_profile_brand_v2');
-    setState(() {
-      _savedProperties = [];
-      _currentResult = null;
-      _profileBrand = {'agencyName': '', 'brokerName': '', 'phone': '', 'email': ''};
-      _agencyCtrl.clear();
-      _brokerCtrl.clear();
-      _phoneCtrl.clear();
-      _emailCtrl.clear();
-    });
-    _toast('Tus datos fueron eliminados por completo.');
   }
 
-  void _goToSection(int index) {
-    setState(() => _sectionIndex = index);
-    Navigator.of(context).maybePop();
+  Widget _card({required Widget child, EdgeInsets padding = const EdgeInsets.all(16), Color? color}) {
+    return Container(
+      width: double.infinity,
+      padding: padding,
+      decoration: BoxDecoration(
+        color: color ?? kWhite,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: color == kGraphite900 ? kGraphite900 : kBorder),
+      ),
+      child: Material(color: Colors.transparent, child: child),
+    );
   }
 
   @override
@@ -581,186 +793,218 @@ class _LocalCheckHomeShellState extends State<LocalCheckHomeShell> {
 
     return Scaffold(
       key: _scaffoldKey,
-      appBar: AppBar(
-        leading: IconButton(
-          tooltip: 'Abrir menú de 3 líneas',
-          icon: const Icon(Icons.menu_rounded, color: kGold, size: 27),
-          onPressed: () => _scaffoldKey.currentState?.openDrawer(),
-        ),
-        titleSpacing: 0,
-        title: Row(
-          children: [
-            Container(
-              width: 34,
-              height: 34,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(color: kGold, width: 1.4),
-                image: const DecorationImage(
-                  image: AssetImage('assets/localcheck_logo_round.png'),
-                  fit: BoxFit.cover,
-                ),
-              ),
-            ),
-            const SizedBox(width: 10),
-            const Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+      backgroundColor: kWhite,
+      appBar: PreferredSize(
+        preferredSize: const Size.fromHeight(60),
+        child: Container(
+          decoration: const BoxDecoration(
+            color: kWhite,
+            border: Border(bottom: BorderSide(color: kBorder)),
+          ),
+          child: SafeArea(
+            bottom: false,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: Row(
                 children: [
-                  Text(
-                    'LOCALCHECK',
-                    style: TextStyle(fontWeight: FontWeight.w900, fontSize: 15.5, letterSpacing: 1.1),
+                  // ONLY Round Logo as principal logo!
+                  ClipOval(
+                    child: Image.asset('assets/localcheck_logo_round.png', width: 32, height: 32, fit: BoxFit.cover),
                   ),
-                  Text(
-                    'Pasaporte de Factibilidad Comercial',
-                    style: TextStyle(fontSize: 10.8, color: Color(0xFFC7C4B8)),
-                    overflow: TextOverflow.ellipsis,
+                  const SizedBox(width: 9),
+                  const Text(
+                    'LOCAL',
+                    style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, letterSpacing: 2.2, color: kGraphite900),
+                  ),
+                  const Text(
+                    'CHECK',
+                    style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, letterSpacing: 2.2, color: kGraphite500),
+                  ),
+                  const Spacer(),
+                  if (_user == null)
+                    TextButton(
+                      onPressed: _openAuthModal,
+                      child: const Text('Acceder', style: TextStyle(fontSize: 12.5, color: kGraphite900)),
+                    ),
+                  const SizedBox(width: 4),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: () => _scaffoldKey.currentState?.openDrawer(),
+                    child: Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: kBorder),
+                      ),
+                      alignment: Alignment.center,
+                      child: const Icon(Icons.menu_rounded, size: 19, color: kGraphite900),
+                    ),
                   ),
                 ],
               ),
             ),
-          ],
-        ),
-        actions: [
-          IconButton(
-            tooltip: 'Diccionario fácil (?)',
-            onPressed: () => setState(() => _sectionIndex = 4),
-            icon: Container(
-              width: 28,
-              height: 28,
-              decoration: BoxDecoration(
-                color: kGold.withValues(alpha: 0.18),
-                shape: BoxShape.circle,
-                border: Border.all(color: kGold),
-              ),
-              alignment: Alignment.center,
-              child: const Text('?', style: TextStyle(color: kGold, fontWeight: FontWeight.w900)),
-            ),
           ),
-          const SizedBox(width: 6),
-        ],
+        ),
       ),
-      drawer: _buildLateralDrawer(),
+      drawer: _buildBase44Drawer(),
       body: SafeArea(
-        child: IndexedStack(
-          index: _sectionIndex,
-          children: [
-            _buildInicioView(),
-            _buildEvaluadorView(),
-            _buildMisLocalesView(),
-            _buildComparadorView(),
-            _buildGuiaPerfilView(isIOS),
-          ],
-        ),
-      ),
-      bottomNavigationBar: NavigationBar(
-        backgroundColor: Colors.white,
-        indicatorColor: kGold,
-        selectedIndex: _sectionIndex,
-        onDestinationSelected: (idx) => setState(() => _sectionIndex = idx),
-        destinations: [
-          const NavigationDestination(icon: Icon(Icons.home_outlined), label: 'Inicio'),
-          const NavigationDestination(icon: Icon(Icons.search_rounded), label: 'Revisar'),
-          NavigationDestination(
-            icon: Badge(
-              isLabelVisible: _savedProperties.isNotEmpty,
-              label: Text('${_savedProperties.length}'),
-              child: const Icon(Icons.folder_copy_outlined),
-            ),
-            label: 'Mis locales',
+        child: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 240),
+          switchInCurve: Curves.easeOutCubic,
+          child: KeyedSubtree(
+            key: ValueKey<int>(_pageIndex),
+            child: _buildCurrentPage(isIOS),
           ),
-          const NavigationDestination(icon: Icon(Icons.compare_arrows_rounded), label: 'Comparar'),
-          const NavigationDestination(icon: Icon(Icons.help_outline_rounded), label: 'Guía y Perfil'),
-        ],
+        ),
       ),
     );
   }
 
-  /* MENÚ LATERAL DE 3 LÍNEAS CON (?) EN CADA SECCIÓN */
-  Widget _buildLateralDrawer() {
-    final items = [
-      (0, '0. Inicio y resumen', 'Conoce cómo funciona LOCALCHECK y qué significan los 4 resultados posibles.'),
-      (1, '1. Revisar un local', 'Ingresa la dirección y los papeles de un local para saber si sirve para tu negocio.'),
-      (2, '2. Mis locales (${_savedProperties.length})', 'Consulta las propiedades que tú mismo has evaluado sin datos de relleno.'),
-      (3, '3. Comparar ubicaciones', 'Compara entre 2 y 10 direcciones reales según documentos y costos en UF.'),
-      (4, '4. Guía fácil y Mi Perfil', 'Aprende qué significa cada documento municipal y personaliza tus informes.'),
+  /* =========================================================
+     3-LINE DRAWER MATCHING BASE44 SIDEBAR 1:1
+     ========================================================= */
+  Widget _buildBase44Drawer() {
+    final navItems = [
+      (0, Icons.dashboard_outlined, 'Inicio · Mi Ruta'),
+      (1, Icons.add_circle_outline, '1. Evaluar un local'),
+      (9, Icons.fact_check_outlined, '2. Carpeta de Patente'),
+      (8, Icons.auto_awesome_outlined, '3. Inicio de Actividades'),
+      (2, Icons.apartment_outlined, 'Mis propiedades'),
+      (3, Icons.folder_open_outlined, 'Pasaportes comerciales'),
+      (4, Icons.compare_arrows_outlined, 'Comparador'),
+      (5, Icons.description_outlined, 'Informes'),
+      (6, Icons.credit_card_outlined, 'Mi suscripción'),
+      (7, Icons.settings_outlined, 'Configuración'),
+      (10, Icons.menu_book_outlined, 'Glosario'),
     ];
 
+    final userName = _user?['name']?.toString() ?? 'Sesión local';
+    final userSub = _user != null ? 'Usuario individual' : 'Toca para iniciar sesión';
+    final initials = userName
+        .split(' ')
+        .where((s) => s.isNotEmpty)
+        .map((s) => s[0])
+        .take(2)
+        .join()
+        .toUpperCase();
+
     return Drawer(
-      backgroundColor: kObsidian,
+      width: 276,
+      backgroundColor: kWhite,
+      surfaceTintColor: Colors.transparent,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
       child: SafeArea(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(18, 16, 14, 14),
+            Container(
+              height: 60,
+              padding: const EdgeInsets.symmetric(horizontal: 18),
+              decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: kBorder))),
               child: Row(
                 children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(10),
-                    child: Image.asset('assets/logo_localcheck.png', width: 42, height: 42, fit: BoxFit.cover),
+                  ClipOval(
+                    child: Image.asset('assets/localcheck_logo_round.png', width: 32, height: 32),
                   ),
-                  const SizedBox(width: 12),
-                  const Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('LOCALCHECK', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, letterSpacing: 1)),
-                        Text('Menú paso a paso', style: TextStyle(color: Color(0xFFC7C4B8), fontSize: 12)),
-                      ],
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: () => Navigator.of(context).pop(),
-                    icon: const Icon(Icons.close, color: Colors.white),
-                  ),
+                  const SizedBox(width: 9),
+                  const Text('LOCALCHECK', style: TextStyle(fontWeight: FontWeight.w600, letterSpacing: 2, fontSize: 14)),
                 ],
               ),
             ),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
-              color: kGold.withValues(alpha: 0.08),
-              child: const Text(
-                'Toca cualquier sección para ir a ella, o toca (?) para leer una explicación sencilla.',
-                style: TextStyle(color: Color(0xFFD8D5C8), fontSize: 12),
-              ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 16, 8),
+              child: _eyebrow('ESPACIO DE TRABAJO'),
             ),
             Expanded(
               child: ListView(
-                padding: const EdgeInsets.all(14),
-                children: items.map((item) {
-                  final active = _sectionIndex == item.$1;
-                  return Container(
-                    margin: const EdgeInsets.only(bottom: 8),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Material(
-                            color: active ? kGold : Colors.white.withValues(alpha: 0.06),
-                            borderRadius: BorderRadius.circular(12),
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(12),
-                              onTap: () => _goToSection(item.$1),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-                                child: Text(
-                                  item.$2,
-                                  style: TextStyle(
-                                    color: active ? kObsidian : Colors.white,
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 13.5,
-                                  ),
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                children: navItems.map((it) {
+                  final active = _pageIndex == it.$1;
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 3),
+                    child: Material(
+                      color: active ? kGraphite900 : Colors.transparent,
+                      borderRadius: BorderRadius.circular(8),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: () {
+                          setState(() {
+                            _pageIndex = it.$1;
+                            if (it.$1 == 1 && _wizStep == 6) _wizStep = 1;
+                          });
+                          Navigator.pop(context);
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          child: Row(
+                            children: [
+                              Icon(it.$2, size: 17, color: active ? kWhite : kGraphite500),
+                              const SizedBox(width: 10),
+                              Text(
+                                it.$3,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: active ? FontWeight.w500 : FontWeight.w400,
+                                  color: active ? kWhite : kGraphite800,
                                 ),
                               ),
-                            ),
+                            ],
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        _helpIconButton(item.$2, item.$3, darkSurface: true),
-                      ],
+                      ),
                     ),
                   );
                 }).toList(),
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: const BoxDecoration(border: Border(top: BorderSide(color: kBorder))),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: () {
+                  Navigator.pop(context);
+                  if (_user == null) {
+                    _openAuthModal();
+                  } else {
+                    setState(() => _pageIndex = 7);
+                  }
+                },
+                child: Padding(
+                  padding: const EdgeInsets.all(6),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 32,
+                        height: 32,
+                        decoration: BoxDecoration(
+                          color: kSecondaryBg,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: kBorder),
+                        ),
+                        alignment: Alignment.center,
+                        child: Text(initials, style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600)),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(userName, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500), overflow: TextOverflow.ellipsis),
+                            Text(userSub, style: const TextStyle(fontSize: 10.5, color: kGraphite500), overflow: TextOverflow.ellipsis),
+                          ],
+                        ),
+                      ),
+                      if (_user != null)
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(Icons.logout_rounded, size: 16, color: kGraphite500),
+                          onPressed: _logout,
+                        ),
+                    ],
+                  ),
+                ),
               ),
             ),
           ],
@@ -769,635 +1013,707 @@ class _LocalCheckHomeShellState extends State<LocalCheckHomeShell> {
     );
   }
 
-  /* VISTA 0: INICIO 3D CORPORATIVO */
-  Widget _buildInicioView() {
+  Widget _buildCurrentPage(bool isIOS) {
+    switch (_pageIndex) {
+      case 0:
+        return _buildResumen();
+      case 1:
+        return _buildNuevaEvaluacion();
+      case 2:
+        return _buildMisPropiedades();
+      case 3:
+        return _buildPasaportes();
+      case 4:
+        return _buildComparador();
+      case 5:
+        return _buildInformes();
+      case 6:
+        return _buildSuscripcion(isIOS);
+      case 7:
+        return _buildConfiguracion();
+      case 8:
+        return _buildEmprendePage(isIOS);
+      case 9:
+        return _buildCarpetaPatentePage(isIOS);
+      case 10:
+        return _buildGlosarioPage();
+      default:
+        return _buildResumen();
+    }
+  }
+
+  /* PAGE 0: RESUMEN */
+  Widget _buildResumen() {
+    final firstName = _user != null ? _user!['name'].toString().split(' ').first : 'Bienvenido';
+    final totalProps = _properties.length;
+    final pending = _properties.where((p) => p['overallStatus'] != 'FAVORABLE').length;
+
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+      padding: const EdgeInsets.all(18),
       children: [
-        Container(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(24),
-            gradient: const LinearGradient(
-              colors: [Color(0xFF090908), Color(0xFF1A1915)],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
+        ClipRRect(
+          borderRadius: BorderRadius.circular(999),
+          child: TweenAnimationBuilder<double>(
+            tween: Tween<double>(begin: 0, end: _wizStep / 6.0),
+            duration: const Duration(milliseconds: 360),
+            curve: Curves.easeOutCubic,
+            builder: (_, val, __) => LinearProgressIndicator(
+              value: val,
+              minHeight: 3.5,
+              backgroundColor: kSecondaryBg,
+              valueColor: const AlwaysStoppedAnimation<Color>(kCobalt),
             ),
-            border: Border.all(color: kGold.withValues(alpha: 0.45)),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.22),
-                blurRadius: 28,
-                offset: const Offset(0, 14),
-              ),
-            ],
           ),
-          padding: const EdgeInsets.all(18),
+        ),
+        const SizedBox(height: 12),
+        _eyebrow('RESUMEN'),
+        const SizedBox(height: 4),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Expanded(
+              child: Text(
+                'Hola, $firstName.',
+                style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w300, letterSpacing: -0.8),
+              ),
+            ),
+            FilledButton.icon(
+              style: FilledButton.styleFrom(
+                backgroundColor: kGraphite900,
+                padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              ),
+              onPressed: () => setState(() {
+                _wizStep = 1;
+                _pageIndex = 1;
+              }),
+              icon: const Icon(Icons.add, size: 15),
+              label: const Text('Nueva evaluación', style: TextStyle(fontSize: 12)),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        const Text(
+          'Estado de tus evaluaciones, propiedades y pasaportes comerciales.',
+          style: TextStyle(fontSize: 13, color: kGraphite500),
+        ),
+        const SizedBox(height: 14),
+        // 3D Isometric Architectural Hero Card (70% energy on Home)
+        _buildExecutive3DHeroCard(),
+        const SizedBox(height: 14),
+        // Viaje Guiado en Pirámide (de menor a mayor escalón, sin precios en navegación)
+        _card(
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(14),
-                child: Image.asset(
-                  'assets/localcheck_banner_text.png',
-                  width: double.infinity,
-                  fit: BoxFit.cover,
-                ),
-              ),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  const Expanded(
-                    child: Text(
-                      'Antes de arrendar un local, revisa si sirve para tu negocio.',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 22,
-                        fontWeight: FontWeight.w900,
-                        height: 1.15,
-                      ),
-                    ),
-                  ),
-                  _helpIconButton(
-                    '¿Qué hace LOCALCHECK?',
-                    'Te ayuda a revisar en palabras simples si un local tiene los documentos necesarios para abrir tu negocio, qué obstáculos resolver y qué pedirle al propietario antes de firmar.',
-                    darkSurface: true,
-                  ),
-                ],
-              ),
+              _eyebrow('TU VIAJE EN PIRÁMIDE · 346 COMUNAS DE CHILE'),
+              const SizedBox(height: 6),
+              const Text('Avanza escalón por escalón', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500)),
               const SizedBox(height: 10),
-              const Text(
-                'Cobertura en Providencia, Las Condes, Santiago, Ñuñoa y Vitacura para Comida, Salud, Farmacias y Comercio.',
-                style: TextStyle(color: Color(0xFFD5D2C6), fontSize: 13.5),
-              ),
-              const SizedBox(height: 16),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: kGold,
-                    foregroundColor: kObsidian,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  ),
-                  onPressed: () => setState(() => _sectionIndex = 1),
-                  icon: const Icon(Icons.bolt_rounded),
-                  label: const Text(
-                    'Empezar a revisar un local',
-                    style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14.5),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 18),
-        _build3DInfoCard(
-          step: 'PASO 1',
-          title: 'Revisar un local por dirección',
-          body: 'Responde preguntas sencillas sobre los papeles del local. Cada campo incluye un botón (?) que te explica qué significa.',
-          help: 'No necesitas saber de leyes municipales: si aún no tienes un documento, te diremos dónde conseguirlo.',
-          onTap: () => setState(() => _sectionIndex = 1),
-        ),
-        const SizedBox(height: 12),
-        _build3DInfoCard(
-          step: 'PASO 2',
-          title: 'Pasaporte Comercial reutilizable',
-          body: 'Guarda en tu teléfono cada propiedad que revises para actualizar sus documentos cuando el dueño te los envíe.',
-          help: 'Tus propiedades se guardan solo en tu teléfono, sin mezclarse con otros usuarios ni mostrar datos ficticios.',
-          onTap: () => setState(() => _sectionIndex = 2),
-        ),
-        const SizedBox(height: 12),
-        _build3DInfoCard(
-          step: 'PASO 3',
-          title: 'Comparar varias opciones',
-          body: 'Si estás visitando varios locales, ponlos frente a frente para ver cuál tiene menos trabas y mejor costo en UF.',
-          help: 'Ideal para franquicias, cadenas o emprendedores que están decidiendo entre 2 y 10 direcciones candidatas.',
-          onTap: () => setState(() => _sectionIndex = 3),
-        ),
-      ],
-    );
-  }
-
-  Widget _build3DInfoCard({
-    required String step,
-    required String title,
-    required String body,
-    required String help,
-    required VoidCallback onTap,
-  }) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: const Color(0xFFE3E0D6)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 18,
-            offset: const Offset(0, 8),
-          ),
-        ],
-      ),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(18),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-                    decoration: BoxDecoration(color: kObsidian, borderRadius: BorderRadius.circular(99)),
-                    child: Text(step, style: const TextStyle(color: kGold, fontSize: 10.5, fontWeight: FontWeight.w900)),
-                  ),
-                  const Spacer(),
-                  _helpIconButton(title, help),
-                ],
-              ),
+              _pyramidRow('ESCALÓN 3', 'Inicio de Actividades SII', 'Categoría SII, autollenado y Clave SII', kIndigo, () => setState(() => _pageIndex = 8)),
               const SizedBox(height: 8),
-              Text(title, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16.5)),
-              const SizedBox(height: 4),
-              Text(body, style: const TextStyle(fontSize: 13.2, color: Color(0xFF5A5850))),
+              _pyramidRow('ESCALÓN 2', 'Carpeta de Patente (1 a 1)', 'Lista oficial por comuna y auditoría de archivos', kEmerald, () => setState(() => _pageIndex = 9)),
+              const SizedBox(height: 8),
+              _pyramidRow('ESCALÓN 1 · BASE', 'Evaluar un local', 'Chequeo de dirección y Pasaporte Comercial', kCobalt, () => setState(() {
+                _wizStep = 1;
+                _pageIndex = 1;
+              })),
             ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  /* VISTA 1: EVALUADOR GUIADO CON (?) EN CADA CAMPO */
-  Widget _buildEvaluadorView() {
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
-      children: [
-        Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: const Color(0xFFFFF8D6),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: const Color(0xFFE6D27A)),
-          ),
-          child: const Text(
-            kClientDisclaimer,
-            style: TextStyle(fontSize: 12, color: Color(0xFF4F4000), fontWeight: FontWeight.w600),
           ),
         ),
         const SizedBox(height: 14),
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: const Color(0xFFE3E0D6)),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.05),
-                blurRadius: 18,
-                offset: const Offset(0, 8),
-              ),
-            ],
-          ),
+        GridView.count(
+          crossAxisCount: 2,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          mainAxisSpacing: 10,
+          crossAxisSpacing: 10,
+          childAspectRatio: 1.48,
+          children: [
+            _kpiTile('EVALUACIONES', '$totalProps', 'Total registradas', Icons.assignment_outlined, kCobalt),
+            _kpiTile('PROPIEDADES', '$totalProps', 'Inmuebles analizados', Icons.apartment_outlined, kIndigo),
+            _kpiTile('PASAPORTES', '$totalProps', 'Expedientes creados', Icons.folder_open_outlined, kEmerald),
+            _kpiTile('PENDIENTES', '$pending', 'Por confirmar docs', Icons.schedule_outlined, kAmber),
+          ],
+        ),
+        const SizedBox(height: 16),
+        _card(
+          padding: EdgeInsets.zero,
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  const Expanded(
-                    child: Text(
-                      'Revisar un local comercial',
-                      style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text('Últimas actividades', style: TextStyle(fontWeight: FontWeight.w500, fontSize: 14)),
+                    GestureDetector(
+                      onTap: () => setState(() => _pageIndex = 5),
+                      child: const Text('Ver informes →', style: TextStyle(fontSize: 12, color: kGraphite500)),
                     ),
-                  ),
-                  _helpIconButton(
-                    'Cómo revisar un local',
-                    'Escribe la dirección real del inmueble y responde qué documentos tienes hoy. Si te falta alguno, te armaremos la lista exacta para pedírsela al propietario.',
-                  ),
-                ],
+                  ],
+                ),
               ),
-              const SizedBox(height: 14),
-              _labelWithHelp(
-                'Comuna del local',
-                'Comuna del local',
-                'Elige la municipalidad a la que pertenece la propiedad (Providencia, Las Condes, Santiago, Ñuñoa o Vitacura).',
-              ),
-              DropdownButtonFormField<String>(
-                initialValue: _selectedCommuneId,
-                items: _communesCatalog
-                    .map((c) => DropdownMenuItem(value: c['id'], child: Text(c['name']!)))
-                    .toList(),
-                onChanged: (v) => setState(() => _selectedCommuneId = v ?? 'providencia'),
-              ),
-              const SizedBox(height: 12),
-              _labelWithHelp(
-                'Dirección y número del local',
-                'Dirección del local',
-                'Escribe la calle, el número y el local o piso si corresponde.',
-              ),
-              TextField(
-                controller: _addressCtrl,
-                decoration: const InputDecoration(hintText: 'Ejemplo: Av. Providencia 1550, Local 3'),
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _labelWithHelp(
-                          'Tamaño (m²)',
-                          'Tamaño en metros cuadrados',
-                          'Superficie útil aproximada del local para verificar que quepan baños y áreas de atención.',
-                        ),
-                        TextField(
-                          controller: _areaCtrl,
-                          keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(hintText: 'Ej: 80'),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _labelWithHelp(
-                          'Rol (opcional)',
-                          'Número de Rol',
-                          'Código con que la municipalidad identifica la propiedad. Si no lo tienes a mano, déjalo vacío.',
-                        ),
-                        TextField(
-                          controller: _rolCtrl,
-                          decoration: const InputDecoration(hintText: 'Opcional'),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              _labelWithHelp(
-                '¿Qué negocio(s) quieres abrir?',
-                'Tipo de negocio o rubro',
-                'Puedes marcar uno o varios negocios para saber al mismo tiempo cuáles son viables en este local.',
-              ),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: _activitiesCatalog.map((act) {
-                  final id = act['id'].toString();
-                  final selected = _selectedActivities.contains(id);
-                  return FilterChip(
-                    selected: selected,
-                    selectedColor: kGold,
-                    label: Text(
-                      act['name'].toString(),
-                      style: TextStyle(
-                        fontSize: 12.2,
-                        fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-                      ),
-                    ),
-                    onSelected: (val) {
-                      setState(() {
-                        if (val) {
-                          _selectedActivities.add(id);
-                        } else {
-                          _selectedActivities.remove(id);
-                        }
-                      });
-                    },
-                  );
-                }).toList(),
-              ),
-              const SizedBox(height: 14),
-              _labelWithHelp(
-                'Certificado Municipal de Uso de Suelo (CIP)',
-                '¿Qué es el CIP?',
-                'Es el documento oficial de la municipalidad que indica qué negocios se permiten en esa dirección. Si aún no lo tienes, elige "Todavía no tengo el CIP".',
-              ),
-              DropdownButtonFormField<String>(
-                initialValue: _cipStatus,
-                isExpanded: true,
-                items: const [
-                  DropdownMenuItem(value: 'no_aportado', child: Text('Todavía no tengo el CIP')),
-                  DropdownMenuItem(value: 'permitido_cip', child: Text('Tengo CIP y permite el negocio')),
-                  DropdownMenuItem(value: 'condicionado_cip', child: Text('Tengo CIP y pide condiciones')),
-                  DropdownMenuItem(value: 'prohibido_cip', child: Text('Tengo CIP y NO permite este uso')),
-                  DropdownMenuItem(value: 'en_tramite', child: Text('Ya lo pedí en la municipalidad')),
-                ],
-                onChanged: (v) => setState(() => _cipStatus = v ?? 'no_aportado'),
-              ),
-              const SizedBox(height: 12),
-              _labelWithHelp(
-                'Recepción Definitiva Municipal',
-                '¿Qué es la Recepción Definitiva?',
-                'Confirma para qué uso fue aprobada la construcción. Si fue recibida como casa u oficina, necesitarás tramitar un Cambio de Destino antes de abrir.',
-              ),
-              DropdownButtonFormField<String>(
-                initialValue: _recepcionStatus,
-                isExpanded: true,
-                items: const [
-                  DropdownMenuItem(value: 'no_comprobada', child: Text('Aún no la he revisado')),
-                  DropdownMenuItem(value: 'comprobada_comercial', child: Text('Aprobado como Local Comercial')),
-                  DropdownMenuItem(value: 'comprobada_otro_destino', child: Text('Aprobado como Casa u Oficina')),
-                ],
-                onChanged: (v) => setState(() => _recepcionStatus = v ?? 'no_comprobada'),
-              ),
-              const SizedBox(height: 12),
-              _labelWithHelp(
-                'Reglas del edificio o galería',
-                'Reglamento de Copropiedad',
-                'Si el local está en un edificio o galería, el reglamento interno de la comunidad puede prohibir restaurantes, olores o ciertos rubros.',
-              ),
-              DropdownButtonFormField<String>(
-                initialValue: _copropiedadStatus,
-                isExpanded: true,
-                items: const [
-                  DropdownMenuItem(value: 'no_revisado', child: Text('En edificio, falta leer reglamento')),
-                  DropdownMenuItem(value: 'permite_comercio', child: Text('Reglamento permite este negocio')),
-                  DropdownMenuItem(value: 'prohibe_giro', child: Text('Reglamento prohíbe este rubro')),
-                  DropdownMenuItem(value: 'no_aplica', child: Text('Propiedad independiente (sin edificio)')),
-                ],
-                onChanged: (v) => setState(() => _copropiedadStatus = v ?? 'no_revisado'),
-              ),
-              const SizedBox(height: 12),
-              _labelWithHelp(
-                'Salida de humos y olores',
-                'Ducto de extracción',
-                'Obligatorio si vas a instalar restaurante con cocina caliente. Indica si ya existe ducto al techo o si se puede instalar.',
-              ),
-              DropdownButtonFormField<String>(
-                initialValue: _ductoStatus,
-                isExpanded: true,
-                items: const [
-                  DropdownMenuItem(value: 'por_verificar', child: Text('Por revisar en visita al local')),
-                  DropdownMenuItem(value: 'instalado_aprobado', child: Text('Ya tiene ducto hasta el techo')),
-                  DropdownMenuItem(value: 'factible_adecuacion', child: Text('Posible instalar ducto')),
-                  DropdownMenuItem(value: 'no_factible', child: Text('Imposible instalar ducto')),
-                ],
-                onChanged: (v) => setState(() => _ductoStatus = v ?? 'por_verificar'),
-              ),
-              const SizedBox(height: 12),
-              _labelWithHelp(
-                'Entrada accesible (sin escalones)',
-                'Acceso para movilidad reducida',
-                'Todo local abierto al público debe permitir el ingreso en silla de ruedas a nivel de vereda o con rampa reglamentaria.',
-              ),
-              DropdownButtonFormField<String>(
-                initialValue: _accesibilidadStatus,
-                isExpanded: true,
-                items: const [
-                  DropdownMenuItem(value: 'por_verificar', child: Text('Por revisar en terreno')),
-                  DropdownMenuItem(value: 'cumple_verificado', child: Text('Entrada a nivel y baño accesible')),
-                  DropdownMenuItem(value: 'adecuacion_menor', child: Text('Requiere hacer rampa o ajuste')),
-                  DropdownMenuItem(value: 'desnivel_sin_solucion', child: Text('Escalones difíciles de salvar')),
-                ],
-                onChanged: (v) => setState(() => _accesibilidadStatus = v ?? 'por_verificar'),
-              ),
-              const SizedBox(height: 8),
-              Material(
-                color: Colors.transparent,
-                child: SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  activeThumbColor: kObsidian,
-                  activeTrackColor: kGold,
-                  title: Row(
+              const Divider(height: 1, color: kBorder),
+              if (_properties.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 34, horizontal: 18),
+                  child: Column(
                     children: [
-                      const Expanded(
-                        child: Text(
-                          '¿Está en barrio o edificio histórico?',
-                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                      const Icon(Icons.auto_awesome_outlined, size: 22, color: kGraphite500),
+                      const SizedBox(height: 8),
+                      const Text('Aún no has realizado evaluaciones.', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500)),
+                      const SizedBox(height: 12),
+                      FilledButton(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: kGraphite900,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                         ),
-                      ),
-                      _helpIconButton(
-                        'Zona o inmueble patrimonial',
-                        'En sectores históricos protegidos, remodelar o instalar letreros pide autorización adicional.',
+                        onPressed: () => setState(() {
+                          _wizStep = 1;
+                          _pageIndex = 1;
+                        }),
+                        child: const Text('Crear la primera →', style: TextStyle(fontSize: 12)),
                       ),
                     ],
                   ),
-                  value: _isPatrimonial,
-                  onChanged: (v) => setState(() => _isPatrimonial = v),
-                ),
+                )
+              else
+                ..._properties.take(4).map((p) {
+                  final act = p['activityResults'][0];
+                  return ListTile(
+                    onTap: () => setState(() {
+                      _activePassport = p;
+                      _wizStep = 6;
+                      _pageIndex = 1;
+                    }),
+                    title: Text(act['activityName'].toString(), style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
+                    subtitle: Text('${p['property']['address']}, ${p['property']['communeName']}', style: const TextStyle(fontSize: 11.5, color: kGraphite500)),
+                    trailing: _statusBadge(p['overallStatus'].toString(), p['overallStatusShort'].toString()),
+                  );
+                }),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        _card(
+          color: kGraphite900,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('MI PLAN', style: TextStyle(fontFamily: 'monospace', fontSize: 9.5, letterSpacing: 1.8, color: Colors.white54)),
+              const SizedBox(height: 6),
+              Text(
+                _user?['planName']?.toString() ?? 'Sin plan activo',
+                style: const TextStyle(color: kWhite, fontSize: 16.5, fontWeight: FontWeight.w500),
               ),
+              const SizedBox(height: 4),
+              const Text('Ordena la factibilidad comercial de tu cartera.', style: TextStyle(color: Colors.white70, fontSize: 12)),
               const SizedBox(height: 12),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: kGold,
-                    foregroundColor: kObsidian,
-                    padding: const EdgeInsets.symmetric(vertical: 15),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  ),
-                  onPressed: _evaluatePropertyNow,
-                  child: const Text(
-                    'Obtener diagnóstico y guardar local',
-                    style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14.5),
-                  ),
+              OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  backgroundColor: kWhite,
+                  foregroundColor: kGraphite900,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                 ),
+                onPressed: () => setState(() => _pageIndex = 6),
+                child: const Text('Ver planes →', style: TextStyle(fontSize: 12)),
               ),
             ],
           ),
         ),
-        if (_currentResult != null) ...[
-          const SizedBox(height: 16),
-          _buildResultCard(_currentResult!),
-        ],
       ],
     );
   }
 
-  Widget _buildResultCard(Map<String, dynamic> res) {
-    final prop = Map<String, dynamic>.from(res['property'] as Map? ?? {});
-    final acts = List<Map<String, dynamic>>.from(res['activityResults'] as List? ?? []);
+  Widget _buildExecutive3DHeroCard() {
+    const layers = [
+      ('CAPA 01 · 346 COMUNAS CHILE', 'Las 16 regiones y 346 comunas · fuentes verificadas a diario'),
+      ('CAPA 02 · CARPETA 1 A 1', 'Requisitos exactos de patente + revisión de tus archivos'),
+      ('CAPA 03 · TODOS LOS RUBROS', 'Inicio de Actividades SII + Patentes + Permisos'),
+    ];
+    final current = layers[_heroLayerIdx % layers.length];
 
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: kGoldDeep, width: 1.5),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.07),
-            blurRadius: 20,
-            offset: const Offset(0, 10),
+    return GestureDetector(
+      onTap: () => setState(() => _heroLayerIdx = (_heroLayerIdx + 1) % layers.length),
+      child: Container(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(16),
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFF111318), Color(0xFF1E293B), Color(0xFF111318)],
           ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _statusPill(
-            res['overallStatus']?.toString() ?? 'INSUFICIENTE',
-            res['overallStatusLabel']?.toString() ?? '',
-          ),
-          const SizedBox(height: 10),
-          Text(
-            '${prop['address']} · ${prop['communeName']}',
-            style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 17.5),
-          ),
-          const Divider(height: 22),
-          ...acts.map((a) {
-            final restrictions = List<dynamic>.from(a['restrictions'] as List? ?? []);
-            return Container(
-              margin: const EdgeInsets.only(bottom: 12),
-              padding: const EdgeInsets.all(13),
-              decoration: BoxDecoration(
-                color: kIvoryBg,
-                borderRadius: BorderRadius.circular(13),
-                border: Border.all(color: const Color(0xFFE3E0D6)),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          border: Border.all(color: const Color(0xFF334155)),
+          boxShadow: [
+            BoxShadow(
+              color: kCobalt.withValues(alpha: 0.14),
+              blurRadius: 24,
+              offset: const Offset(0, 12),
+            ),
+          ],
+        ),
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: kCobalt.withValues(alpha: 0.18),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: kCobaltLight.withValues(alpha: 0.45)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      Expanded(
-                        child: Text(
-                          a['activityName']?.toString() ?? '',
-                          style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14.5),
-                        ),
+                      Container(
+                        width: 6,
+                        height: 6,
+                        decoration: const BoxDecoration(color: kEmeraldBright, shape: BoxShape.circle),
                       ),
-                      _statusPill(
-                        a['status']?.toString() ?? 'INSUFICIENTE',
-                        a['status']?.toString() == 'FAVORABLE'
-                            ? 'Viable'
-                            : a['status']?.toString() == 'CONDICIONADO'
-                                ? 'Con condiciones'
-                                : a['status']?.toString() == 'INCOMPATIBLE'
-                                    ? 'Restricción'
-                                    : 'Faltan papeles',
+                      const SizedBox(width: 6),
+                      Text(
+                        current.$1,
+                        style: const TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 9,
+                          letterSpacing: 1.1,
+                          color: Colors.white,
+                          fontWeight: FontWeight.w500,
+                        ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 6),
-                  Text(
-                    a['summary']?.toString() ?? '',
-                    style: const TextStyle(fontSize: 13, color: Color(0xFF33322C)),
+                ),
+                const Text(
+                  'TOCA PARA ROTAR CAPA',
+                  style: TextStyle(fontFamily: 'monospace', fontSize: 8.5, letterSpacing: 1.0, color: Colors.white54),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              height: 154,
+              width: double.infinity,
+              child: AnimatedBuilder(
+                animation: _anim3D,
+                builder: (_, __) => CustomPaint(
+                  painter: _Hero3DIsometricPainter(
+                    progress: _anim3D.value,
+                    layerIdx: _heroLayerIdx,
                   ),
-                  if (restrictions.isNotEmpty) ...[
-                    const SizedBox(height: 8),
-                    ...restrictions.map((r) {
-                      final text = r is Map ? '${r['title']}: ${r['detail']}' : r.toString();
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 4),
-                        child: Text(
-                          '• $text',
-                          style: const TextStyle(fontSize: 12, color: Color(0xFF92400E), fontWeight: FontWeight.w600),
-                        ),
-                      );
-                    }),
-                  ],
-                ],
+                ),
               ),
-            );
-          }),
-        ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              current.$2,
+              style: const TextStyle(fontSize: 11.5, color: Colors.white70),
+            ),
+          ],
+        ),
       ),
     );
   }
 
-  /* VISTA 2: MIS LOCALES GUARDADOS (SIN DATOS FICTICIOS) */
-  Widget _buildMisLocalesView() {
-    if (_savedProperties.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
+  Widget _pyramidRow(String badge, String title, String sub, Color accent, VoidCallback onTap) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: kMutedBg,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: accent.withValues(alpha: 0.35)),
+        ),
+        child: Row(
+          children: [
+            Container(width: 4, height: 34, decoration: BoxDecoration(color: accent, borderRadius: BorderRadius.circular(4))),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(badge, style: TextStyle(fontFamily: 'monospace', fontSize: 9, letterSpacing: 1.2, color: accent, fontWeight: FontWeight.w600)),
+                  Text(title, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: kGraphite900)),
+                  Text(sub, style: const TextStyle(fontSize: 11, color: kGraphite500)),
+                ],
+              ),
+            ),
+            const Icon(Icons.arrow_forward_ios_rounded, size: 13, color: kGraphite500),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _kpiTile(String label, String value, String sub, IconData icon, Color accent) {
+    return Container(
+      decoration: BoxDecoration(
+        color: kWhite,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: kBorder),
+        boxShadow: [
+          BoxShadow(
+            color: kGraphite900.withValues(alpha: 0.04),
+            blurRadius: 12,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(11),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(height: 2.5, color: accent.withValues(alpha: 0.8)),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        _eyebrow(label),
+                        Container(
+                          width: 24,
+                          height: 24,
+                          decoration: BoxDecoration(
+                            color: accent.withValues(alpha: 0.11),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Icon(icon, size: 13.5, color: accent),
+                        ),
+                      ],
+                    ),
+                    Text(value, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w300, height: 1)),
+                    Text(sub, style: const TextStyle(fontSize: 10.5, color: kGraphite500), overflow: TextOverflow.ellipsis),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /* PAGE 1: NUEVA EVALUACIÓN (6-STEP WIZARD) */
+  Widget _buildNuevaEvaluacion() {
+    if (_wizStep == 6 && _activePassport != null) {
+      return _buildStep6Resultado(_activePassport!);
+    }
+
+    final steps = ['Dirección', 'Actividad', 'Inmueble', 'Docs', 'Evaluar'];
+
+    return ListView(
+      padding: const EdgeInsets.all(18),
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(999),
+          child: TweenAnimationBuilder<double>(
+            tween: Tween<double>(begin: 0, end: _wizStep / 6.0),
+            duration: const Duration(milliseconds: 360),
+            curve: Curves.easeOutCubic,
+            builder: (_, val, __) => LinearProgressIndicator(
+              value: val,
+              minHeight: 3.5,
+              backgroundColor: kSecondaryBg,
+              valueColor: const AlwaysStoppedAnimation<Color>(kCobalt),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        _eyebrow('NUEVA EVALUACIÓN'),
+        const SizedBox(height: 4),
+        const Text(
+          'Evalúa la factibilidad comercial.',
+          style: TextStyle(fontSize: 22, fontWeight: FontWeight.w300, letterSpacing: -0.6),
+        ),
+        const SizedBox(height: 14),
+        _card(
           child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(18),
-                child: Image.asset('assets/logo_localcheck.png', width: 76, height: 76),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: List.generate(steps.length, (idx) {
+                    final n = idx + 1;
+                    final cur = _wizStep == n;
+                    final done = _wizStep > n;
+                    return Row(
+                      children: [
+                        Container(
+                          width: 22,
+                          height: 22,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: cur ? kGraphite900 : (done ? kSecondaryBg : kWhite),
+                            border: Border.all(color: cur ? kGraphite900 : kBorder),
+                          ),
+                          alignment: Alignment.center,
+                          child: Text(
+                            done ? '✓' : '$n',
+                            style: TextStyle(
+                              fontSize: 10,
+                              color: cur ? kWhite : kGraphite900,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          steps[idx],
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: cur ? FontWeight.w600 : FontWeight.w400,
+                            color: cur ? kGraphite900 : kGraphite500,
+                          ),
+                        ),
+                        if (idx < steps.length - 1)
+                          Container(width: 14, height: 1, color: kBorder, margin: const EdgeInsets.symmetric(horizontal: 8)),
+                      ],
+                    );
+                  }),
+                ),
               ),
-              const SizedBox(height: 16),
-              const Text(
-                'Aún no tienes locales guardados',
-                style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18),
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                'Aquí solo aparecen las propiedades reales que tú evalúas, sin datos de ejemplo ni relleno.',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 13.8, color: Color(0xFF5F5D55)),
-              ),
+              const Padding(padding: EdgeInsets.symmetric(vertical: 14), child: Divider(height: 1, color: kBorder)),
+              if (_wizStep == 1) _buildWiz1(),
+              if (_wizStep == 2) _buildWiz2(),
+              if (_wizStep == 3) _buildWiz3(),
+              if (_wizStep == 4) _buildWiz4(),
+              if (_wizStep == 5) _buildWiz5(),
               const SizedBox(height: 18),
-              FilledButton(
-                style: FilledButton.styleFrom(backgroundColor: kGold, foregroundColor: kObsidian),
-                onPressed: () => setState(() => _sectionIndex = 1),
-                child: const Text('Revisar mi primer local', style: TextStyle(fontWeight: FontWeight.w900)),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  TextButton(
+                    onPressed: _wizStep > 1 ? () => setState(() => _wizStep -= 1) : null,
+                    child: const Text('← Atrás'),
+                  ),
+                  if (_wizStep < 5)
+                    FilledButton(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: kGraphite900,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
+                      onPressed: () {
+                        if (_wizStep == 1 && _streetCtrl.text.trim().length < 3) {
+                          _toast('Ingresa la calle o avenida del inmueble.');
+                          return;
+                        }
+                        setState(() => _wizStep += 1);
+                      },
+                      child: const Text('Continuar →', style: TextStyle(fontSize: 12.5)),
+                    )
+                  else
+                    FilledButton(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: kGraphite900,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
+                      onPressed: _evaluating ? null : _executeWizard,
+                      child: Text(_evaluating ? 'Evaluando…' : 'Ejecutar evaluación →', style: const TextStyle(fontSize: 12.5)),
+                    ),
+                ],
               ),
             ],
           ),
         ),
-      );
-    }
+      ],
+    );
+  }
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+  Widget _buildWiz1() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        const Text('Dirección', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: kGraphite600)),
+        const SizedBox(height: 5),
+        TextField(controller: _streetCtrl, decoration: const InputDecoration(hintText: 'Av. Providencia')),
+        const SizedBox(height: 12),
         Row(
           children: [
-            const Expanded(
-              child: Text(
-                'Mis locales guardados',
-                style: TextStyle(fontWeight: FontWeight.w900, fontSize: 19),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Número', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: kGraphite600)),
+                  const SizedBox(height: 5),
+                  TextField(controller: _numCtrl, decoration: const InputDecoration(hintText: '1234')),
+                ],
               ),
             ),
-            _helpIconButton(
-              'Mis locales guardados',
-              'Toca cualquier propiedad para ver su diagnóstico o quítala cuando ya no la necesites.',
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Comuna', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: kGraphite600)),
+                  const SizedBox(height: 5),
+                  DropdownButtonFormField<String>(
+                    initialValue: _communeId,
+                    isExpanded: true,
+                    items: _liveCommunes
+                        .map((c) => DropdownMenuItem(value: c['id'], child: Text(c['name']!, style: const TextStyle(fontSize: 13), overflow: TextOverflow.ellipsis)))
+                        .toList(),
+                    onChanged: (v) => setState(() => _communeId = v ?? 'providencia'),
+                  ),
+                ],
+              ),
             ),
           ],
         ),
         const SizedBox(height: 12),
-        ..._savedProperties.map((p) {
-          final prop = Map<String, dynamic>.from(p['property'] as Map? ?? {});
-          return Container(
-            margin: const EdgeInsets.only(bottom: 12),
-            padding: const EdgeInsets.all(15),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: const Color(0xFFE3E0D6)),
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            onPressed: _lookupLoading
+                ? null
+                : () async {
+                    if (_streetCtrl.text.trim().length < 3) {
+                      _toast('Escribe primero la calle o avenida.');
+                      return;
+                    }
+                    setState(() => _lookupLoading = true);
+                    try {
+                      final r = await http
+                          .post(
+                            Uri.parse('$_resolvedApi/api/lookup/address'),
+                            headers: {'Content-Type': 'application/json'},
+                            body: jsonEncode({
+                              'street': _streetCtrl.text.trim(),
+                              'streetNumber': _numCtrl.text.trim(),
+                              'communeId': _communeId,
+                            }),
+                          )
+                          .timeout(const Duration(seconds: 9));
+                      final j = jsonDecode(r.body) as Map<String, dynamic>;
+                      if (j['ok'] == true) {
+                        setState(() => _liveLookupSummary = j['plainSummary']?.toString());
+                      }
+                    } catch (_) {
+                      _toast('No se pudo consultar en línea ahora; puedes continuar igual.');
+                    } finally {
+                      if (mounted) setState(() => _lookupLoading = false);
+                    }
+                  },
+            icon: const Icon(Icons.travel_explore_outlined, size: 16),
+            label: Text(
+              _lookupLoading ? 'Consultando dirección en línea…' : 'Buscar datos reales de esta dirección',
+              style: const TextStyle(fontSize: 12),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          ),
+        ),
+        if (_liveLookupSummary != null) ...[
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.all(11),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF0FDFA),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: kEmerald.withValues(alpha: 0.35)),
+            ),
+            child: Text(_liveLookupSummary!, style: const TextStyle(fontSize: 11.5, color: kGraphite800)),
+          ),
+        ],
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.all(11),
+          decoration: BoxDecoration(
+            color: kMutedBg,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: kBorder),
+          ),
+          child: const Text(
+            'Cobertura completa: todas las 52 comunas de Santiago y la Región Metropolitana. Para confirmación 100% oficial siempre se revisa el CIP municipal.',
+            style: TextStyle(fontSize: 11, color: kGraphite600),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildWiz2() {
+    final cats = [
+      ('gastronomia', 'Gastronomía'),
+      ('salud', 'Salud'),
+      ('comercio', 'Comercio'),
+      ('servicios', 'Servicios'),
+    ];
+    final filtered = _allActivities.where((a) => a['catId'] == _catFilter).toList();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        TextField(
+          controller: _customRubroCtrl,
+          decoration: const InputDecoration(
+            labelText: 'Escribe cualquier rubro o idea de negocio (opcional)',
+            hintText: 'Ej: Pizzería, barbería, taller mecánico, botillería, tienda online...',
+          ),
+          onChanged: (_) => setState(() {}),
+        ),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: cats.map((c) {
+            final sel = _catFilter == c.$1;
+            return ChoiceChip(
+              selected: sel,
+              selectedColor: kGraphite900,
+              backgroundColor: kWhite,
+              labelStyle: TextStyle(color: sel ? kWhite : kGraphite800, fontSize: 12),
+              label: Text(c.$2),
+              onSelected: (_) => setState(() => _catFilter = c.$1),
+            );
+          }).toList(),
+        ),
+        const SizedBox(height: 12),
+        ...filtered.map((a) {
+          final sel = _activityId == a['id'];
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: () => setState(() => _activityId = a['id']!),
+              child: Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: sel ? kMutedBg : kWhite,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: sel ? kGraphite900 : kBorder, width: sel ? 1.4 : 1),
+                ),
+                child: Row(
                   children: [
-                    Text(
-                      prop['communeName']?.toString() ?? '',
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF77756B)),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(a['name']!, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
+                          Text(a['desc']!, style: const TextStyle(fontSize: 11.5, color: kGraphite500)),
+                        ],
+                      ),
                     ),
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      icon: const Icon(Icons.delete_outline, size: 20, color: Color(0xFFB91C1C)),
-                      onPressed: () async {
-                        setState(() => _savedProperties.removeWhere((x) => x['id'] == p['id']));
-                        await _persistProperties();
-                        _toast('Local quitado de tu lista.');
-                      },
+                    Icon(
+                      sel ? Icons.check_circle_rounded : Icons.radio_button_unchecked,
+                      size: 18,
+                      color: sel ? kGraphite900 : kInputBorder,
                     ),
                   ],
                 ),
-                Text(
-                  prop['address']?.toString() ?? '',
-                  style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
-                ),
-                const SizedBox(height: 8),
-                _statusPill(
-                  p['overallStatus']?.toString() ?? 'INSUFICIENTE',
-                  p['overallStatusLabel']?.toString() ?? '',
-                ),
-              ],
+              ),
             ),
           );
         }),
@@ -1405,403 +1721,1552 @@ class _LocalCheckHomeShellState extends State<LocalCheckHomeShell> {
     );
   }
 
-  /* VISTA 3: COMPARADOR LIMPIO DE UBICACIONES REALES */
-  Widget _buildComparadorView() {
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+  Widget _buildWiz3() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           children: [
-            const Expanded(
-              child: Text(
-                'Comparar mis opciones de local',
-                style: TextStyle(fontWeight: FontWeight.w900, fontSize: 19),
+            Expanded(
+              child: TextField(
+                controller: _areaCtrl,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'Superficie (m²)'),
               ),
             ),
-            _helpIconButton(
-              'Comparador de locales',
-              'Ingresa entre 2 y 10 direcciones candidatas con su estado de CIP y arriendo en UF. Te mostraremos cuál está mejor preparada.',
+            const SizedBox(width: 10),
+            Expanded(
+              child: TextField(
+                controller: _pubAreaCtrl,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'Atención público (m²)'),
+              ),
             ),
           ],
         ),
         const SizedBox(height: 12),
         DropdownButtonFormField<String>(
-          initialValue: _cmpActivityId,
-          decoration: const InputDecoration(labelText: 'Negocio que deseas abrir'),
-          items: _activitiesCatalog
-              .map((a) => DropdownMenuItem(value: a['id'].toString(), child: Text(a['name'].toString())))
+          initialValue: _propertyType,
+          decoration: const InputDecoration(labelText: 'Tipo de propiedad'),
+          items: ['Local comercial', 'Oficina', 'Casa', 'Galpón o bodega', 'Otro']
+              .map((t) => DropdownMenuItem(value: t, child: Text(t, style: const TextStyle(fontSize: 13))))
               .toList(),
-          onChanged: (v) => setState(() => _cmpActivityId = v ?? 'cafeteria'),
+          onChanged: (v) => setState(() => _propertyType = v ?? 'Local comercial'),
         ),
         const SizedBox(height: 12),
-        ..._cmpRows.asMap().entries.map((entry) {
-          final i = entry.key;
-          final row = entry.value;
-          return Container(
-            margin: const EdgeInsets.only(bottom: 10),
-            padding: const EdgeInsets.all(13),
+        DropdownButtonFormField<String>(
+          initialValue: _cipStatus,
+          isExpanded: true,
+          decoration: const InputDecoration(labelText: 'Antecedente CIP (Uso de suelo)'),
+          items: const [
+            DropdownMenuItem(value: 'no_aportado', child: Text('No sé / Sin CIP aún', style: TextStyle(fontSize: 13))),
+            DropdownMenuItem(value: 'permitido_cip', child: Text('CIP indica uso permitido', style: TextStyle(fontSize: 13))),
+            DropdownMenuItem(value: 'condicionado_cip', child: Text('CIP permite con condiciones', style: TextStyle(fontSize: 13))),
+            DropdownMenuItem(value: 'prohibido_cip', child: Text('CIP prohíbe este giro', style: TextStyle(fontSize: 13))),
+          ],
+          onChanged: (v) => setState(() => _cipStatus = v ?? 'no_aportado'),
+        ),
+        const SizedBox(height: 12),
+        DropdownButtonFormField<String>(
+          initialValue: _hasReception,
+          decoration: const InputDecoration(labelText: '¿Existe recepción definitiva?'),
+          items: const [
+            DropdownMenuItem(value: 'por_confirmar', child: Text('No sé / por confirmar', style: TextStyle(fontSize: 13))),
+            DropdownMenuItem(value: 'si', child: Text('Sí', style: TextStyle(fontSize: 13))),
+            DropdownMenuItem(value: 'no', child: Text('No', style: TextStyle(fontSize: 13))),
+          ],
+          onChanged: (v) => setState(() => _hasReception = v ?? 'por_confirmar'),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _obsCtrl,
+          maxLines: 2,
+          decoration: const InputDecoration(labelText: 'Observaciones'),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildWiz4() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        DropdownButtonFormField<String>(
+          initialValue: _docTypeDraft,
+          decoration: const InputDecoration(labelText: 'Tipo de documento'),
+          items: ['CIP', 'Certificado de recepción definitiva', 'Planos', 'Reglamento de copropiedad', 'Otro']
+              .map((t) => DropdownMenuItem(value: t, child: Text(t, style: const TextStyle(fontSize: 13))))
+              .toList(),
+          onChanged: (v) => setState(() => _docTypeDraft = v ?? 'CIP'),
+        ),
+        const SizedBox(height: 10),
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            onPressed: () {
+              setState(() {
+                _wizDocs.add({'name': '$_docTypeDraft-registrado.pdf', 'type': _docTypeDraft});
+              });
+              _toast('Documento registrado en el expediente.');
+            },
+            icon: const Icon(Icons.attach_file, size: 16),
+            label: const Text('Registrar documento en expediente'),
+          ),
+        ),
+        const SizedBox(height: 12),
+        if (_wizDocs.isEmpty)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(15),
-              border: Border.all(color: const Color(0xFFE3E0D6)),
+              color: kMutedBg,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: kBorder),
             ),
+            child: const Text(
+              'Sin documentos cargados. Puedes continuar: la evaluación declarará la documentación pendiente.',
+              style: TextStyle(fontSize: 11.5, color: kGraphite500),
+              textAlign: TextAlign.center,
+            ),
+          )
+        else
+          ..._wizDocs.asMap().entries.map(
+                (e) => ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(e.value['name']!, style: const TextStyle(fontSize: 12.5)),
+                  subtitle: Text(e.value['type']!, style: const TextStyle(fontSize: 11)),
+                  trailing: IconButton(
+                    icon: const Icon(Icons.close, size: 16),
+                    onPressed: () => setState(() => _wizDocs.removeAt(e.key)),
+                  ),
+                ),
+              ),
+      ],
+    );
+  }
+
+  Widget _buildWiz5() {
+    final comm = _communesList.firstWhere((c) => c['id'] == _communeId)['name']!;
+    final act = _allActivities.firstWhere((a) => a['id'] == _activityId)['name']!;
+    final addr = [_streetCtrl.text.trim(), _numCtrl.text.trim()].where((s) => s.isNotEmpty).join(' ');
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _summaryRow('DIRECCIÓN', addr),
+        _summaryRow('COMUNA', comm),
+        _summaryRow('ACTIVIDAD', act),
+        _summaryRow('INMUEBLE', '$_propertyType · ${_areaCtrl.text} m²'),
+        _summaryRow('DOCUMENTOS', '${_wizDocs.length} registrado(s)'),
+        const SizedBox(height: 10),
+        CheckboxListTile(
+          contentPadding: EdgeInsets.zero,
+          value: _includeSynthesis,
+          activeColor: kGraphite900,
+          title: const Text('Incluir síntesis estructurada', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500)),
+          subtitle: const Text('Resume los hallazgos calculados sin inventar reglas.', style: TextStyle(fontSize: 11, color: kGraphite500)),
+          onChanged: (v) => setState(() => _includeSynthesis = v ?? true),
+        ),
+      ],
+    );
+  }
+
+  Widget _summaryRow(String k, String v) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          _eyebrow(k),
+          Flexible(child: Text(v, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500), textAlign: TextAlign.right)),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStep6Resultado(Map<String, dynamic> p) {
+    final act = Map<String, dynamic>.from(p['activityResults'][0] as Map);
+    final findings = List<Map<String, dynamic>>.from(act['findings'] as List? ?? []);
+    final missing = List<Map<String, dynamic>>.from(p['consolidatedMissingDocs'] as List? ?? []);
+
+    return ListView(
+      padding: const EdgeInsets.all(18),
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(999),
+          child: TweenAnimationBuilder<double>(
+            tween: Tween<double>(begin: 0, end: _wizStep / 6.0),
+            duration: const Duration(milliseconds: 360),
+            curve: Curves.easeOutCubic,
+            builder: (_, val, __) => LinearProgressIndicator(
+              value: val,
+              minHeight: 3.5,
+              backgroundColor: kSecondaryBg,
+              valueColor: const AlwaysStoppedAnimation<Color>(kCobalt),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(
+            onPressed: () => setState(() => _pageIndex = 0),
+            child: const Text('← Volver al resumen'),
+          ),
+        ),
+        _card(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _eyebrow('RESULTADO DE EVALUACIÓN · ${p['brokerCode']}'),
+              const SizedBox(height: 6),
+              Text(act['activityName'].toString(), style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w400)),
+              const SizedBox(height: 4),
+              Text('${p['property']['address']}, ${p['property']['communeName']}', style: const TextStyle(fontSize: 12.5, color: kGraphite500)),
+              const SizedBox(height: 10),
+              _statusBadge(act['status'].toString(), act['statusLabel'].toString()),
+              const SizedBox(height: 12),
+              Text(act['summary'].toString(), style: const TextStyle(fontSize: 13, color: kGraphite600)),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        ...findings.map(
+          (f) => Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: _card(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _eyebrow(f['kind']?.toString() ?? 'HALLAZGO'),
+                  const SizedBox(height: 4),
+                  Text(f['title']?.toString() ?? '', style: const TextStyle(fontWeight: FontWeight.w500, fontSize: 14)),
+                  const SizedBox(height: 4),
+                  Text(f['evidence']?.toString() ?? '', style: const TextStyle(fontSize: 12.5, color: kGraphite600)),
+                  const SizedBox(height: 6),
+                  Text('Fuente: ${f['source'] ?? ''}', style: const TextStyle(fontSize: 11, color: kGraphite500)),
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (missing.isNotEmpty)
+          _card(
+            color: kMutedBg,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Opción #${i + 1}', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13)),
+                _eyebrow('DOCUMENTACIÓN PENDIENTE'),
                 const SizedBox(height: 8),
-                TextFormField(
-                  initialValue: row['address'],
-                  decoration: InputDecoration(hintText: 'Dirección opción #${i + 1}'),
-                  onChanged: (v) => row['address'] = v,
-                ),
+                ...missing.map((m) => Padding(
+                      padding: const EdgeInsets.only(bottom: 5),
+                      child: Text('• ${m['doc']}', style: const TextStyle(fontSize: 12, color: kGraphite800)),
+                    )),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  /* PAGE 2 & 3: MIS PROPIEDADES & PASAPORTES */
+  Widget _buildMisPropiedades() => _buildPropertyCollection('MIS PROPIEDADES', 'Inmuebles analizados.');
+  Widget _buildPasaportes() => _buildPropertyCollection('PASAPORTES COMERCIALES', 'Expedientes digitales.');
+
+  Widget _buildPropertyCollection(String eyebrowText, String titleText) {
+    return ListView(
+      padding: const EdgeInsets.all(18),
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(999),
+          child: TweenAnimationBuilder<double>(
+            tween: Tween<double>(begin: 0, end: _wizStep / 6.0),
+            duration: const Duration(milliseconds: 360),
+            curve: Curves.easeOutCubic,
+            builder: (_, val, __) => LinearProgressIndicator(
+              value: val,
+              minHeight: 3.5,
+              backgroundColor: kSecondaryBg,
+              valueColor: const AlwaysStoppedAnimation<Color>(kCobalt),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        _eyebrow(eyebrowText),
+        const SizedBox(height: 4),
+        Text(titleText, style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w300, letterSpacing: -0.6)),
+        const SizedBox(height: 16),
+        if (_properties.isEmpty)
+          Container(
+            padding: const EdgeInsets.symmetric(vertical: 46, horizontal: 20),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: kBorder),
+            ),
+            child: Column(
+              children: [
+                const Icon(Icons.folder_open_outlined, color: kGraphite500),
                 const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        initialValue: row['communeId'],
-                        isExpanded: true,
-                        items: _communesCatalog
-                            .map((c) => DropdownMenuItem(value: c['id'], child: Text(c['name']!)))
-                            .toList(),
-                        onChanged: (v) => setState(() => row['communeId'] = v ?? 'providencia'),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        initialValue: row['cipStatus'],
-                        isExpanded: true,
-                        items: const [
-                          DropdownMenuItem(value: 'no_aportado', child: Text('Sin CIP')),
-                          DropdownMenuItem(value: 'permitido_cip', child: Text('CIP permite')),
-                          DropdownMenuItem(value: 'condicionado_cip', child: Text('Condicionado')),
-                          DropdownMenuItem(value: 'prohibido_cip', child: Text('CIP prohíbe')),
-                        ],
-                        onChanged: (v) => setState(() => row['cipStatus'] = v ?? 'no_aportado'),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextFormField(
-                        initialValue: row['rentUf'],
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(hintText: 'Arriendo UF/mes'),
-                        onChanged: (v) => row['rentUf'] = v,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextFormField(
-                        initialValue: row['capexUf'],
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(hintText: 'Arreglos UF'),
-                        onChanged: (v) => row['capexUf'] = v,
-                      ),
-                    ),
-                  ],
+                const Text('Aún no hay registros', style: TextStyle(fontWeight: FontWeight.w500)),
+                const SizedBox(height: 4),
+                const Text('Evalúa un inmueble para crear su pasaporte comercial.', style: TextStyle(fontSize: 12, color: kGraphite500), textAlign: TextAlign.center),
+                const SizedBox(height: 14),
+                FilledButton(
+                  style: FilledButton.styleFrom(backgroundColor: kGraphite900),
+                  onPressed: () => setState(() {
+                    _wizStep = 1;
+                    _pageIndex = 1;
+                  }),
+                  child: const Text('Evaluar una propiedad'),
                 ),
               ],
             ),
-          );
-        }),
-        Row(
-          children: [
-            if (_cmpRows.length < 10)
-              OutlinedButton.icon(
-                onPressed: () => setState(() {
-                  _cmpRows.add({
-                    'address': '',
-                    'communeId': 'providencia',
-                    'cipStatus': 'no_aportado',
-                    'rentUf': '',
-                    'capexUf': '',
-                  });
-                }),
-                icon: const Icon(Icons.add),
-                label: const Text('Agregar local'),
-              ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: FilledButton(
-                style: FilledButton.styleFrom(backgroundColor: kGold, foregroundColor: kObsidian),
-                onPressed: _runMobileComparison,
-                child: const Text('Ordenar opciones', style: TextStyle(fontWeight: FontWeight.w900)),
+          )
+        else
+          ..._properties.map(
+            (p) => Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: _card(
+                child: InkWell(
+                  onTap: () => setState(() {
+                    _activePassport = p;
+                    _wizStep = 6;
+                    _pageIndex = 1;
+                  }),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(p['brokerCode'].toString(), style: const TextStyle(fontFamily: 'monospace', fontSize: 10.5, color: kGraphite500)),
+                          _statusBadge(p['overallStatus'].toString(), p['overallStatusShort'].toString()),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Text(p['property']['address'].toString(), style: const TextStyle(fontWeight: FontWeight.w500, fontSize: 15)),
+                      Text('${p['property']['communeName']} · ${p['property']['propertyType']}', style: const TextStyle(fontSize: 12, color: kGraphite500)),
+                    ],
+                  ),
+                ),
               ),
             ),
-          ],
+          ),
+      ],
+    );
+  }
+
+  /* PAGE 4: COMPARADOR */
+  Widget _buildComparador() {
+    return ListView(
+      padding: const EdgeInsets.all(18),
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(999),
+          child: TweenAnimationBuilder<double>(
+            tween: Tween<double>(begin: 0, end: _wizStep / 6.0),
+            duration: const Duration(milliseconds: 360),
+            curve: Curves.easeOutCubic,
+            builder: (_, val, __) => LinearProgressIndicator(
+              value: val,
+              minHeight: 3.5,
+              backgroundColor: kSecondaryBg,
+              valueColor: const AlwaysStoppedAnimation<Color>(kCobalt),
+            ),
+          ),
         ),
-        if (_cmpRanked.isNotEmpty) ...[
-          const SizedBox(height: 16),
-          ..._cmpRanked.asMap().entries.map((e) {
-            final rank = e.key + 1;
-            final item = e.value;
-            return Container(
-              margin: const EdgeInsets.only(bottom: 9),
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: rank == 1 ? const Color(0xFFFFFDF0) : Colors.white,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: rank == 1 ? kGoldDeep : const Color(0xFFE3E0D6), width: rank == 1 ? 1.6 : 1),
+        const SizedBox(height: 12),
+        _eyebrow('COMPARADOR'),
+        const SizedBox(height: 4),
+        const Text('Compara hasta diez ubicaciones.', style: TextStyle(fontSize: 23, fontWeight: FontWeight.w300, letterSpacing: -0.6)),
+        const SizedBox(height: 4),
+        const Text('Contrasta tus propiedades bajo una misma actividad, sin puntajes inventados.', style: TextStyle(fontSize: 12.5, color: kGraphite500)),
+        const SizedBox(height: 16),
+        _card(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              DropdownButtonFormField<String>(
+                initialValue: _cmpActivityId,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Actividad comercial'),
+                items: _allActivities
+                    .map((a) => DropdownMenuItem(value: a['id'], child: Text(a['name']!, style: const TextStyle(fontSize: 13))))
+                    .toList(),
+                onChanged: (v) => setState(() => _cmpActivityId = v ?? 'cafeteria'),
               ),
-              child: Row(
-                children: [
-                  CircleAvatar(
-                    backgroundColor: rank == 1 ? kGold : kObsidian,
-                    foregroundColor: rank == 1 ? kObsidian : Colors.white,
-                    child: Text('#$rank', style: const TextStyle(fontWeight: FontWeight.w900)),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(item['address'].toString(), style: const TextStyle(fontWeight: FontWeight.w900)),
-                        Text(
-                          '${item['communeName']} · ${item['statusLabel']}',
-                          style: const TextStyle(fontSize: 12, color: Color(0xFF5F5D55)),
-                        ),
-                      ],
+              const SizedBox(height: 12),
+              Text('Propiedades (${_cmpSelectedIds.length}/10)', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500)),
+              const SizedBox(height: 6),
+              if (_properties.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 12),
+                  child: Text('Registra al menos 2 propiedades para compararlas.', style: TextStyle(fontSize: 12, color: kGraphite500)),
+                )
+              else
+                ..._properties.map((p) {
+                  final id = p['id'].toString();
+                  final ch = _cmpSelectedIds.contains(id);
+                  return CheckboxListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    activeColor: kGraphite900,
+                    value: ch,
+                    title: Text(p['property']['address'].toString(), style: const TextStyle(fontSize: 12.5)),
+                    subtitle: Text(p['property']['communeName'].toString(), style: const TextStyle(fontSize: 11)),
+                    onChanged: (val) {
+                      setState(() {
+                        if (val == true && _cmpSelectedIds.length < 10) {
+                          _cmpSelectedIds.add(id);
+                        } else {
+                          _cmpSelectedIds.remove(id);
+                        }
+                      });
+                    },
+                  );
+                }),
+              const SizedBox(height: 10),
+              FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: kGraphite900),
+                onPressed: () {
+                  final chosen = _properties.where((p) => _cmpSelectedIds.contains(p['id'])).toList();
+                  if (chosen.length < 2) {
+                    _toast('Selecciona al menos 2 propiedades.');
+                    return;
+                  }
+                  setState(() => _cmpMatrix = chosen);
+                },
+                child: const Text('Comparar'),
+              ),
+            ],
+          ),
+        ),
+        if (_cmpMatrix.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          ..._cmpMatrix.map(
+            (p) => Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: _card(
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(p['property']['address'].toString(), style: const TextStyle(fontWeight: FontWeight.w500)),
+                          Text('${p['property']['communeName']} · ${p['property']['areaM2']} m²', style: const TextStyle(fontSize: 11.5, color: kGraphite500)),
+                        ],
+                      ),
                     ),
-                  ),
-                  Text('${item['score']}/100', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
-                ],
+                    _statusBadge(p['overallStatus'].toString(), p['overallStatusShort'].toString()),
+                  ],
+                ),
               ),
-            );
-          }),
+            ),
+          ),
         ],
       ],
     );
   }
 
-  /* VISTA 4: DICCIONARIO FÁCIL Y MI PERFIL (CUMPLIMIENTO TIENDAS) */
-  Widget _buildGuiaPerfilView(bool isIOS) {
+  /* PAGE 5: INFORMES */
+  Widget _buildInformes() {
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+      padding: const EdgeInsets.all(18),
       children: [
-        Row(
-          children: [
-            const Expanded(
-              child: Text(
-                'Diccionario fácil en palabras simples',
-                style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18.5),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(999),
+          child: TweenAnimationBuilder<double>(
+            tween: Tween<double>(begin: 0, end: _wizStep / 6.0),
+            duration: const Duration(milliseconds: 360),
+            curve: Curves.easeOutCubic,
+            builder: (_, val, __) => LinearProgressIndicator(
+              value: val,
+              minHeight: 3.5,
+              backgroundColor: kSecondaryBg,
+              valueColor: const AlwaysStoppedAnimation<Color>(kCobalt),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        _eyebrow('INFORMES'),
+        const SizedBox(height: 4),
+        const Text('Informes emitidos.', style: TextStyle(fontSize: 23, fontWeight: FontWeight.w300, letterSpacing: -0.6)),
+        const SizedBox(height: 16),
+        if (_reports.isEmpty)
+          _card(
+            child: const Padding(
+              padding: EdgeInsets.symmetric(vertical: 28),
+              child: Text('Aún no has generado informes.', textAlign: TextAlign.center, style: TextStyle(color: kGraphite500)),
+            ),
+          )
+        else
+          ..._reports.map(
+            (r) => Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: _card(
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(r['title'].toString(), style: const TextStyle(fontWeight: FontWeight.w500, fontSize: 13)),
+                          Text('${r['code']} · ${r['date']}', style: const TextStyle(fontSize: 11, color: kGraphite500)),
+                        ],
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(color: kSecondaryBg, borderRadius: BorderRadius.circular(99)),
+                      child: Text(r['type'].toString(), style: const TextStyle(fontSize: 11)),
+                    ),
+                  ],
+                ),
               ),
             ),
-            _helpIconButton(
-              'Aprende mientras usas la app',
-              'Aquí tienes explicados los documentos básicos que te pedirán al arrendar un local en Chile.',
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        _glossaryTile(
-          'CIP (Certificado de Informaciones Previas)',
-          'Documento de la municipalidad que dice qué negocios están permitidos o prohibidos en esa dirección exacta.',
-        ),
-        _glossaryTile(
-          'Recepción Definitiva Municipal',
-          'Certificado de Obras Municipales que confirma si la construcción está aprobada como Local Comercial o como Vivienda/Oficina.',
-        ),
-        _glossaryTile(
-          'Reglamento de Copropiedad',
-          'Reglas internas del edificio o galería. Puede prohibir cocinas, humos o ciertos horarios aunque la municipalidad los permita.',
-        ),
-        _glossaryTile(
-          'Permiso de Salud (SEREMI / ISP)',
-          'Autorización sanitaria obligatoria antes de sacar patente para cafeterías, restaurantes, minimarkets con frío, centros médicos y farmacias.',
-        ),
-        const SizedBox(height: 16),
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: const Color(0xFFE3E0D6)),
           ),
+      ],
+    );
+  }
+
+  /* PAGE 6: MI SUSCRIPCIÓN (CUMPLIMIENTO iOS SIN COBROS EXTERNOS NO-IAP) */
+  Widget _buildSuscripcion(bool isIOS) {
+    final plans = [
+      ('Evaluación de Domicilio', '\$50.000', 'ESCALÓN 1 · APARTE'),
+      ('Evaluación de Carpeta', '\$50.000', 'ESCALÓN 2 · APARTE'),
+      ('Corredor Pro', '\$49.990 mensual', 'MENSUAL'),
+      ('Inmobiliaria', '\$119.990 mensual', 'MENSUAL'),
+      ('Comparación avanzada', 'desde \$149.990', 'POR PROYECTO'),
+      ('Validación documental asistida', 'desde \$99.990', 'POR PROYECTO'),
+    ];
+
+    return ListView(
+      padding: const EdgeInsets.all(18),
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(999),
+          child: TweenAnimationBuilder<double>(
+            tween: Tween<double>(begin: 0, end: _wizStep / 6.0),
+            duration: const Duration(milliseconds: 360),
+            curve: Curves.easeOutCubic,
+            builder: (_, val, __) => LinearProgressIndicator(
+              value: val,
+              minHeight: 3.5,
+              backgroundColor: kSecondaryBg,
+              valueColor: const AlwaysStoppedAnimation<Color>(kCobalt),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        _eyebrow('MI SUSCRIPCIÓN'),
+        const SizedBox(height: 4),
+        const Text('Plan contratado y capacidad.', style: TextStyle(fontSize: 23, fontWeight: FontWeight.w300, letterSpacing: -0.6)),
+        const SizedBox(height: 14),
+        _card(
+          color: kGraphite900,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  const Expanded(
-                    child: Text(
-                      'Mis datos para personalizar informes',
-                      style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16.5),
+              const Text('PLAN ACTUAL', style: TextStyle(fontFamily: 'monospace', fontSize: 9.5, color: Colors.white54)),
+              const SizedBox(height: 6),
+              Text(_user?['planName']?.toString() ?? 'Sin plan activo', style: const TextStyle(color: kWhite, fontSize: 18)),
+              const SizedBox(height: 6),
+              Text('Evaluaciones registradas: ${_properties.length}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+            ],
+          ),
+        ),
+        if (!isIOS) ...[
+          const SizedBox(height: 14),
+          ...plans.map(
+            (pl) => Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: _card(
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _eyebrow(pl.$3),
+                        const SizedBox(height: 3),
+                        Text(pl.$1, style: const TextStyle(fontWeight: FontWeight.w500, fontSize: 14.5)),
+                      ],
                     ),
-                  ),
-                  _helpIconButton(
-                    'Datos de tu perfil comercial',
-                    'Si eres corredor o asesor, guarda aquí tu nombre y contacto para identificar tus expedientes.',
-                  ),
-                ],
+                    Text(pl.$2, style: const TextStyle(fontWeight: FontWeight.w400, fontSize: 15)),
+                  ],
+                ),
               ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  /* PAGE 7: CONFIGURACIÓN, MARCA BLANCA & ELIMINACIÓN DE CUENTA */
+  Widget _buildConfiguracion() {
+    return ListView(
+      padding: const EdgeInsets.all(18),
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(999),
+          child: TweenAnimationBuilder<double>(
+            tween: Tween<double>(begin: 0, end: _wizStep / 6.0),
+            duration: const Duration(milliseconds: 360),
+            curve: Curves.easeOutCubic,
+            builder: (_, val, __) => LinearProgressIndicator(
+              value: val,
+              minHeight: 3.5,
+              backgroundColor: kSecondaryBg,
+              valueColor: const AlwaysStoppedAnimation<Color>(kCobalt),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        _eyebrow('CONFIGURACIÓN'),
+        const SizedBox(height: 4),
+        const Text('Cuenta y marca de los informes.', style: TextStyle(fontSize: 23, fontWeight: FontWeight.w300, letterSpacing: -0.6)),
+        const SizedBox(height: 14),
+        _card(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _eyebrow('CUENTA'),
+              const SizedBox(height: 8),
+              Text(_user?['name']?.toString() ?? 'Sesión local', style: const TextStyle(fontWeight: FontWeight.w500, fontSize: 16)),
+              Text(_user?['email']?.toString() ?? 'Conecta tu cuenta con Google, Apple o correo', style: const TextStyle(fontSize: 12.5, color: kGraphite500)),
               const SizedBox(height: 12),
-              TextField(
-                controller: _agencyCtrl,
-                decoration: const InputDecoration(labelText: 'Corredora o Empresa (opcional)'),
-              ),
+              if (_user == null)
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    style: FilledButton.styleFrom(backgroundColor: kGraphite900),
+                    onPressed: _openAuthModal,
+                    child: const Text('Iniciar sesión con Google / Apple / Correo'),
+                  ),
+                )
+              else
+                Row(
+                  children: [
+                    OutlinedButton(onPressed: _logout, child: const Text('Cerrar sesión')),
+                    const SizedBox(width: 8),
+                    OutlinedButton(
+                      style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFFBE123C)),
+                      onPressed: () async {
+                        if (_authToken != null) {
+                          try {
+                            await http.post(
+                              Uri.parse('$_resolvedApi/api/auth/delete-account'),
+                              headers: {'Authorization': 'Bearer $_authToken'},
+                            );
+                          } catch (_) {}
+                        }
+                        _properties.clear();
+                        _reports.clear();
+                        await _saveScopedData();
+                        await _logout();
+                        _toast('Cuenta eliminada permanentemente.');
+                      },
+                      child: const Text('Eliminar mi cuenta'),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        _card(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Marca blanca para informes', style: TextStyle(fontWeight: FontWeight.w500, fontSize: 15.5)),
+              const SizedBox(height: 12),
+              TextField(controller: _wlNameCtrl, decoration: const InputDecoration(labelText: 'Nombre comercial')),
               const SizedBox(height: 10),
-              TextField(
-                controller: _brokerCtrl,
-                decoration: const InputDecoration(labelText: 'Tu nombre y apellido'),
-              ),
+              TextField(controller: _wlBrokerCtrl, decoration: const InputDecoration(labelText: 'Contacto responsable')),
               const SizedBox(height: 10),
-              TextField(
-                controller: _phoneCtrl,
-                decoration: const InputDecoration(labelText: 'Teléfono o WhatsApp'),
-              ),
+              TextField(controller: _wlEmailCtrl, decoration: const InputDecoration(labelText: 'Correo de contacto')),
               const SizedBox(height: 10),
-              TextField(
-                controller: _emailCtrl,
-                decoration: const InputDecoration(labelText: 'Correo de contacto'),
-              ),
+              TextField(controller: _wlPhoneCtrl, decoration: const InputDecoration(labelText: 'Teléfono de contacto')),
               const SizedBox(height: 12),
               SizedBox(
                 width: double.infinity,
                 child: FilledButton(
-                  style: FilledButton.styleFrom(backgroundColor: kObsidian, foregroundColor: kGold),
+                  style: FilledButton.styleFrom(backgroundColor: kGraphite900),
                   onPressed: () async {
-                    final next = {
-                      'agencyName': _agencyCtrl.text.trim(),
-                      'brokerName': _brokerCtrl.text.trim(),
-                      'phone': _phoneCtrl.text.trim(),
-                      'email': _emailCtrl.text.trim(),
-                    };
-                    final prefs = await SharedPreferences.getInstance();
-                    await prefs.setString('lc_profile_brand_v2', jsonEncode(next));
-                    setState(() => _profileBrand = next);
-                    _toast('Tus datos de contacto quedaron guardados.');
+                    await _saveScopedData();
+                    _toast('Marca blanca guardada.');
                   },
-                  child: const Text('Guardar mis datos', style: TextStyle(fontWeight: FontWeight.w800)),
+                  child: const Text('Guardar marca blanca'),
                 ),
               ),
             ],
           ),
         ),
-        if (!isIOS) ...[
-          const SizedBox(height: 16),
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: const Color(0xFFE3E0D6)),
-            ),
-            child: const Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Planes disponibles en Chile', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
-                SizedBox(height: 8),
-                Text('• Primera revisión promocional: \$9.990'),
-                Text('• Expediente individual por propiedad: \$19.990'),
-                Text('• Plan Corredor Pro (15 locales/mes): \$49.990/mes'),
-                Text('• Plan Inmobiliaria (50 locales/mes): \$119.990/mes'),
-                Text('• Comparación de hasta 10 locales: \$149.990'),
-              ],
-            ),
-          ),
-        ],
-        const SizedBox(height: 16),
-        Container(
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: const Color(0xFFE3E0D6)),
-          ),
-          child: Material(
-            color: Colors.transparent,
-            child: Column(
-              children: [
-                ListTile(
-                  leading: const Icon(Icons.privacy_tip_outlined),
-                  title: const Text('Política de Privacidad'),
-                  trailing: const Icon(Icons.open_in_new, size: 17),
-                  onTap: () => launchUrl(Uri.parse('$kDefaultWebOrigin/privacidad.html')),
-                ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.description_outlined),
-                  title: const Text('Términos de Uso'),
-                  trailing: const Icon(Icons.open_in_new, size: 17),
-                  onTap: () => launchUrl(Uri.parse('$kDefaultWebOrigin/terminos.html')),
-                ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.delete_forever_outlined, color: Color(0xFFDC2626)),
-                  title: const Text(
-                    'Eliminar mi cuenta y datos guardados',
-                    style: TextStyle(color: Color(0xFFDC2626), fontWeight: FontWeight.w800),
-                  ),
-                  onTap: _deleteAllUserData,
-                ),
-              ],
-            ),
+        const SizedBox(height: 14),
+        _card(
+          padding: EdgeInsets.zero,
+          child: Column(
+            children: [
+              ListTile(
+                title: const Text('Política de Privacidad', style: TextStyle(fontSize: 13)),
+                trailing: const Icon(Icons.open_in_new, size: 16),
+                onTap: () => launchUrl(Uri.parse('$_resolvedApi/privacidad.html')),
+              ),
+              const Divider(height: 1, color: kBorder),
+              ListTile(
+                title: const Text('Términos de Uso', style: TextStyle(fontSize: 13)),
+                trailing: const Icon(Icons.open_in_new, size: 16),
+                onTap: () => launchUrl(Uri.parse('$_resolvedApi/terminos.html')),
+              ),
+            ],
           ),
         ),
       ],
     );
   }
 
-  Widget _glossaryTile(String title, String body) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 9),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFFE3E0D6)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(title, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14)),
-          const SizedBox(height: 4),
-          Text(body, style: const TextStyle(fontSize: 12.8, color: Color(0xFF5A5850))),
+  /* PAGE 8: EMPRENDE TODO-EN-UNO ($100.000 INICIO DE ACTIVIDADES SII + PERMISOS) */
+  Widget _buildEmprendePage(bool isIOS) {
+    return ListView(
+      padding: const EdgeInsets.all(18),
+      children: [
+        _eyebrow('DE LA IDEA A TU NEGOCIO'),
+        const SizedBox(height: 4),
+        const Text(
+          'Emprende (\$100.000)',
+          style: TextStyle(fontSize: 25, fontWeight: FontWeight.w300, letterSpacing: -0.7),
+        ),
+        const SizedBox(height: 4),
+        const Text(
+          'Te decimos en palabras simples qué categoría del SII te conviene más, autollenamos tus datos y tramitamos tu Inicio de Actividades (creamos tu Clave SII si aún no tienes).',
+          style: TextStyle(fontSize: 12.5, color: kGraphite500),
+        ),
+        const SizedBox(height: 16),
+        if (_empOrderCode != null) ...[
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: const Color(0xFFECFDF5),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0xFFA7F3D0)),
+            ),
+            child: Text(
+              '✓ Solicitud registrada ($_empOrderCode). Un especialista coordinará el pago de \$100.000 y el paso siguiente.',
+              style: const TextStyle(fontSize: 12.5, color: Color(0xFF065F46), fontWeight: FontWeight.w500),
+            ),
+          ),
+          const SizedBox(height: 14),
         ],
-      ),
+        _card(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _eyebrow('PAQUETE INICIO DE ACTIVIDADES · \$100.000'),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _empIdeaCtrl,
+                decoration: const InputDecoration(
+                  labelText: '¿Qué negocio quieres abrir?',
+                  hintText: 'Ej: Cafetería, barbería, tienda online, taller...',
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _empRutCtrl,
+                decoration: const InputDecoration(labelText: 'Tu RUT (opcional)', hintText: '12.345.678-9'),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _empEmailCtrl,
+                keyboardType: TextInputType.emailAddress,
+                decoration: const InputDecoration(labelText: 'Correo de contacto', hintText: 'tu@correo.cl'),
+              ),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                initialValue: _empHasSiiKey,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: '¿Tienes Clave Tributaria del SII?'),
+                items: const [
+                  DropdownMenuItem(value: 'si', child: Text('Sí, tengo clave del SII', style: TextStyle(fontSize: 12.5))),
+                  DropdownMenuItem(
+                    value: 'no',
+                    child: Text('No tengo — créenmela dentro de los \$100.000', style: TextStyle(fontSize: 12.5)),
+                  ),
+                ],
+                onChanged: (v) => setState(() => _empHasSiiKey = v ?? 'si'),
+              ),
+              const SizedBox(height: 8),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Empezaré desde mi casa (evaluar Microempresa Familiar)', style: TextStyle(fontSize: 12.5)),
+                value: _empWorksHome,
+                onChanged: (v) => setState(() => _empWorksHome = v),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  style: FilledButton.styleFrom(backgroundColor: kGraphite900),
+                  onPressed: () async {
+                    if (_empIdeaCtrl.text.trim().length < 3) {
+                      _toast('Cuéntanos primero de qué se trata tu negocio.');
+                      return;
+                    }
+                    try {
+                      final r = await http
+                          .post(
+                            Uri.parse('$_resolvedApi/api/emprende/proposal'),
+                            headers: _authHeaders(json: true),
+                            body: jsonEncode({
+                              'businessIdea': _empIdeaCtrl.text.trim(),
+                              'worksFromHome': _empWorksHome,
+                              'hasSiiKey': _empHasSiiKey,
+                            }),
+                          )
+                          .timeout(const Duration(seconds: 8));
+                      final j = jsonDecode(r.body) as Map<String, dynamic>;
+                      if (j['ok'] == true) {
+                        if (j['unlocked'] == false) {
+                          final tl = j['timeline'] as Map<String, dynamic>?;
+                          _toast('Propuesta SII lista (${tl?['daysLabel'] ?? '1 a 3 días hábiles'}). Paga \$100.000 para desbloquearla.');
+                        } else {
+                          setState(() {
+                            _empProposal = j;
+                            _empAccepted = false;
+                          });
+                        }
+                      }
+                    } catch (_) {
+                      _toast('No se pudo conectar para generar la propuesta.');
+                    }
+                  },
+                  child: const Text('Analizar y generar mi propuesta →', style: TextStyle(fontSize: 12.5)),
+                ),
+              ),
+              if (_empProposal != null) ...[
+                const SizedBox(height: 14),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: kMutedBg,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: kCobalt),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _eyebrow('PROPUESTA RECOMENDADA'),
+                      const SizedBox(height: 4),
+                      Text(
+                        _empProposal!['recommendedCategory'].toString(),
+                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Régimen: ${_empProposal!['recommendedRegime']}',
+                        style: const TextStyle(fontSize: 12, color: kGraphite600),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        _empProposal!['nextActionMessage'].toString(),
+                        style: const TextStyle(fontSize: 12, color: kGraphite800),
+                      ),
+                      const SizedBox(height: 8),
+                      CheckboxListTile(
+                        contentPadding: EdgeInsets.zero,
+                        controlAffinity: ListTileControlAffinity.leading,
+                        value: _empAccepted,
+                        onChanged: (v) => setState(() => _empAccepted = v ?? false),
+                        title: const Text(
+                          'Acepto esta propuesta de Inicio de Actividades (\$100.000)',
+                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
+                        ),
+                      ),
+                      if (!isIOS)
+                        SizedBox(
+                          width: double.infinity,
+                          child: FilledButton(
+                            style: FilledButton.styleFrom(backgroundColor: kCobalt),
+                            onPressed: !_empAccepted
+                                ? null
+                                : () async {
+                                    try {
+                                      final r = await http.post(
+                                        Uri.parse('$_resolvedApi/api/services/orders'),
+                                        headers: {'Content-Type': 'application/json'},
+                                        body: jsonEncode({
+                                          'serviceId': 'inicio_actividades_100k',
+                                          'priceClp': 100000,
+                                          'acceptedProposal': true,
+                                          'businessIdea': _empIdeaCtrl.text.trim(),
+                                          'applicantRut': _empRutCtrl.text.trim(),
+                                          'applicantEmail': _empEmailCtrl.text.trim().isNotEmpty
+                                              ? _empEmailCtrl.text.trim()
+                                              : (_user?['email'] ?? ''),
+                                          'applicantName': _user?['name'] ?? 'Emprendedor',
+                                          'hasSiiKey': _empHasSiiKey,
+                                          'proposal': _empProposal,
+                                        }),
+                                      );
+                                      final j = jsonDecode(r.body) as Map<String, dynamic>;
+                                      if (j['ok'] == true) {
+                                        setState(() => _empOrderCode = j['order']['code'].toString());
+                                        _toast('Propuesta aceptada (${j['order']['code']}).');
+                                      }
+                                    } catch (_) {
+                                      _toast('No se pudo registrar la orden.');
+                                    }
+                                  },
+                            child: const Text('Aceptar y contratar (\$100.000) →', style: TextStyle(fontSize: 12.5)),
+                          ),
+                        )
+                      else
+                        const Text(
+                          'La contratación y pago de servicios de gestión se completa en localcheck.cl desde tu navegador web.',
+                          style: TextStyle(fontSize: 11.5, color: kGraphite500),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  /* PAGE 9: ESCALÓN 2 — CARPETA DE PATENTE (1 A 1 EN 346 COMUNAS DE CHILE · $50.000) */
+  Widget _buildCarpetaPatentePage(bool isIOS) {
+    final reqs = (_carpetaData?['requirements'] as List?) ?? [];
+
+    return ListView(
+      padding: const EdgeInsets.all(18),
+      children: [
+        _eyebrow('ESCALÓN 2 · 346 COMUNAS DE CHILE'),
+        const SizedBox(height: 4),
+        const Text(
+          'Carpeta de Patente (1 a 1)',
+          style: TextStyle(fontSize: 24, fontWeight: FontWeight.w300, letterSpacing: -0.7),
+        ),
+        const SizedBox(height: 4),
+        const Text(
+          'Ingresa tu comuna (aunque aún no arriendes local) y el tipo de patente. Obtén la lista 1 a 1 con fuentes oficiales verificadas a diario.',
+          style: TextStyle(fontSize: 12.5, color: kGraphite500),
+        ),
+        const SizedBox(height: 14),
+        if (_carpetaOrderCode != null) ...[
+          Container(
+            padding: const EdgeInsets.all(13),
+            decoration: BoxDecoration(
+              color: const Color(0xFFECFDF5),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0xFFA7F3D0)),
+            ),
+            child: Text(
+              '✓ Evaluación de Carpeta registrada ($_carpetaOrderCode · \$50.000). La evaluación del domicilio es \$50.000 aparte.',
+              style: const TextStyle(fontSize: 12.5, color: Color(0xFF065F46), fontWeight: FontWeight.w500),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
+        _card(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              DropdownButtonFormField<String>(
+                initialValue: _liveCommunes.any((c) => c['id'] == _carpetaCommuneId) ? _carpetaCommuneId : _liveCommunes.first['id'],
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Comuna (346 comunas de Chile)'),
+                items: _liveCommunes
+                    .map((c) => DropdownMenuItem(value: c['id'], child: Text(c['name']!, style: const TextStyle(fontSize: 12.5), overflow: TextOverflow.ellipsis)))
+                    .toList(),
+                onChanged: (v) => setState(() => _carpetaCommuneId = v ?? 'providencia'),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _carpetaAddrCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Dirección del local (opcional)',
+                  hintText: 'Déjalo vacío si aún no arriendas',
+                ),
+              ),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                initialValue: _carpetaPatentType,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Patente municipal que buscas'),
+                items: const [
+                  DropdownMenuItem(value: 'comercial', child: Text('Patente Comercial', style: TextStyle(fontSize: 12.5))),
+                  DropdownMenuItem(value: 'industrial', child: Text('Patente Industrial / Taller / Bodegaje', style: TextStyle(fontSize: 12.5))),
+                  DropdownMenuItem(value: 'profesional', child: Text('Patente Profesional', style: TextStyle(fontSize: 12.5))),
+                  DropdownMenuItem(value: 'alcoholes', child: Text('Patente de Alcoholes (Ley 19.925)', style: TextStyle(fontSize: 12.5))),
+                  DropdownMenuItem(value: 'mef', child: Text('Microempresa Familiar (Desde Casa)', style: TextStyle(fontSize: 12.5))),
+                  DropdownMenuItem(value: 'provisoria', child: Text('Patente Provisoria (1 año)', style: TextStyle(fontSize: 12.5))),
+                ],
+                onChanged: (v) => setState(() => _carpetaPatentType = v ?? 'comercial'),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _carpetaRubroCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Rubro o giro comercial',
+                  hintText: 'Ej: Cafetería, botillería, taller mecánico, peluquería...',
+                ),
+              ),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                initialValue: _carpetaApplicantType,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: '¿Quién solicita la patente?'),
+                items: const [
+                  DropdownMenuItem(value: 'persona_natural', child: Text('Persona Natural (RUT personal)', style: TextStyle(fontSize: 12.5))),
+                  DropdownMenuItem(value: 'sociedad', child: Text('Sociedad (SpA / EIRL / Ltda.)', style: TextStyle(fontSize: 12.5))),
+                ],
+                onChanged: (v) => setState(() => _carpetaApplicantType = v ?? 'persona_natural'),
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  style: FilledButton.styleFrom(backgroundColor: kGraphite900),
+                  onPressed: _carpetaLoading
+                      ? null
+                      : () async {
+                          setState(() => _carpetaLoading = true);
+                          try {
+                            final r = await http
+                                .post(
+                                  Uri.parse('$_resolvedApi/api/patent-folder/requirements'),
+                                  headers: _authHeaders(json: true),
+                                  body: jsonEncode({
+                                    'communeId': _carpetaCommuneId,
+                                    'address': _carpetaAddrCtrl.text.trim(),
+                                    'patentTypeId': _carpetaPatentType,
+                                    'customRubro': _carpetaRubroCtrl.text.trim().isNotEmpty ? _carpetaRubroCtrl.text.trim() : 'Cafetería',
+                                    'applicantType': _carpetaApplicantType,
+                                  }),
+                                )
+                                .timeout(const Duration(seconds: 8));
+                            final j = jsonDecode(r.body) as Map<String, dynamic>;
+                            if (j['ok'] == true) {
+                              if (j['unlocked'] == false) {
+                                final tl = j['timeline'] as Map<String, dynamic>?;
+                                _toast(
+                                  '${j['totalRequirements']} requisitos detectados (${tl?['daysLabel'] ?? '1 a 2 días hábiles'}). Paga \$50.000 para desbloquear la lista completa.',
+                                );
+                              } else {
+                                setState(() => _carpetaData = j);
+                              }
+                            }
+                          } catch (_) {
+                            _toast('No se pudo cargar la carpeta ahora.');
+                          } finally {
+                            if (mounted) setState(() => _carpetaLoading = false);
+                          }
+                        },
+                  child: Text(_carpetaLoading ? 'Consultando requisitos…' : 'Generar lista exacta 1 a 1 →', style: const TextStyle(fontSize: 12.5)),
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (_carpetaData != null) ...[
+          const SizedBox(height: 14),
+          Text(
+            'Requisitos oficiales (${reqs.length}) para ${_carpetaData!['commune']['name']}',
+            style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 8),
+          ...reqs.asMap().entries.map((e) {
+            final idx = e.key + 1;
+            final r = e.value as Map<String, dynamic>;
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: _card(
+                padding: const EdgeInsets.all(13),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _eyebrow('#${idx.toString().padLeft(2, '0')} · ${r['category']}'),
+                    const SizedBox(height: 4),
+                    Text(r['title'].toString(), style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 4),
+                    Text(r['plainWhatIsIt'].toString(), style: const TextStyle(fontSize: 12, color: kGraphite600)),
+                    const SizedBox(height: 4),
+                    Text('Fuente: ${r['legalSource']}', style: const TextStyle(fontSize: 11, color: kCobalt)),
+                  ],
+                ),
+              ),
+            );
+          }),
+          const SizedBox(height: 6),
+          _card(
+            color: kGraphite900,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('SOLO EVALUACIÓN DE CARPETA · \$50.000', style: TextStyle(fontFamily: 'monospace', fontSize: 9.5, letterSpacing: 1.4, color: Color(0xFF6EE7B7))),
+                const SizedBox(height: 6),
+                const Text('Auditamos 1 a 1 tus documentos por \$50.000. Evaluación del domicilio: \$50.000 aparte.', style: TextStyle(color: kWhite, fontSize: 13.5, fontWeight: FontWeight.w500)),
+                const SizedBox(height: 10),
+                if (!isIOS)
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
+                      style: FilledButton.styleFrom(backgroundColor: kWhite, foregroundColor: kGraphite900),
+                      onPressed: () async {
+                        try {
+                          final r = await http.post(
+                            Uri.parse('$_resolvedApi/api/services/orders'),
+                            headers: {'Content-Type': 'application/json'},
+                            body: jsonEncode({
+                              'serviceId': 'carpeta_patente_50k',
+                              'priceClp': 50000,
+                              'acceptedProposal': true,
+                              'businessIdea': '${_carpetaData!['patentType']['name']} — ${_carpetaData!['activity']['name']}',
+                              'communeName': _carpetaData!['commune']['name'],
+                              'address': _carpetaAddrCtrl.text.trim(),
+                              'applicantName': _user?['name'] ?? 'Emprendedor',
+                              'applicantEmail': _user?['email'] ?? '',
+                            }),
+                          );
+                          final j = jsonDecode(r.body) as Map<String, dynamic>;
+                          if (j['ok'] == true) {
+                            setState(() => _carpetaOrderCode = j['order']['code'].toString());
+                            _toast('Servicio de Carpeta registrado (${j['order']['code']}).');
+                          }
+                        } catch (_) {
+                          _toast('No se pudo registrar.');
+                        }
+                      },
+                      child: const Text('Contratar Evaluación de Carpeta (\$50.000) →', style: TextStyle(fontSize: 12.5)),
+                    ),
+                  )
+                else
+                  const Text('Completa la subida de archivos y contratación en localcheck.cl desde tu navegador web.', style: TextStyle(color: Colors.white70, fontSize: 11.5)),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  /* PAGE 10: GLOSARIO DETALLADO CON LUPA Y CATEGORÍAS */
+  Widget _buildGlosarioPage() {
+    final q = _glossarySearchCtrl.text.trim().toLowerCase();
+    final filteredCats = _glossaryCats
+        .where((c) => _glossaryCatFilter == 'todas' || c['id'] == _glossaryCatFilter)
+        .map((c) {
+          final terms = ((c['terms'] as List?) ?? [])
+              .map((t) => Map<String, dynamic>.from(t as Map))
+              .where((t) {
+                if (q.isEmpty) return true;
+                final hay = '${t['term']} ${t['aka']} ${t['simple']} ${t['example']} ${t['where']} ${c['name']}'.toLowerCase();
+                return hay.contains(q);
+              })
+              .toList();
+          return {'cat': c, 'terms': terms};
+        })
+        .where((entry) => (entry['terms'] as List).isNotEmpty)
+        .toList();
+
+    return ListView(
+      padding: const EdgeInsets.all(18),
+      children: [
+        _eyebrow('VOCABULARIO EN PALABRAS SENCILLAS'),
+        const SizedBox(height: 4),
+        const Text(
+          'Glosario completo',
+          style: TextStyle(fontSize: 24, fontWeight: FontWeight.w300, letterSpacing: -0.7),
+        ),
+        const SizedBox(height: 4),
+        const Text(
+          'Busca cualquier palabra o sigla que no entiendas (CIP, SEREMI, TE1, MEF, Primera Categoría, etc.).',
+          style: TextStyle(fontSize: 12.5, color: kGraphite500),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _glossarySearchCtrl,
+          onChanged: (_) => setState(() {}),
+          decoration: InputDecoration(
+            prefixIcon: const Icon(Icons.search_rounded, color: kCobalt, size: 20),
+            suffixIcon: _glossarySearchCtrl.text.isNotEmpty
+                ? IconButton(
+                    icon: const Icon(Icons.close_rounded, size: 18),
+                    onPressed: () => setState(() => _glossarySearchCtrl.clear()),
+                  )
+                : null,
+            hintText: 'Buscar palabra o concepto...',
+          ),
+        ),
+        const SizedBox(height: 10),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: ChoiceChip(
+                  selected: _glossaryCatFilter == 'todas',
+                  selectedColor: kGraphite900,
+                  labelStyle: TextStyle(color: _glossaryCatFilter == 'todas' ? kWhite : kGraphite800, fontSize: 11.5),
+                  label: const Text('Todas'),
+                  onSelected: (_) => setState(() => _glossaryCatFilter = 'todas'),
+                ),
+              ),
+              ..._glossaryCats.map((c) {
+                final sel = _glossaryCatFilter == c['id'];
+                return Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    selected: sel,
+                    selectedColor: kGraphite900,
+                    labelStyle: TextStyle(color: sel ? kWhite : kGraphite800, fontSize: 11.5),
+                    label: Text(c['name'].toString()),
+                    onSelected: (_) => setState(() => _glossaryCatFilter = c['id'].toString()),
+                  ),
+                );
+              }),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        if (filteredCats.isEmpty)
+          _card(
+            child: const Text(
+              'No encontramos ese concepto. Prueba con palabras como CIP, patente, SEREMI, SII, MEF o arriendo.',
+              style: TextStyle(fontSize: 12.5, color: kGraphite500),
+            ),
+          )
+        else
+          ...filteredCats.map((entry) {
+            final cat = entry['cat'] as Map<String, dynamic>;
+            final terms = entry['terms'] as List<Map<String, dynamic>>;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 6, bottom: 8),
+                  child: Text(cat['name'].toString(), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: kGraphite900)),
+                ),
+                ...terms.map(
+                  (t) => Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: _card(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(t['term'].toString(), style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                          const SizedBox(height: 2),
+                          Text(
+                            t['aka'].toString().toUpperCase(),
+                            style: const TextStyle(fontFamily: 'monospace', fontSize: 9.5, letterSpacing: 0.9, color: kCobalt),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(t['simple'].toString(), style: const TextStyle(fontSize: 12.5, color: kGraphite800, height: 1.45)),
+                          const SizedBox(height: 8),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(9),
+                            decoration: BoxDecoration(color: kMutedBg, borderRadius: BorderRadius.circular(8), border: Border.all(color: kBorder)),
+                            child: Text(
+                              'Ejemplo: ${t['example']}\nDónde: ${t['where']}',
+                              style: const TextStyle(fontSize: 11.5, color: kGraphite600, height: 1.4),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            );
+          }),
+      ],
     );
   }
 }
 
-const List<Map<String, String>> _communesCatalog = [
+const List<Map<String, dynamic>> _defaultGlossaryCats = [
   {
-    'id': 'providencia',
-    'name': 'Providencia',
-    'domPortal': 'https://www.providencia.cl/provi/site/edic/base/port/direccion_de_obras.html',
+    'id': 'urbanismo_dom',
+    'name': 'Local y Municipalidad (DOM)',
+    'terms': [
+      {
+        'term': 'CIP (Certificado de Informaciones Previas)',
+        'aka': 'Uso de suelo municipal',
+        'simple': 'Es el documento oficial de la municipalidad que dice qué negocios están permitidos o prohibidos en esa dirección.',
+        'example': 'Pides el CIP antes de arrendar una cafetería para confirmar que la zona lo permite.',
+        'where': 'Dirección de Obras Municipales (DOM) con el Rol SII.',
+      },
+      {
+        'term': 'Recepción Definitiva de Obras',
+        'aka': 'Recepción final municipal',
+        'simple': 'Certificado que prueba que el local fue construido legalmente con destino comercial aprobado.',
+        'example': 'Si el local tiene ampliaciones sin permiso, faltará regularizar la Recepción Definitiva.',
+        'where': 'Archivo DOM de la comuna.',
+      },
+    ],
   },
   {
-    'id': 'las_condes',
-    'name': 'Las Condes',
-    'domPortal': 'https://www.lascondes.cl/tramites/obras-municipales/',
-  },
-  {
-    'id': 'santiago',
-    'name': 'Santiago',
-    'domPortal': 'https://www.munistgo.cl/direccion-de-obras-municipales/',
-  },
-  {
-    'id': 'nunoa',
-    'name': 'Ñuñoa',
-    'domPortal': 'https://www.nunoa.cl/direccion-de-obras-municipales/',
-  },
-  {
-    'id': 'vitacura',
-    'name': 'Vitacura',
-    'domPortal': 'https://vitacura.cl/tramites-y-servicios/direccion-de-obras-municipales/',
+    'id': 'sii_empresa',
+    'name': 'SII y Patentes',
+    'terms': [
+      {
+        'term': 'Inicio de Actividades (SII)',
+        'aka': 'Inscripción tributaria',
+        'simple': 'Aviso oficial al SII de que comienzas a trabajar en tu rubro para poder emitir boletas o facturas y pedir patente.',
+        'example': 'En el Escalón 3 analizamos tu categoría y lo tramitamos por ti.',
+        'where': 'Portal Mi SII (www.sii.cl).',
+      },
+      {
+        'term': 'Microempresa Familiar (MEF — Ley 19.749)',
+        'aka': 'Patente desde tu casa',
+        'simple': 'Permite sacar patente municipal simplificada desde tu propia vivienda si el negocio es inofensivo.',
+        'example': 'Ideal para pastelería artesanal o tienda online desde casa.',
+        'where': 'Municipalidad y SII.',
+      },
+    ],
   },
 ];
 
-const List<Map<String, dynamic>> _activitiesCatalog = [
-  {'id': 'cafeteria', 'name': 'Cafetería o Salón de Té', 'category': 'Comida', 'needsDuct': false},
-  {'id': 'restaurante', 'name': 'Restaurante con Cocina', 'category': 'Comida', 'needsDuct': true},
-  {'id': 'consulta_medica', 'name': 'Consulta Médica o Dental', 'category': 'Salud', 'needsDuct': false},
-  {'id': 'centro_medico', 'name': 'Centro Médico', 'category': 'Salud', 'needsDuct': false},
-  {'id': 'farmacia', 'name': 'Farmacia', 'category': 'Salud', 'needsDuct': false},
-  {'id': 'tienda_comercial', 'name': 'Tienda Comercial', 'category': 'Comercio', 'needsDuct': false},
-  {'id': 'minimarket', 'name': 'Minimarket', 'category': 'Comercio', 'needsDuct': false},
+const List<Map<String, String>> _communesList = [
+  {'id': 'alhue', 'name': 'Alhué'},
+  {'id': 'buin', 'name': 'Buin'},
+  {'id': 'calera_de_tango', 'name': 'Calera de Tango'},
+  {'id': 'cerrillos', 'name': 'Cerrillos'},
+  {'id': 'cerro_navia', 'name': 'Cerro Navia'},
+  {'id': 'colina', 'name': 'Colina'},
+  {'id': 'conchali', 'name': 'Conchalí'},
+  {'id': 'curacavi', 'name': 'Curacaví'},
+  {'id': 'el_bosque', 'name': 'El Bosque'},
+  {'id': 'el_monte', 'name': 'El Monte'},
+  {'id': 'estacion_central', 'name': 'Estación Central'},
+  {'id': 'huechuraba', 'name': 'Huechuraba'},
+  {'id': 'independencia', 'name': 'Independencia'},
+  {'id': 'isla_de_maipo', 'name': 'Isla de Maipo'},
+  {'id': 'la_cisterna', 'name': 'La Cisterna'},
+  {'id': 'la_florida', 'name': 'La Florida'},
+  {'id': 'la_granja', 'name': 'La Granja'},
+  {'id': 'la_pintana', 'name': 'La Pintana'},
+  {'id': 'la_reina', 'name': 'La Reina'},
+  {'id': 'lampa', 'name': 'Lampa'},
+  {'id': 'las_condes', 'name': 'Las Condes'},
+  {'id': 'lo_barnechea', 'name': 'Lo Barnechea'},
+  {'id': 'lo_espejo', 'name': 'Lo Espejo'},
+  {'id': 'lo_prado', 'name': 'Lo Prado'},
+  {'id': 'macul', 'name': 'Macul'},
+  {'id': 'maipu', 'name': 'Maipú'},
+  {'id': 'maria_pinto', 'name': 'María Pinto'},
+  {'id': 'melipilla', 'name': 'Melipilla'},
+  {'id': 'nunoa', 'name': 'Ñuñoa'},
+  {'id': 'padre_hurtado', 'name': 'Padre Hurtado'},
+  {'id': 'paine', 'name': 'Paine'},
+  {'id': 'pedro_aguirre_cerda', 'name': 'Pedro Aguirre Cerda'},
+  {'id': 'penaflor', 'name': 'Peñaflor'},
+  {'id': 'penalolen', 'name': 'Peñalolén'},
+  {'id': 'pirque', 'name': 'Pirque'},
+  {'id': 'providencia', 'name': 'Providencia'},
+  {'id': 'pudahuel', 'name': 'Pudahuel'},
+  {'id': 'puente_alto', 'name': 'Puente Alto'},
+  {'id': 'quilicura', 'name': 'Quilicura'},
+  {'id': 'quinta_normal', 'name': 'Quinta Normal'},
+  {'id': 'recoleta', 'name': 'Recoleta'},
+  {'id': 'renca', 'name': 'Renca'},
+  {'id': 'san_bernardo', 'name': 'San Bernardo'},
+  {'id': 'san_joaquin', 'name': 'San Joaquín'},
+  {'id': 'san_jose_de_maipo', 'name': 'San José de Maipo'},
+  {'id': 'san_miguel', 'name': 'San Miguel'},
+  {'id': 'san_pedro', 'name': 'San Pedro'},
+  {'id': 'san_ramon', 'name': 'San Ramón'},
+  {'id': 'santiago', 'name': 'Santiago'},
+  {'id': 'talagante', 'name': 'Talagante'},
+  {'id': 'tiltil', 'name': 'Tiltil'},
+  {'id': 'vitacura', 'name': 'Vitacura'},
 ];
+
+const List<Map<String, String>> _allActivities = [
+  {'id': 'cafeteria', 'catId': 'gastronomia', 'cat': 'Gastronomía', 'name': 'Cafetería o salón de té', 'desc': 'Café, pastelería y alimentos livianos.'},
+  {'id': 'restaurante', 'catId': 'gastronomia', 'cat': 'Gastronomía', 'name': 'Restaurante comercial', 'desc': 'Cocina caliente con extracción y salón.'},
+  {'id': 'comida_al_paso', 'catId': 'gastronomia', 'cat': 'Gastronomía', 'name': 'Local de comida al paso / delivery', 'desc': 'Retiro inmediato o reparto.'},
+  {'id': 'panaderia_pasteleria', 'catId': 'gastronomia', 'cat': 'Gastronomía', 'name': 'Panadería o pastelería comercial', 'desc': 'Horneado y venta directa.'},
+  {'id': 'consulta_medica', 'catId': 'salud', 'cat': 'Salud', 'name': 'Consulta médica o psicológica', 'desc': 'Atención ambulatoria sin procedimientos.'},
+  {'id': 'clinica_dental', 'catId': 'salud', 'cat': 'Salud', 'name': 'Consulta o clínica odontológica', 'desc': 'Boxes dentales y sala de procedimientos.'},
+  {'id': 'centro_medico', 'catId': 'salud', 'cat': 'Salud', 'name': 'Centro médico o toma de muestras', 'desc': 'Especialidades ambulatorias y REAS.'},
+  {'id': 'farmacia', 'catId': 'salud', 'cat': 'Salud', 'name': 'Farmacia comercial', 'desc': 'Dispensación bajo autorización ISP.'},
+  {'id': 'tienda_comercial', 'catId': 'comercio', 'cat': 'Comercio', 'name': 'Tienda minorista o vestuario', 'desc': 'Venta directa de bienes no perecibles.'},
+  {'id': 'minimarket', 'catId': 'comercio', 'cat': 'Comercio', 'name': 'Minimarket o almacén', 'desc': 'Abarrotes, bebidas y refrigerados.'},
+  {'id': 'mercado_gourmet', 'catId': 'comercio', 'cat': 'Comercio', 'name': 'Tienda gourmet y congelados', 'desc': 'Productos refrigerados y congelados.'},
+  {'id': 'libreria_papeleria', 'catId': 'comercio', 'cat': 'Comercio', 'name': 'Librería o papelería', 'desc': 'Libros, artículos técnicos y regalos.'},
+  {'id': 'showroom_comercial', 'catId': 'comercio', 'cat': 'Comercio', 'name': 'Showroom o sala de ventas', 'desc': 'Exhibición comercial a clientes.'},
+  {'id': 'oficina_atencion', 'catId': 'servicios', 'cat': 'Servicios', 'name': 'Oficina con atención de público', 'desc': 'Servicios comerciales o profesionales.'},
+  {'id': 'peluqueria_estetica', 'catId': 'servicios', 'cat': 'Servicios', 'name': 'Peluquería, barbería o estética', 'desc': 'Cuidado capilar y cosmético.'},
+  {'id': 'estudio_entrenamiento', 'catId': 'servicios', 'cat': 'Servicios', 'name': 'Estudio de pilates o entrenamiento', 'desc': 'Actividad física en grupos acotados.'},
+  {'id': 'veterinaria_petshop', 'catId': 'servicios', 'cat': 'Servicios', 'name': 'Consulta veterinaria y pet shop', 'desc': 'Atención primaria de mascotas.'},
+];
+
+class _Hero3DIsometricPainter extends CustomPainter {
+  final double progress;
+  final int layerIdx;
+
+  _Hero3DIsometricPainter({required this.progress, required this.layerIdx});
+
+  Offset _iso(double x, double y, double z, double cx, double cy, double sc, double yaw) {
+    final cosY = math.cos(yaw);
+    final sinY = math.sin(yaw);
+    final rx = x * cosY - z * sinY;
+    final rz = x * sinY + z * cosY;
+    return Offset(cx + rx * sc, cy + (rz * 0.46 - y) * sc);
+  }
+
+  void _drawPrism(
+    Canvas canvas,
+    double cx,
+    double cy,
+    double sc,
+    double yaw,
+    double bx,
+    double bz,
+    double w,
+    double d,
+    double h,
+    double baseY,
+    Color front,
+    Color side,
+    Color top,
+    Color edge,
+  ) {
+    Offset p(double dx, double dy, double dz) => _iso(bx + dx, baseY + dy, bz + dz, cx, cy, sc, yaw);
+    final b1 = p(w / 2, 0, -d / 2);
+    final b2 = p(w / 2, 0, d / 2);
+    final b3 = p(-w / 2, 0, d / 2);
+    final t0 = p(-w / 2, h, -d / 2);
+    final t1 = p(w / 2, h, -d / 2);
+    final t2 = p(w / 2, h, d / 2);
+    final t3 = p(-w / 2, h, d / 2);
+
+    void poly(List<Offset> pts, Color fill) {
+      final path = Path()..moveTo(pts.first.dx, pts.first.dy);
+      for (int i = 1; i < pts.length; i++) {
+        path.lineTo(pts[i].dx, pts[i].dy);
+      }
+      path.close();
+      canvas.drawPath(path, Paint()..color = fill);
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = edge
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 0.9,
+      );
+    }
+
+    poly([b3, b2, t2, t3], front);
+    poly([b2, b1, t1, t2], side);
+    poly([t0, t1, t2, t3], top);
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final t = progress * math.pi * 2;
+    final cx = size.width * 0.5;
+    final cy = size.height * 0.68;
+    final sc = math.min(size.width, size.height) * 0.25;
+    final yaw = 0.64 + math.sin(t) * 0.16;
+
+    // Ground parcel blueprint grid
+    final gridPaint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.11)
+      ..strokeWidth = 0.75;
+    for (int g = -2; g <= 2; g++) {
+      canvas.drawLine(
+        _iso(g * 0.9, 0, -1.8, cx, cy, sc, yaw),
+        _iso(g * 0.9, 0, 1.8, cx, cy, sc, yaw),
+        gridPaint,
+      );
+      canvas.drawLine(
+        _iso(-1.8, 0, g * 0.9, cx, cy, sc, yaw),
+        _iso(1.8, 0, g * 0.9, cx, cy, sc, yaw),
+        gridPaint,
+      );
+    }
+
+    // Orbiting cobalt zoning ring
+    final ringPath = Path();
+    final r = 1.52 + math.sin(t * 2) * 0.08;
+    for (int i = 0; i <= 40; i++) {
+      final a = (i / 40) * math.pi * 2;
+      final pt = _iso(math.cos(a) * r, 0.02, math.sin(a) * r, cx, cy, sc, yaw);
+      if (i == 0) {
+        ringPath.moveTo(pt.dx, pt.dy);
+      } else {
+        ringPath.lineTo(pt.dx, pt.dy);
+      }
+    }
+    canvas.drawPath(
+      ringPath,
+      Paint()
+        ..color = kCobaltLight.withValues(alpha: 0.45)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2,
+    );
+
+    // Surrounding graphite blocks
+    _drawPrism(canvas, cx, cy, sc, yaw, -1.45, -0.8, 0.72, 0.72, 0.55, 0, const Color(0xAA27272A), const Color(0xCC18181B), const Color(0xBB3F3F46), Colors.white12);
+    _drawPrism(canvas, cx, cy, sc, yaw, 1.45, -0.75, 0.68, 0.72, 0.76, 0, const Color(0xAA27272A), const Color(0xCC18181B), const Color(0xBB3F3F46), Colors.white12);
+
+    // Main commercial glass-graphite building
+    final breathe = math.sin(t * 2) * 0.06;
+    final towerH = 1.35 + layerIdx * 0.16 + breathe;
+    _drawPrism(canvas, cx, cy, sc, yaw, 0, 0, 1.05, 1.05, 0.48, 0, const Color(0xDD1E293B), const Color(0xEE0F172A), const Color(0xDD334155), Colors.white24);
+    _drawPrism(
+      canvas,
+      cx,
+      cy,
+      sc,
+      yaw,
+      0,
+      0,
+      0.86,
+      0.86,
+      towerH,
+      0.5,
+      kCobalt.withValues(alpha: 0.4),
+      const Color(0xCC0F172A),
+      kCobaltLight.withValues(alpha: 0.55),
+      const Color(0xAA93C5FD),
+    );
+
+    // Floating emerald verification cap
+    final capY = 0.5 + towerH + 0.22 + math.sin(t * 2 + 0.8) * 0.06;
+    _drawPrism(
+      canvas,
+      cx,
+      cy,
+      sc,
+      yaw,
+      0,
+      0,
+      0.72,
+      0.72,
+      0.11,
+      capY,
+      kEmeraldBright.withValues(alpha: 0.55),
+      kEmerald.withValues(alpha: 0.75),
+      const Color(0xAA6EE7B7),
+      const Color(0xDDA7F3D0),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _Hero3DIsometricPainter old) =>
+      old.progress != progress || old.layerIdx != layerIdx;
+}
