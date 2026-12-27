@@ -438,24 +438,114 @@ function writeOrdersDb(db) {
   fs.writeFileSync(ORDERS_FILE, JSON.stringify(db, null, 2), 'utf8');
 }
 
-function createServiceOrder(payload = {}, user = null) {
+function hasUnlimitedFreeAccess(user) {
+  if (!user) return false;
+  const email = String(user.email || '').toLowerCase().trim();
+  return (
+    user.unlimitedFreeAccess === true ||
+    user.role === 'admin' ||
+    email === 'msepulvedavargass@gmail.com' ||
+    email === 'registrochiledoc@gmail.com'
+  );
+}
+
+function getOrderById(orderId) {
+  if (!orderId) return null;
   const db = readOrdersDb();
-  const serviceId = String(payload.serviceId || 'inicio_actividades_100k');
+  return db.orders.find((o) => o.id === orderId || o.code === orderId) || null;
+}
+
+function hasPaidOrderFor(user, orderId, serviceId = null) {
+  if (hasUnlimitedFreeAccess(user)) return true;
+  const db = readOrdersDb();
+  if (orderId) {
+    const found = db.orders.find((o) => (o.id === orderId || o.code === orderId) && (o.paymentStatus === 'PAID' || o.paymentStatus === 'ADMIN_FREE_UNLOCKED'));
+    if (found && (!serviceId || found.serviceId === serviceId)) return true;
+  }
+  if (user && (user.id || user.email)) {
+    return db.orders.some(
+      (o) =>
+        (o.paymentStatus === 'PAID' || o.paymentStatus === 'ADMIN_FREE_UNLOCKED') &&
+        (!serviceId || o.serviceId === serviceId) &&
+        ((user.id && o.userId === user.id) || (user.email && String(o.applicantEmail || '').toLowerCase() === String(user.email).toLowerCase()))
+    );
+  }
+  return false;
+}
+
+async function createMercadoPagoPreferenceIfConfigured({ order, baseUrl }) {
+  const token = String(process.env.MP_ACCESS_TOKEN || '').trim();
+  if (!token || !order || order.priceClp <= 0) return null;
+  try {
+    const res = await fetch('https://api.mercadopago.com/checkout/preferences', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        items: [
+          {
+            id: order.serviceId,
+            title: `LOCALCHECK — ${order.serviceName}`,
+            quantity: 1,
+            currency_id: 'CLP',
+            unit_price: Number(order.priceClp)
+          }
+        ],
+        payer: {
+          name: order.applicantName || undefined,
+          email: order.applicantEmail || undefined
+        },
+        external_reference: order.id,
+        back_urls: {
+          success: `${baseUrl}/?paid_order=${encodeURIComponent(order.id)}`,
+          failure: `${baseUrl}/?payment_failed=${encodeURIComponent(order.id)}`,
+          pending: `${baseUrl}/?payment_pending=${encodeURIComponent(order.id)}`
+        },
+        auto_return: 'approved',
+        notification_url: `${baseUrl}/api/payments/webhook`
+      }),
+      signal: AbortSignal.timeout(8000)
+    });
+    const data = await res.json();
+    if (res.ok && data?.init_point) {
+      return { preferenceId: data.id, checkoutUrl: data.init_point };
+    }
+  } catch {
+    // Graceful fallback if MercadoPago unreachable
+  }
+  return null;
+}
+
+function createServiceOrder(payload = {}, user = null, timeline = null) {
+  const db = readOrdersDb();
+  const serviceId = String(payload.serviceId || 'evaluacion_domicilio_50k');
   const svc = ENTREPRENEUR_SERVICES.find((s) => s.id === serviceId) || ENTREPRENEUR_SERVICES[0];
+  const isAdmin = hasUnlimitedFreeAccess(user);
+  const nowIso = new Date().toISOString();
+
   const order = {
     id: `ord_${crypto.randomBytes(5).toString('hex')}`,
     code: `LC-SRV-${Math.floor(1000 + Math.random() * 9000)}`,
     serviceId: svc.id,
     serviceName: svc.name,
-    priceClp: Number(payload.priceClp || svc.priceClp),
-    priceFormatted: payload.priceFormatted || svc.priceFormatted,
-    status: payload.acceptedProposal ? 'PROPUESTA_ACEPTADA_PENDIENTE_PAGO' : 'SOLICITADA',
+    priceClp: isAdmin ? 0 : Number(payload.priceClp || svc.priceClp),
+    listPriceClp: Number(payload.priceClp || svc.priceClp),
+    priceFormatted: isAdmin ? '$0 (Admin Gratis)' : payload.priceFormatted || svc.priceFormatted,
+    paymentStatus: isAdmin ? 'ADMIN_FREE_UNLOCKED' : 'PENDING_PAYMENT',
+    status: isAdmin ? 'PAGADA_EN_GESTION' : 'PENDIENTE_PAGO',
+    paidAt: isAdmin ? nowIso : null,
+    paymentRef: isAdmin ? 'ADMIN_UNLIMITED' : null,
     userId: user?.id || null,
     applicantName: String(payload.applicantName || user?.name || '').trim(),
     applicantRut: String(payload.applicantRut || '').trim(),
     applicantEmail: String(payload.applicantEmail || user?.email || '').trim(),
     applicantPhone: String(payload.applicantPhone || '').trim(),
+    rolSii: String(payload.rolSii || '').trim(),
     businessIdea: String(payload.businessIdea || '').trim(),
+    patentTypeId: String(payload.patentTypeId || 'comercial').trim(),
+    communeId: String(payload.communeId || 'providencia').trim(),
     communeName: String(payload.communeName || '').trim(),
     address: String(payload.address || '').trim(),
     hasSiiKey: String(payload.hasSiiKey || 'si'),
@@ -463,24 +553,46 @@ function createServiceOrder(payload = {}, user = null) {
     siiKeyConsentProvided: Boolean(payload.siiKeyConsentProvided),
     proposalSnapshot: payload.proposal || null,
     uploadedDocs: Array.isArray(payload.uploadedDocs) ? payload.uploadedDocs : [],
-    createdAt: new Date().toISOString()
+    timeline: timeline || null,
+    emailDispatches: [],
+    createdAt: nowIso
   };
   db.orders.unshift(order);
   writeOrdersDb(db);
   return order;
 }
 
+function updateOrderRecord(orderId, mutator) {
+  const db = readOrdersDb();
+  const idx = db.orders.findIndex((o) => o.id === orderId || o.code === orderId);
+  if (idx < 0) return null;
+  const updated = mutator({ ...db.orders[idx] });
+  db.orders[idx] = updated;
+  writeOrdersDb(db);
+  return updated;
+}
+
 function listOrdersForUser(user = null) {
   const db = readOrdersDb();
   if (!user) return [];
-  if (user.role === 'admin') return db.orders;
+  if (hasUnlimitedFreeAccess(user)) return db.orders;
   return db.orders.filter((o) => o.userId === user.id || (user.email && o.applicantEmail === user.email));
+}
+
+function listAllOrders() {
+  return readOrdersDb().orders;
 }
 
 module.exports = {
   ENTREPRENEUR_SERVICES,
+  hasUnlimitedFreeAccess,
+  hasPaidOrderFor,
+  getOrderById,
+  createMercadoPagoPreferenceIfConfigured,
   buildCrossSellRecommendations,
   generateStartupTaxProposal,
   createServiceOrder,
-  listOrdersForUser
+  updateOrderRecord,
+  listOrdersForUser,
+  listAllOrders
 };

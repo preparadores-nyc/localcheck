@@ -76,7 +76,13 @@ function verifyToken(rawToken) {
 function sanitizeUser(u) {
   if (!u) return null;
   const { passwordHash, ...safe } = u;
-  return safe;
+  const isAdmin = safe.role === 'admin' || isOwnerAdminEmail(safe.email);
+  return {
+    ...safe,
+    role: isAdmin ? 'admin' : safe.role || 'user',
+    unlimitedFreeAccess: isAdmin,
+    planName: isAdmin ? 'Administrador · Acceso Gratis Ilimitado' : safe.planName || 'Pago por servicio'
+  };
 }
 
 function isOwnerAdminEmail(email) {

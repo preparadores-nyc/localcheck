@@ -54,6 +54,12 @@ function createInitialWizardState() {
     activityId: 'cafeteria',
     customRubro: '',
     rolSii: '',
+    applicantName: '',
+    applicantRut: '',
+    applicantEmail: '',
+    applicantPhone: '',
+    paywallData: null,
+    paywallOrder: null,
     areaM2: '120',
     publicAreaM2: '80',
     floors: '1',
@@ -201,6 +207,15 @@ function saveUserWorkspaceData() {
   } catch {}
 }
 
+function apiHeaders(extra = {}) {
+  return {
+    ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+    ...extra
+  };
+}
+
+let adminOpsData = null;
+
 /* =========================================================
    BOOTSTRAP & AUTHENTICATION (GOOGLE, APPLE & EMAIL)
    ========================================================= */
@@ -212,7 +227,7 @@ async function initApp() {
   } catch {}
 
   const [bRes, aRes] = await Promise.all([
-    fetch('/api/bootstrap'),
+    fetch('/api/bootstrap', { headers: apiHeaders() }),
     fetch('/api/auth/config')
   ]);
   BOOT = await bRes.json();
@@ -277,7 +292,7 @@ function renderAuthChrome() {
           <div class="user-avatar">${escapeHtml(initials || 'LC')}</div>
           <div style="min-width:0;flex:1">
             <div style="font-size:12.5px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(currentUser.name)}</div>
-            <div style="font-size:10.5px;color:var(--graphite-500);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(currentUser.accountType || 'Usuario individual')}</div>
+            <div style="font-size:10.5px;color:${currentUser.unlimitedFreeAccess ? 'var(--emerald)' : 'var(--graphite-500)'};font-weight:${currentUser.unlimitedFreeAccess ? '600' : '400'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(currentUser.unlimitedFreeAccess ? 'Admin · Acceso Gratis Ilimitado' : currentUser.accountType || 'Usuario individual')}</div>
           </div>
           <button type="button" class="btn btn-ghost" style="padding:0;width:28px;height:28px" title="Cerrar sesión" onclick="logoutSession()">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>
@@ -1221,29 +1236,58 @@ function renderWizardStep5() {
   return `
     <dl class="dl-box" style="margin-bottom:18px">
       <div class="dl-row"><dt>DIRECCIÓN</dt><dd>${escapeHtml(fullAddr)}</dd></div>
-      <div class="dl-row"><dt>COMUNA</dt><dd>${escapeHtml(comm.name)}</dd></div>
-      <div class="dl-row"><dt>REGIÓN</dt><dd>${escapeHtml(wizard.region)}</dd></div>
-      <div class="dl-row"><dt>ACTIVIDAD</dt><dd>${escapeHtml(actName)}</dd></div>
-      <div class="dl-row"><dt>CATEGORÍA</dt><dd>${escapeHtml(catName)}</dd></div>
-      <div class="dl-row"><dt>TIPO DE PROPIEDAD</dt><dd>${escapeHtml(wizard.propertyType)}</dd></div>
-      <div class="dl-row"><dt>SUPERFICIE</dt><dd>${escapeHtml(wizard.areaM2)} m² (Atención público: ${escapeHtml(wizard.publicAreaM2)} m²)</dd></div>
-      <div class="dl-row"><dt>RECEPCIÓN DEFINITIVA</dt><dd>${escapeHtml(wizard.hasFinalReception)}</dd></div>
-      <div class="dl-row"><dt>ESTADO CIP DECLARADO</dt><dd>${escapeHtml(wizard.cipStatus)}</dd></div>
+      <div class="dl-row"><dt>COMUNA</dt><dd>${escapeHtml(comm.name)} (${escapeHtml(comm.region)})</dd></div>
+      <div class="dl-row"><dt>ACTIVIDAD</dt><dd>${escapeHtml(wizard.customRubro || actName)}</dd></div>
+      <div class="dl-row"><dt>TIPO DE PROPIEDAD</dt><dd>${escapeHtml(wizard.propertyType)} · ${escapeHtml(wizard.areaM2)} m²</dd></div>
+      <div class="dl-row"><dt>ESTADO CIP / RECEPCIÓN</dt><dd>${escapeHtml(wizard.cipStatus)} / ${escapeHtml(wizard.hasFinalReception)}</dd></div>
       <div class="dl-row"><dt>DOCUMENTOS CARGADOS</dt><dd>${wizard.documents.length} archivo(s)</dd></div>
     </dl>
 
-    <label class="card" style="display:flex;align-items:flex-start;gap:12px;cursor:pointer;margin-bottom:20px;padding:14px 16px">
-      <input type="checkbox" ${wizard.includeAiSummary ? 'checked' : ''} onchange="wizard.includeAiSummary=this.checked" style="margin-top:3px;accent-color:var(--graphite-900)" />
-      <div>
-        <strong style="font-size:13px;display:block">✦ Incluir síntesis estructurada del diagnóstico</strong>
-        <span style="font-size:12px;color:var(--graphite-500)">Resume los hallazgos calculados por las reglas normativas sin inventar antecedentes no declarados.</span>
+    <div class="card" style="margin-bottom:16px;background:var(--muted)">
+      <div class="eyebrow" style="color:var(--cobalt);margin-bottom:8px">DATOS PARA TU GESTIÓN Y ENVÍO DEL INFORME VERIFICADO</div>
+      <div class="grid-2" style="gap:12px">
+        <label class="field" style="margin:0">
+          <span class="field-label">Nombre completo</span>
+          <input class="input" type="text" placeholder="Ej: Marcelo Sepúlveda" value="${escapeHtml(wizard.applicantName || currentUser?.name || '')}" oninput="wizard.applicantName=this.value" />
+        </label>
+        <label class="field" style="margin:0">
+          <span class="field-label">RUT del solicitante</span>
+          <input class="input" type="text" placeholder="Ej: 12.345.678-9" value="${escapeHtml(wizard.applicantRut)}" oninput="wizard.applicantRut=this.value" />
+        </label>
+        <label class="field" style="margin:0">
+          <span class="field-label">Correo donde enviaremos tu informe</span>
+          <input class="input" type="email" placeholder="tu@correo.cl" value="${escapeHtml(wizard.applicantEmail || currentUser?.email || '')}" oninput="wizard.applicantEmail=this.value" />
+        </label>
+        <label class="field" style="margin:0">
+          <span class="field-label">Teléfono / WhatsApp</span>
+          <input class="input" type="text" placeholder="+56 9 ..." value="${escapeHtml(wizard.applicantPhone || currentUser?.phone || '')}" oninput="wizard.applicantPhone=this.value" />
+        </label>
+        <label class="field" style="margin:0">
+          <span class="field-label">Rol de Avalúo SII (si lo conoces)</span>
+          <input class="input" type="text" placeholder="Ej: 1245-12 (acelera solicitud de CIP)" value="${escapeHtml(wizard.rolSii)}" oninput="wizard.rolSii=this.value" />
+        </label>
       </div>
-    </label>
+    </div>
 
-    <div style="display:flex;justify-content:space-between;align-items:center">
+    ${
+      wizard.paywallData
+        ? renderPaywallDeliveryBox({
+            title: 'Evaluación de Domicilio lista para desbloquear y gestionar',
+            priceFormatted: wizard.paywallData.priceFormatted || '$50.000',
+            serviceId: 'evaluacion_domicilio_50k',
+            message: wizard.paywallData.paywallMessage,
+            timeline: wizard.paywallData.timeline,
+            summaryLine: `Detectamos ${wizard.paywallData.preview?.findingsCount || 0} puntos críticos normativos y ${wizard.paywallData.preview?.missingDocsCount || 0} documento(s) municipal(es) por gestionar en ${wizard.paywallData.preview?.communeName || comm.name}.`,
+            order: wizard.paywallOrder,
+            onPayClick: 'startDomicilioPaymentCheckout()'
+          })
+        : ''
+    }
+
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
       <button type="button" class="btn btn-outline" onclick="wizardPrevStep()">← Volver</button>
       <button type="button" class="btn btn-primary" ${wizard.running ? 'disabled' : ''} onclick="executeWizardEvaluation()">
-        ${wizard.running ? 'Evaluando antecedentes…' : 'Ejecutar evaluación →'}
+        ${wizard.running ? 'Evaluando antecedentes…' : currentUser?.unlimitedFreeAccess ? 'Ejecutar evaluación (Admin Gratis) →' : 'Calcular plazo y desbloquear informe ($50.000) →'}
       </button>
     </div>
   `;
@@ -1426,7 +1470,7 @@ async function executeWizardEvaluation() {
   try {
     const res = await fetch('/api/evaluations', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: apiHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
         street: wizard.street,
         streetNumber: wizard.streetNumber,
@@ -1449,13 +1493,23 @@ async function executeWizardEvaluation() {
         documents: wizard.documents,
         includeAiSummary: wizard.includeAiSummary,
         liveWebContext: wizard.liveWebContext,
-        fetchLiveContext: !wizard.liveWebContext
+        fetchLiveContext: !wizard.liveWebContext,
+        paidOrderId: wizard.paywallOrder?.id || null
       })
     });
     const out = await res.json();
     if (!out.ok) throw new Error(out.error || 'Error al ejecutar evaluación.');
 
+    if (out.unlocked === false) {
+      wizard.paywallData = out;
+      showToast('Revisa el plazo estimado de gestión y realiza el pago ($50.000) para desbloquear tu informe.');
+      renderCurrentPanelPage();
+      return;
+    }
+
+    wizard.paywallData = null;
     const passport = out.passport;
+    passport.timeline = out.timeline || null;
     const existingIdx = userProperties.findIndex(
       (p) =>
         (wizard.mode === 'existing' && p.id === wizard.existingPropertyId) ||
@@ -2360,25 +2414,269 @@ async function deleteMyAccountPermanent() {
   showToast('Tu cuenta fue eliminada permanentemente.');
 }
 
-/* C1: /admin — PANEL ADMINISTRATIVO */
+/* C1: /admin — PANEL ADMINISTRATIVO (ACCESO GRATIS ILIMITADO + DESPACHO CORREOS) */
+async function loadAdminOperations() {
+  if (!authToken || !currentUser?.unlimitedFreeAccess) return;
+  try {
+    const res = await fetch('/api/admin/operations', { headers: apiHeaders() });
+    const out = await res.json();
+    if (out.ok) {
+      adminOpsData = out;
+      if (currentPanelPage === 'admin') renderCurrentPanelPage();
+    }
+  } catch {}
+}
+
+async function adminApproveOrderAndDispatch(orderId, sendToPublicEntities = false) {
+  showToast('Confirmando pago y preparando despacho de correos desde msepulvedavargass@gmail.com…');
+  try {
+    const res = await fetch(`/api/orders/${encodeURIComponent(orderId)}/confirm-payment`, {
+      method: 'POST',
+      headers: apiHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ sendToPublicEntities })
+    });
+    const out = await res.json();
+    if (!out.ok) throw new Error(out.error || 'No se pudo aprobar.');
+    showToast(`Orden ${out.order.code} desbloqueada · ${out.emailDispatch?.dispatches?.length || 0} correo(s) procesados.`);
+    await loadAdminOperations();
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+function renderPaywallDeliveryBox({
+  title,
+  priceFormatted,
+  message,
+  timeline,
+  extraTimeline = '',
+  summaryLine = '',
+  order = null,
+  onPayClick,
+  intakeFieldsHtml = ''
+}) {
+  const entities = timeline?.institutionalRouting?.entities || [];
+  return `
+    <div class="card-lg" style="margin:18px 0;background:linear-gradient(145deg,#111318 0%,#1e293b 100%);color:#fff;border-color:#334155">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px;margin-bottom:12px">
+        <div>
+          <span style="font-family:var(--font-mono);font-size:9.5px;letter-spacing:0.15em;padding:4px 10px;border-radius:999px;background:rgba(37,99,235,0.28);color:#bfdbfe">RESPUESTA VERIFICADA TRAS EL PAGO</span>
+          <h3 style="font-family:var(--font-heading);font-size:20px;font-weight:500;margin:8px 0 4px;color:#fff">${escapeHtml(title)}</h3>
+          <p style="font-size:13px;color:rgba(255,255,255,0.8);margin:0;max-width:650px">${escapeHtml(message || summaryLine)}</p>
+        </div>
+        <div style="text-align:right">
+          <div style="font-family:var(--font-mono);font-size:10px;color:#93c5fd">VALOR ÚNICO</div>
+          <div style="font-family:var(--font-heading);font-size:32px;font-weight:500;color:#fff;line-height:1.1">${escapeHtml(priceFormatted)}</div>
+        </div>
+      </div>
+
+      ${
+        timeline
+          ? `
+        <div style="padding:12px 14px;border-radius:11px;background:rgba(16,185,129,0.16);border:1px solid rgba(52,211,153,0.45);margin-bottom:12px">
+          <div style="font-family:var(--font-mono);font-size:10px;letter-spacing:0.14em;color:#6ee7b7">PLAZO ESTIMADO DE ENTREGA · ${escapeHtml(timeline.daysLabel.toUpperCase())}</div>
+          <div style="font-size:13px;color:#ffffff;margin-top:4px">${escapeHtml(timeline.clientPromise)}</div>
+          <div style="font-size:11.5px;color:rgba(255,255,255,0.72);margin-top:4px">${escapeHtml(timeline.reason)} ${extraTimeline ? ' · ' + escapeHtml(extraTimeline) : ''}</div>
+        </div>`
+          : ''
+      }
+
+      ${
+        entities.length
+          ? `
+        <div style="padding:10px 13px;border-radius:10px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.12);margin-bottom:12px;font-size:12px;color:rgba(255,255,255,0.82)">
+          <strong style="display:block;margin-bottom:5px;color:#93c5fd">Entidades oficiales consultadas para tu informe:</strong>
+          ${entities
+            .map(
+              (e) =>
+                `<div style="margin-bottom:3px">• <strong>${escapeHtml(e.entityName)}</strong>${e.email ? ` (${escapeHtml(e.email)})` : ''} — ${escapeHtml(e.channel)}</div>`
+            )
+            .join('')}
+        </div>`
+          : ''
+      }
+
+      ${intakeFieldsHtml}
+
+      ${
+        order
+          ? `
+        <div style="padding:11px 14px;border-radius:10px;background:rgba(59,130,246,0.2);border:1px solid rgba(147,197,253,0.5);margin-bottom:12px;font-size:12.5px">
+          <strong>Orden registrada: ${escapeHtml(order.code)}</strong> · Estado: <strong>${escapeHtml(order.status)}</strong>.
+          ${order.mpCheckoutUrl ? `<div style="margin-top:8px"><a class="btn btn-white" href="${escapeHtml(order.mpCheckoutUrl)}" target="_blank" rel="noopener">Ir a pagar seguro con MercadoPago (${escapeHtml(priceFormatted)}) →</a></div>` : `<div style="margin-top:4px;color:rgba(255,255,255,0.8)">Completa el pago por transferencia o WhatsApp (+56 9 4453 2346) indicando el código <strong>${escapeHtml(order.code)}</strong> para desbloquear tu informe y despachar los correos oficiales.</div>`}
+        </div>`
+          : ''
+      }
+
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+        <button type="button" class="btn btn-white btn-lg" onclick="${onPayClick}">
+          ${order ? `Generar nuevo enlace de pago (${escapeHtml(priceFormatted)})` : `Pagar ${escapeHtml(priceFormatted)} y activar gestión →`}
+        </button>
+        <span style="font-size:11.5px;color:rgba(255,255,255,0.65)">Cuenta administradora (${escapeHtml(BOOT?.adminEmail || 'msepulvedavargass@gmail.com')}) tiene acceso gratis e ilimitado.</span>
+      </div>
+    </div>
+  `;
+}
+
+async function startDomicilioPaymentCheckout() {
+  const name = (wizard.applicantName || currentUser?.name || '').trim();
+  const email = (wizard.applicantEmail || currentUser?.email || '').trim();
+  if (!name || !email) {
+    showToast('Completa tu nombre y correo arriba para registrar tu orden y enviarte el informe.');
+    return;
+  }
+  try {
+    const res = await fetch('/api/services/orders', {
+      method: 'POST',
+      headers: apiHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({
+        serviceId: 'evaluacion_domicilio_50k',
+        priceClp: 50000,
+        applicantName: name,
+        applicantRut: wizard.applicantRut,
+        applicantEmail: email,
+        applicantPhone: wizard.applicantPhone || currentUser?.phone || '',
+        rolSii: wizard.rolSii,
+        communeId: wizard.communeId,
+        address: [wizard.street, wizard.streetNumber].filter(Boolean).join(' '),
+        businessIdea: wizard.customRubro || wizard.activityId,
+        hasCipAlready: wizard.cipStatus === 'permitido_cip' || wizard.cipStatus === 'condicionado_cip',
+        uploadedDocs: wizard.documents
+      })
+    });
+    const out = await res.json();
+    if (!out.ok) throw new Error(out.error || 'No se pudo generar la orden.');
+    wizard.paywallOrder = out.order;
+    if (out.checkoutUrl) window.open(out.checkoutUrl, '_blank', 'noopener');
+    showToast(`Orden ${out.order.code} creada · Plazo: ${out.timeline.daysLabel}.`);
+    renderCurrentPanelPage();
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+async function startEmprende100kCheckout() {
+  const name = (emprendeState.applicantName || currentUser?.name || '').trim();
+  const email = (emprendeState.applicantEmail || currentUser?.email || '').trim();
+  if (!name || !email) {
+    showToast('Completa tu nombre y correo electrónico arriba antes de continuar al pago.');
+    return;
+  }
+  try {
+    const res = await fetch('/api/services/orders', {
+      method: 'POST',
+      headers: apiHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({
+        serviceId: 'inicio_actividades_100k',
+        priceClp: 100000,
+        acceptedProposal: true,
+        applicantName: name,
+        applicantRut: emprendeState.applicantRut,
+        applicantEmail: email,
+        applicantPhone: emprendeState.applicantPhone || currentUser?.phone || '',
+        communeId: emprendeState.communeId,
+        address: emprendeState.address,
+        businessIdea: emprendeState.businessIdea,
+        hasSiiKey: emprendeState.hasSiiKey,
+        uploadedDocs: emprendeState.uploadedDocs
+      })
+    });
+    const out = await res.json();
+    if (!out.ok) throw new Error(out.error || 'No se pudo crear la orden.');
+    emprendeState.lastOrder = out.order;
+    if (out.checkoutUrl) window.open(out.checkoutUrl, '_blank', 'noopener');
+    showToast(`Orden ${out.order.code} creada ($100.000) · Plazo: ${out.timeline.daysLabel}.`);
+    renderCurrentPanelPage();
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
 function renderAdminPage() {
   const allActs = [];
   BOOT.categories.forEach((c) => c.activities.forEach((a) => allActs.push({ ...a, catName: c.name })));
+  if (!adminOpsData && currentUser?.unlimitedFreeAccess) {
+    setTimeout(() => loadAdminOperations(), 40);
+  }
+  const orders = adminOpsData?.orders || [];
+  const emails = adminOpsData?.emailDispatches || [];
 
   return `
     <div class="page-header">
       <div>
-        <div class="eyebrow">PANEL ADMINISTRATIVO</div>
-        <h1 class="h-panel">Gobernanza normativa y catálogo.</h1>
-        <p class="page-header-desc">Control de actividades habilitadas, fuentes oficiales vigentes y reglas estructuradas de evaluación.</p>
+        <div class="eyebrow" style="color:var(--emerald)">PANEL ADMINISTRATIVO · ACCESO GRATIS ILIMITADO</div>
+        <h1 class="h-panel">Órdenes, Correos Oficiales y Gobernanza.</h1>
+        <p class="page-header-desc">Control de solicitudes pagadas/pendientes, envío de correos desde ${escapeHtml(BOOT?.adminEmail || 'msepulvedavargass@gmail.com')} a clientes y municipalidades (DOM/MOP), y catálogo nacional de 346 comunas.</p>
       </div>
+      <button type="button" class="btn btn-outline" onclick="loadAdminOperations()">↻ Actualizar órdenes y correos</button>
     </div>
 
     <div class="grid-4" style="margin-bottom:20px">
-      <div class="kpi-card"><div class="eyebrow">COMUNAS</div><div class="kpi-number">${BOOT.communes.length}</div><div class="kpi-sub">Habilitadas RM</div></div>
-      <div class="kpi-card"><div class="eyebrow">ACTIVIDADES</div><div class="kpi-number">${allActs.length}</div><div class="kpi-sub">Giros estructurados</div></div>
-      <div class="kpi-card"><div class="eyebrow">FUENTES</div><div class="kpi-number">${BOOT.sources.length}</div><div class="kpi-sub">Instrumentos oficiales</div></div>
-      <div class="kpi-card"><div class="eyebrow">REGLAS</div><div class="kpi-number">${BOOT.rules.length}</div><div class="kpi-sub">Reglas activas</div></div>
+      <div class="kpi-card"><div class="eyebrow">COMUNAS</div><div class="kpi-number">${BOOT.communes.length}</div><div class="kpi-sub">16 regiones de Chile</div></div>
+      <div class="kpi-card"><div class="eyebrow">ÓRDENES</div><div class="kpi-number">${orders.length}</div><div class="kpi-sub">Solicitudes registradas</div></div>
+      <div class="kpi-card"><div class="eyebrow">CORREOS</div><div class="kpi-number">${emails.length}</div><div class="kpi-sub">SMTP: ${adminOpsData?.smtp?.configured ? 'Activo' : 'Listo (falta SMTP_PASS)'}</div></div>
+      <div class="kpi-card"><div class="eyebrow">ACTIVIDADES</div><div class="kpi-number">${allActs.length}</div><div class="kpi-sub">+ rubros libres</div></div>
+    </div>
+
+    <div class="table-card" style="margin-bottom:20px">
+      <div style="padding:14px 18px;border-bottom:1px solid var(--border);font-weight:500">Órdenes de Clientes y Desbloqueo Post-Pago (${orders.length})</div>
+      <div class="table-scroll">
+        <table class="data-table">
+          <thead><tr><th>CÓDIGO</th><th>CLIENTE</th><th>TRÁMITE / COMUNA</th><th>PLAZO</th><th>PAGO</th><th>ACCIÓN</th></tr></thead>
+          <tbody>
+            ${
+              orders.length
+                ? orders
+                    .map(
+                      (o) => `
+                  <tr>
+                    <td><strong>${escapeHtml(o.code)}</strong></td>
+                    <td>${escapeHtml(o.applicantName || 'Sin nombre')}<div style="font-size:11px;color:var(--graphite-500)">${escapeHtml(o.applicantEmail || '')} ${o.applicantRut ? '· ' + escapeHtml(o.applicantRut) : ''}</div></td>
+                    <td><strong>${escapeHtml(o.serviceName)}</strong><div style="font-size:11px;color:var(--graphite-500)">${escapeHtml(o.communeName || '')} ${o.address ? '· ' + escapeHtml(o.address) : ''}</div></td>
+                    <td>${escapeHtml(o.timeline?.daysLabel || '2 a 5 días hábiles')}</td>
+                    <td><span class="status-pill ${o.paymentStatus === 'PAID' || o.paymentStatus === 'ADMIN_FREE_UNLOCKED' ? 'st-FAVORABLE' : 'st-CONDICIONADO'}">${escapeHtml(o.paymentStatus)}</span></td>
+                    <td>
+                      ${
+                        o.paymentStatus === 'PENDING_PAYMENT'
+                          ? `<button type="button" class="btn btn-primary" style="height:30px;padding:0 10px;font-size:11.5px" onclick="adminApproveOrderAndDispatch('${escapeHtml(o.id)}', false)">Aprobar pago + correo</button>`
+                          : `<span style="font-size:11.5px;color:var(--emerald)">✓ Desbloqueada</span>`
+                      }
+                    </td>
+                  </tr>`
+                    )
+                    .join('')
+                : `<tr><td colspan="6" style="text-align:center;color:var(--graphite-500);padding:20px">Aún no hay órdenes de clientes registradas.</td></tr>`
+            }
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="table-card" style="margin-bottom:20px">
+      <div style="padding:14px 18px;border-bottom:1px solid var(--border);font-weight:500">Registro de Correos desde ${escapeHtml(BOOT?.adminEmail || 'msepulvedavargass@gmail.com')} (${emails.length})</div>
+      <div class="table-scroll">
+        <table class="data-table">
+          <thead><tr><th>ORDEN</th><th>DESTINATARIO</th><th>ASUNTO</th><th>ESTADO</th></tr></thead>
+          <tbody>
+            ${
+              emails.length
+                ? emails
+                    .slice(0, 15)
+                    .map(
+                      (em) => `
+                  <tr>
+                    <td>${escapeHtml(em.orderCode || 'Manual')}</td>
+                    <td>${escapeHtml(em.to)}</td>
+                    <td>${escapeHtml(em.subject)}</td>
+                    <td><span class="status-pill ${em.status === 'SENT' ? 'st-FAVORABLE' : 'st-CONDICIONADO'}">${escapeHtml(em.status)}</span></td>
+                  </tr>`
+                    )
+                    .join('')
+                : `<tr><td colspan="4" style="text-align:center;color:var(--graphite-500);padding:18px">Sin correos despachados aún.</td></tr>`
+            }
+          </tbody>
+        </table>
+      </div>
     </div>
 
     <div class="table-card" style="margin-bottom:20px">
@@ -2516,22 +2814,24 @@ async function generateEmprendeProposal() {
   try {
     const res = await fetch('/api/emprende/proposal', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: apiHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
+        communeId: emprendeState.communeId,
         businessIdea: emprendeState.businessIdea,
         personType: emprendeState.personType,
         worksFromHome: emprendeState.worksFromHome,
         sellsPhysicalProducts: emprendeState.sellsPhysicalProducts,
         expectsInvoices: emprendeState.expectsInvoices,
         annualSalesBracket: emprendeState.annualSalesBracket,
-        hasSiiKey: emprendeState.hasSiiKey
+        hasSiiKey: emprendeState.hasSiiKey,
+        paidOrderId: emprendeState.lastOrder?.id || null
       })
     });
     const out = await res.json();
     if (!out.ok) throw new Error(out.error || 'No se pudo analizar la propuesta.');
     emprendeState.proposal = out;
     emprendeState.acceptedProposal = false;
-    showToast('Propuesta tributaria lista en lenguaje sencillo.');
+    showToast(out.unlocked ? 'Propuesta tributaria desbloqueada.' : 'Plazo calculado. Paga $100.000 para desbloquear tu propuesta e iniciar el trámite.');
     renderCurrentPanelPage();
   } catch (err) {
     showToast(err.message);
@@ -2713,15 +3013,32 @@ function renderEmprendePage() {
 
       ${
         prop
-          ? `
+          ? prop.unlocked === false
+            ? renderPaywallDeliveryBox({
+                title: 'Tu Propuesta Tributaria e Inicio de Actividades SII está lista',
+                priceFormatted: '$100.000',
+                serviceId: 'inicio_actividades_100k',
+                message: prop.paywallMessage,
+                timeline: prop.timeline,
+                summaryLine: prop.siiKeyCreationIncluded
+                  ? 'Incluye creación de Clave Tributaria del SII sin costo extra + categoría tributaria + códigos SII + gestión completa.'
+                  : 'Incluye análisis de categoría SII + régimen tributario + códigos CIIU exactos + ejecución de tu Inicio de Actividades.',
+                order: emprendeState.lastOrder,
+                onPayClick: 'startEmprende100kCheckout()'
+              })
+            : `
         <div class="card" style="margin-top:20px;background:var(--muted);border:1.5px solid var(--cobalt)">
-          <div class="eyebrow" style="color:var(--cobalt)">PROPUESTA PERSONALIZADA PARA TU INICIO DE ACTIVIDADES</div>
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+            <div class="eyebrow" style="color:var(--cobalt)">PROPUESTA VERIFICADA PARA TU INICIO DE ACTIVIDADES</div>
+            ${prop.timeline ? `<span class="status-pill st-FAVORABLE">Plazo estimado: ${escapeHtml(prop.timeline.daysLabel)}</span>` : ''}
+          </div>
           <h3 style="font-family:var(--font-heading);font-size:18px;font-weight:500;margin:6px 0 10px">${escapeHtml(prop.recommendedCategory)}</h3>
           <dl class="dl-box" style="background:#fff;margin-bottom:14px">
             <div class="dl-row"><dt>FIGURA SUGERIDA</dt><dd>${escapeHtml(prop.recommendedEntity)}</dd></div>
             <div class="dl-row"><dt>RÉGIMEN TRIBUTARIO</dt><dd>${escapeHtml(prop.recommendedRegime)}</dd></div>
             <div class="dl-row"><dt>CÓDIGO SII PROPUESTO</dt><dd>${escapeHtml(prop.siiCodes[0].code)} — ${escapeHtml(prop.siiCodes[0].name)} (${escapeHtml(prop.siiCodes[0].iva)})</dd></div>
             <div class="dl-row"><dt>CLAVE DEL SII</dt><dd>${prop.siiKeyCreationIncluded ? 'Incluimos la creación de tu Clave SII dentro de los $100.000' : 'Se solicitará tu Clave Tributaria SII como requisito al aprobar'}</dd></div>
+            ${prop.timeline ? `<div class="dl-row"><dt>ENTREGA ESTIMADA</dt><dd>${escapeHtml(prop.timeline.daysLabel)} (${escapeHtml(prop.timeline.estimatedDateFrom)} al ${escapeHtml(prop.timeline.estimatedDateTo)})</dd></div>` : ''}
           </dl>
 
           <div style="font-size:12.5px;color:var(--graphite-700);margin-bottom:14px">
@@ -2731,7 +3048,7 @@ function renderEmprendePage() {
 
           <label style="display:flex;align-items:flex-start;gap:9px;font-size:12.5px;margin-bottom:10px;cursor:pointer">
             <input type="checkbox" ${emprendeState.acceptedProposal ? 'checked' : ''} onchange="emprendeState.acceptedProposal=this.checked" style="margin-top:3px" />
-            <span><strong>Acepto esta propuesta de Inicio de Actividades ($100.000)</strong> y confirmo que quiero avanzar con el trámite.</span>
+            <span><strong>Acepto esta propuesta de Inicio de Actividades</strong> y confirmo que quiero avanzar con el trámite.</span>
           </label>
 
           <label style="display:flex;align-items:flex-start;gap:9px;font-size:12px;color:var(--graphite-600);margin-bottom:16px;cursor:pointer">
@@ -2740,7 +3057,7 @@ function renderEmprendePage() {
           </label>
 
           <button type="button" class="btn btn-primary btn-lg" ${emprendeState.submitting ? 'disabled' : ''} onclick="acceptAndOrder100kPackage()">
-            ${emprendeState.submitting ? 'Registrando tu paquete…' : 'Aceptar propuesta y contratar por $100.000 →'}
+            ${emprendeState.submitting ? 'Registrando tu paquete…' : currentUser?.unlimitedFreeAccess ? 'Confirmar gestión (Admin Gratis) →' : 'Aceptar propuesta y activar gestión ($100.000) →'}
           </button>
         </div>`
           : ''
@@ -2790,7 +3107,7 @@ async function loadPatentFolderRequirements() {
   try {
     const res = await fetch('/api/patent-folder/requirements', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: apiHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
         communeId: carpetaState.communeId,
         address: carpetaState.address,
@@ -2798,7 +3115,8 @@ async function loadPatentFolderRequirements() {
         activityId: carpetaState.customRubro.trim().length >= 3 ? 'rubro_personalizado' : carpetaState.activityId,
         customRubro: carpetaState.customRubro,
         applicantType: carpetaState.applicantType,
-        occupancyType: carpetaState.address.trim().length >= 3 ? carpetaState.occupancyType : 'sin_local_aun'
+        occupancyType: carpetaState.address.trim().length >= 3 ? carpetaState.occupancyType : 'sin_local_aun',
+        paidOrderId: carpetaState.lastOrder?.id || null
       })
     });
     const out = await res.json();
@@ -2806,7 +3124,11 @@ async function loadPatentFolderRequirements() {
     carpetaState.folderData = out;
     carpetaState.uploadedByReq = {};
     carpetaState.qualificationSummary = null;
-    showToast(`Lista 1 a 1 generada: ${out.totalRequirements} requisitos oficiales para ${out.commune.name}.`);
+    showToast(
+      out.unlocked
+        ? `Lista 1 a 1 desbloqueada: ${out.totalRequirements} requisitos oficiales para ${out.commune.name}.`
+        : `${out.totalRequirements} requisitos identificados para ${out.commune.name}. Paga $50.000 para desbloquear y auditar tu carpeta.`
+    );
   } catch (err) {
     showToast(err.message);
   } finally {
@@ -2828,7 +3150,7 @@ async function handleCarpetaDocUpload(reqId, ev) {
     });
     const res = await fetch('/api/patent-folder/audit-document', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: apiHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
         requirementId: reqId,
         communeId: carpetaState.communeId,
@@ -2836,7 +3158,8 @@ async function handleCarpetaDocUpload(reqId, ev) {
         mimeType: file.type,
         contentBase64,
         requirements: carpetaState.folderData.requirements,
-        uploadedByReq: carpetaState.uploadedByReq
+        uploadedByReq: carpetaState.uploadedByReq,
+        paidOrderId: carpetaState.lastOrder?.id || null
       })
     });
     const out = await res.json();
@@ -3033,7 +3356,26 @@ function renderCarpetaPatentePage() {
 
     ${
       fd
-        ? `
+        ? fd.unlocked === false
+          ? renderPaywallDeliveryBox({
+              title: `Carpeta de ${fd.patentType.name} — ${fd.commune.name} (${fd.totalRequirements} requisitos detectados)`,
+              priceFormatted: '$50.000',
+              serviceId: 'carpeta_patente_50k',
+              message: fd.paywallMessage,
+              timeline: fd.timeline,
+              extraTimeline: fd.municipalPatentTimeline
+                ? `Plazo municipal estimado de la patente una vez completa tu carpeta: ${fd.municipalPatentTimeline.daysLabel} (${fd.municipalPatentTimeline.legalRef}).`
+                : '',
+              summaryLine: `Incluye la lista 1 a 1 verificada con fuentes oficiales, auditoría de los archivos que subas y dictamen de calificación. (La evaluación del domicilio son $50.000 aparte).`,
+              order: carpetaState.lastOrder,
+              onPayClick: 'contractCarpeta50kService()',
+              intakeFieldsHtml: `
+                <div class="grid-2" style="gap:10px;margin:12px 0">
+                  <label class="field" style="margin:0"><span class="field-label" style="color:rgba(255,255,255,0.75)">Tu nombre completo</span><input class="input" type="text" placeholder="Ej: Marcelo Sepúlveda" value="${escapeHtml(carpetaState.applicantName)}" oninput="carpetaState.applicantName=this.value" /></label>
+                  <label class="field" style="margin:0"><span class="field-label" style="color:rgba(255,255,255,0.75)">Correo para recibir tu informe</span><input class="input" type="email" placeholder="tu@correo.cl" value="${escapeHtml(carpetaState.applicantEmail)}" oninput="carpetaState.applicantEmail=this.value" /></label>
+                </div>`
+            })
+          : `
       <!-- PANEL EN VIVO DE CALIFICACIÓN Y AVANCE DE LA CARPETA -->
       <div class="card-lg" style="margin-bottom:20px;border-color:${qual?.overallCode === 'NO_CALIFICA' ? '#fda4af' : qual?.overallCode === 'CALIFICA_LISTA' ? '#6ee7b7' : 'rgba(37,99,235,0.32)'}">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:14px;margin-bottom:14px">

@@ -259,6 +259,15 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell>
     if (mounted) setState(() {});
   }
 
+  Map<String, String> _authHeaders({bool json = false}) {
+    return {
+      if (json) 'Content-Type': 'application/json',
+      if (_authToken != null && _authToken!.isNotEmpty) 'Authorization': 'Bearer $_authToken',
+    };
+  }
+
+  bool get _isAdminFree => _user?['unlimitedFreeAccess'] == true || _user?['role'] == 'admin';
+
   String get _scopeKey => _user != null ? '_${_user!['id']}' : '_guest';
 
   Future<void> _loadScopedData() async {
@@ -608,12 +617,20 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell>
       final res = await http
           .post(
             Uri.parse('$_resolvedApi/api/evaluations'),
-            headers: {'Content-Type': 'application/json'},
+            headers: _authHeaders(json: true),
             body: jsonEncode(payload),
           )
           .timeout(const Duration(seconds: 5));
       if (res.statusCode == 201) {
         final j = jsonDecode(res.body) as Map<String, dynamic>;
+        if (j['unlocked'] == false) {
+          setState(() => _evaluating = false);
+          final tl = j['timeline'] as Map<String, dynamic>?;
+          _toast(
+            'Evaluación lista (${tl?['daysLabel'] ?? '7 a 10 días hábiles'}). Paga \$50.000 para desbloquear tu informe verificado.',
+          );
+          return;
+        }
         passport = Map<String, dynamic>.from(j['passport'] as Map);
       }
     } catch (_) {}
@@ -2504,7 +2521,7 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell>
                       final r = await http
                           .post(
                             Uri.parse('$_resolvedApi/api/emprende/proposal'),
-                            headers: {'Content-Type': 'application/json'},
+                            headers: _authHeaders(json: true),
                             body: jsonEncode({
                               'businessIdea': _empIdeaCtrl.text.trim(),
                               'worksFromHome': _empWorksHome,
@@ -2514,10 +2531,15 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell>
                           .timeout(const Duration(seconds: 8));
                       final j = jsonDecode(r.body) as Map<String, dynamic>;
                       if (j['ok'] == true) {
-                        setState(() {
-                          _empProposal = j;
-                          _empAccepted = false;
-                        });
+                        if (j['unlocked'] == false) {
+                          final tl = j['timeline'] as Map<String, dynamic>?;
+                          _toast('Propuesta SII lista (${tl?['daysLabel'] ?? '1 a 3 días hábiles'}). Paga \$100.000 para desbloquearla.');
+                        } else {
+                          setState(() {
+                            _empProposal = j;
+                            _empAccepted = false;
+                          });
+                        }
                       }
                     } catch (_) {
                       _toast('No se pudo conectar para generar la propuesta.');
@@ -2721,7 +2743,7 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell>
                             final r = await http
                                 .post(
                                   Uri.parse('$_resolvedApi/api/patent-folder/requirements'),
-                                  headers: {'Content-Type': 'application/json'},
+                                  headers: _authHeaders(json: true),
                                   body: jsonEncode({
                                     'communeId': _carpetaCommuneId,
                                     'address': _carpetaAddrCtrl.text.trim(),
@@ -2732,7 +2754,16 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell>
                                 )
                                 .timeout(const Duration(seconds: 8));
                             final j = jsonDecode(r.body) as Map<String, dynamic>;
-                            if (j['ok'] == true) setState(() => _carpetaData = j);
+                            if (j['ok'] == true) {
+                              if (j['unlocked'] == false) {
+                                final tl = j['timeline'] as Map<String, dynamic>?;
+                                _toast(
+                                  '${j['totalRequirements']} requisitos detectados (${tl?['daysLabel'] ?? '1 a 2 días hábiles'}). Paga \$50.000 para desbloquear la lista completa.',
+                                );
+                              } else {
+                                setState(() => _carpetaData = j);
+                              }
+                            }
                           } catch (_) {
                             _toast('No se pudo cargar la carpeta ahora.');
                           } finally {

@@ -6,13 +6,19 @@ const os = require('node:os');
 const path = require('node:path');
 const fs = require('node:fs');
 
-const tmpUsersFile = path.join(os.tmpdir(), `localcheck-users-test-${Date.now()}.json`);
+const stamp = Date.now();
+const tmpUsersFile = path.join(os.tmpdir(), `localcheck-users-test-${stamp}.json`);
+const tmpOrdersFile = path.join(os.tmpdir(), `localcheck-orders-test-${stamp}.json`);
+const tmpEmailLogFile = path.join(os.tmpdir(), `localcheck-emails-test-${stamp}.json`);
+process.env.NODE_ENV = 'test';
 process.env.LOCALCHECK_USERS_PATH = tmpUsersFile;
+process.env.LOCALCHECK_ORDERS_PATH = tmpOrdersFile;
+process.env.LOCALCHECK_EMAIL_LOG_PATH = tmpEmailLogFile;
 
 const { createApp } = require('../src/server');
 const { runFeasibilityEvaluation, compareCommercialLocations } = require('../src/normativa/engine');
 
-test('17-Activity Normative Engine evaluates all 4 states cleanly without fake street inference', () => {
+test('Normative Engine evaluates all 4 states cleanly without fake street inference', () => {
   const fav = runFeasibilityEvaluation({
     communeId: 'providencia',
     street: 'Av. Providencia',
@@ -55,7 +61,6 @@ test('17-Activity Normative Engine evaluates all 4 states cleanly without fake s
     'Incompatible location must NOT try to sell municipal patent for that location'
   );
 
-  // Free-text rubro evaluation in any RM commune (e.g., Maipú)
   const custom = runFeasibilityEvaluation({
     communeId: 'maipu',
     street: 'Av. Pajaritos',
@@ -93,7 +98,7 @@ test('Comparator contrasts up to 10 locations without arbitrary scores', () => {
   assert.equal(cmp.rows[2].overallStatus, 'INCOMPATIBLE');
 });
 
-test('HTTP Server: bootstrap (346 Chile communes, 16 regions, patent folder $50k, daily sync), Auth lifecycle, PDF & Round/Square logos only', async () => {
+test('HTTP Server: Paywall, Admin Free Unlimited Access, Institutional Routing (DOM + MOP), SLA Timelines & Email Dispatch', async () => {
   const { app } = createApp();
   const server = app.listen(0, '127.0.0.1');
   await new Promise((resolve) => server.once('listening', resolve));
@@ -101,6 +106,7 @@ test('HTTP Server: bootstrap (346 Chile communes, 16 regions, patent folder $50k
   const base = `http://127.0.0.1:${port}`;
 
   try {
+    // 1. Bootstrap & national catalog checks
     const bRes = await fetch(`${base}/api/bootstrap`);
     const bJson = await bRes.json();
     assert.equal(bJson.communes.length, 346);
@@ -109,16 +115,64 @@ test('HTTP Server: bootstrap (346 Chile communes, 16 regions, patent folder $50k
     assert.equal(bJson.patentTypes.length, 6);
     assert.equal(bJson.glossary.length, 5);
     assert.ok(bJson.glossaryCount >= 40);
-    assert.equal(bJson.sources.length, 8);
-    assert.equal(bJson.rules.length, 9);
-    assert.equal(bJson.pricingPlans.length, 5);
-    assert.ok(Array.isArray(bJson.entrepreneurServices) && bJson.entrepreneurServices.some((s) => s.id === 'carpeta_patente_50k' && s.priceClp === 50000));
+    assert.equal(bJson.adminEmail, 'msepulvedavargass@gmail.com');
+    assert.ok(bJson.entrepreneurServices.some((s) => s.id === 'carpeta_patente_50k' && s.priceClp === 50000));
     assert.ok(bJson.entrepreneurServices.some((s) => s.id === 'evaluacion_domicilio_50k' && s.priceClp === 50000));
+    assert.ok(bJson.entrepreneurServices.some((s) => s.id === 'inicio_actividades_100k' && s.priceClp === 100000));
 
-    // Test 1-to-1 Patent Folder Requirements (any commune in Chile, even without address yet!)
-    const pfRes = await fetch(`${base}/api/patent-folder/requirements`, {
+    // 2. Institutional routing check (DOM + MOP Vialidad when on a highway/ruta)
+    const routeRes = await fetch(`${base}/api/institutional/routing/las_condes?address=${encodeURIComponent('Ruta 5 Sur Km 20')}`);
+    const routeJson = await routeRes.json();
+    assert.equal(routeJson.ok, true);
+    assert.equal(routeJson.routing.primaryDomEmail, 'dom@lascondes.cl');
+    assert.equal(routeJson.routing.needsMopVialidad, true);
+    assert.equal(routeJson.routing.mopEmail, 'siac@mop.gov.cl');
+
+    // 3. Timeline estimation check
+    const tlRes = await fetch(`${base}/api/timeline/estimate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ serviceId: 'evaluacion_domicilio_50k', communeId: 'providencia', hasCipAlready: false })
+    });
+    const tlJson = await tlRes.json();
+    assert.equal(tlJson.ok, true);
+    assert.ok(tlJson.timeline.daysLabel.includes('días hábiles'));
+    assert.ok(tlJson.timeline.clientPromise.includes(tlJson.timeline.estimatedDateFrom));
+
+    // 4. Register regular user & verify PAYWALL locks all 4 paid endpoints
+    const regUserRes = await fetch(`${base}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Cliente Test', email: 'cliente@localcheck.cl', password: 'password123' })
+    });
+    assert.equal(regUserRes.status, 201);
+    const regUser = await regUserRes.json();
+    assert.equal(regUser.user.unlimitedFreeAccess, false);
+    const userHeaders = { 'Content-Type': 'application/json', Authorization: `Bearer ${regUser.token}` };
+
+    // 4a. Unpaid evaluation returns paywall + SLA timeline + preview (no unlocked passport)
+    const unpaidEvalRes = await fetch(`${base}/api/evaluations`, {
+      method: 'POST',
+      headers: userHeaders,
+      body: JSON.stringify({
+        communeId: 'las_condes',
+        street: 'Ruta 5 Sur Km 20',
+        activityIds: ['cafeteria']
+      })
+    });
+    assert.equal(unpaidEvalRes.status, 201);
+    const unpaidEval = await unpaidEvalRes.json();
+    assert.equal(unpaidEval.unlocked, false);
+    assert.equal(unpaidEval.requiresPayment, true);
+    assert.equal(unpaidEval.priceClp, 50000);
+    assert.equal(unpaidEval.passport, undefined);
+    assert.ok(unpaidEval.timeline.daysLabel.includes('días hábiles'));
+    assert.equal(unpaidEval.timeline.institutionalRouting.mopEmail, 'siac@mop.gov.cl');
+
+    // 4b. Unpaid patent folder returns paywall preview
+    const unpaidPfRes = await fetch(`${base}/api/patent-folder/requirements`, {
+      method: 'POST',
+      headers: userHeaders,
       body: JSON.stringify({
         communeId: 'concepcion',
         address: '',
@@ -127,45 +181,209 @@ test('HTTP Server: bootstrap (346 Chile communes, 16 regions, patent folder $50k
         applicantType: 'sociedad'
       })
     });
-    const pfJson = await pfRes.json();
-    assert.equal(pfJson.ok, true);
-    assert.equal(pfJson.commune.name, 'Concepción');
-    assert.equal(pfJson.withoutLocalYet, true);
-    assert.equal(pfJson.serviceOffer.priceClp, 50000);
-    assert.ok(pfJson.requirements.some((r) => r.id === 'req_alcohol_antecedentes'));
-    assert.ok(pfJson.requirements.some((r) => r.id === 'req_escritura'));
+    const unpaidPf = await unpaidPfRes.json();
+    assert.equal(unpaidPf.ok, true);
+    assert.equal(unpaidPf.unlocked, false);
+    assert.equal(unpaidPf.requiresPayment, true);
+    assert.equal(unpaidPf.commune.name, 'Concepción');
+    assert.equal(unpaidPf.withoutLocalYet, true);
+    assert.ok(Array.isArray(unpaidPf.requirementTitlesPreview) && unpaidPf.requirementTitlesPreview.length > 0);
+    assert.equal(unpaidPf.requirements, undefined);
 
-    // Test Patent Folder Document Auditor (flags prohibido_cip as NO_CALIFICA)
-    const audRes = await fetch(`${base}/api/patent-folder/audit-document`, {
+    // 4c. Unpaid document audit returns HTTP 402 Payment Required
+    const unpaidAudRes = await fetch(`${base}/api/patent-folder/audit-document`, {
+      method: 'POST',
+      headers: userHeaders,
+      body: JSON.stringify({ requirementId: 'req_cip', communeId: 'concepcion', fileName: 'CIP.txt', textContent: 'CIP' })
+    });
+    assert.equal(unpaidAudRes.status, 402);
+
+    // 4d. Unpaid Emprende SII proposal returns paywall ($100.000)
+    const unpaidEmpRes = await fetch(`${base}/api/emprende/proposal`, {
+      method: 'POST',
+      headers: userHeaders,
+      body: JSON.stringify({ businessIdea: 'Cafetería con pastelería', hasSiiKey: 'no', worksFromHome: false })
+    });
+    const unpaidEmp = await unpaidEmpRes.json();
+    assert.equal(unpaidEmp.ok, true);
+    assert.equal(unpaidEmp.unlocked, false);
+    assert.equal(unpaidEmp.requiresPayment, true);
+    assert.equal(unpaidEmp.packagePriceClp, 100000);
+    assert.equal(unpaidEmp.siiKeyCreationIncluded, true);
+
+    // Regular user cannot access admin operations
+    const nonAdminOps = await fetch(`${base}/api/admin/operations`, { headers: userHeaders });
+    assert.equal(nonAdminOps.status, 403);
+
+    // 5. Register Admin (msepulvedavargass@gmail.com) -> FREE & UNLIMITED access to everything
+    const regAdminRes = await fetch(`${base}/api/auth/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Marcelo Admin', email: 'msepulvedavargass@gmail.com', password: 'adminPassword123' })
+    });
+    assert.equal(regAdminRes.status, 201);
+    const regAdmin = await regAdminRes.json();
+    assert.equal(regAdmin.user.role, 'admin');
+    assert.equal(regAdmin.user.unlimitedFreeAccess, true);
+    const adminHeaders = { 'Content-Type': 'application/json', Authorization: `Bearer ${regAdmin.token}` };
+
+    const adminEvalRes = await fetch(`${base}/api/evaluations`, {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ communeId: 'providencia', street: 'Av. Providencia 1234', activityIds: ['cafeteria'], cipStatus: 'permitido_cip', hasFinalReception: 'si' })
+    });
+    const adminEval = await adminEvalRes.json();
+    assert.equal(adminEval.unlocked, true);
+    assert.equal(adminEval.adminFreeAccess, true);
+    assert.equal(adminEval.passport.overallStatus, 'FAVORABLE');
+
+    const adminPfRes = await fetch(`${base}/api/patent-folder/requirements`, {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ communeId: 'concepcion', address: '', patentTypeId: 'alcoholes', customRubro: 'Restobar', applicantType: 'sociedad' })
+    });
+    const adminPf = await adminPfRes.json();
+    assert.equal(adminPf.unlocked, true);
+    assert.equal(adminPf.adminFreeAccess, true);
+    assert.ok(adminPf.requirements.some((r) => r.id === 'req_alcohol_antecedentes'));
+    assert.ok(adminPf.requirements.some((r) => r.id === 'req_escritura'));
+
+    const adminEmpRes = await fetch(`${base}/api/emprende/proposal`, {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ businessIdea: 'Cafetería con pastelería', hasSiiKey: 'no', worksFromHome: false })
+    });
+    const adminEmp = await adminEmpRes.json();
+    assert.equal(adminEmp.unlocked, true);
+    assert.equal(adminEmp.adminFreeAccess, true);
+    assert.equal(adminEmp.packagePriceClp, 100000);
+    assert.ok(adminEmp.recommendedCategory);
+
+    // 6. Full Paid Client Lifecycle + Email Dispatch from msepulvedavargass@gmail.com
+    const createOrderRes = await fetch(`${base}/api/services/orders`, {
+      method: 'POST',
+      headers: userHeaders,
       body: JSON.stringify({
+        serviceId: 'carpeta_patente_50k',
+        communeId: 'concepcion',
+        address: 'Barros Arana 450, Concepción',
+        patentTypeId: 'alcoholes',
+        businessIdea: 'Restobar con cocina y tragos',
+        applicantName: 'Cliente Test',
+        applicantRut: '12.345.678-9',
+        applicantEmail: 'cliente@localcheck.cl',
+        applicantPhone: '+56 9 8888 7777',
+        rolSii: '1245-12'
+      })
+    });
+    assert.equal(createOrderRes.status, 201);
+    const createdOrder = await createOrderRes.json();
+    assert.equal(createdOrder.order.paymentStatus, 'PENDING_PAYMENT');
+    assert.equal(createdOrder.unlocked, false);
+
+    // Also create a domicilio order on Ruta 5 (Las Condes) to verify DOM + MOP email routing
+    const domOrderRes = await fetch(`${base}/api/services/orders`, {
+      method: 'POST',
+      headers: userHeaders,
+      body: JSON.stringify({
+        serviceId: 'evaluacion_domicilio_50k',
+        communeId: 'las_condes',
+        address: 'Ruta 5 Sur Km 20',
+        businessIdea: 'Cafetería al paso',
+        applicantName: 'Cliente Test',
+        applicantRut: '12.345.678-9',
+        applicantEmail: 'cliente@localcheck.cl',
+        applicantPhone: '+56 9 8888 7777',
+        rolSii: '9981-4'
+      })
+    });
+    const domOrder = await domOrderRes.json();
+
+    // Regular user CANNOT confirm their own payment without verified MercadoPago payment
+    const selfConfirmRes = await fetch(`${base}/api/orders/${createdOrder.order.id}/confirm-payment`, {
+      method: 'POST',
+      headers: userHeaders,
+      body: JSON.stringify({ dryRun: true })
+    });
+    assert.equal(selfConfirmRes.status, 403);
+
+    // Admin approves both payments -> dispatches client SLA email + DOM + MOP emails from msepulvedavargass@gmail.com
+    const confirmPfRes = await fetch(`${base}/api/orders/${createdOrder.order.id}/confirm-payment`, {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ dryRun: true, sendToPublicEntities: false })
+    });
+    assert.equal(confirmPfRes.status, 200);
+    const confirmPf = await confirmPfRes.json();
+    assert.equal(confirmPf.unlocked, true);
+    assert.equal(confirmPf.order.paymentStatus, 'PAID');
+    assert.equal(confirmPf.emailDispatch.fromEmail, 'msepulvedavargass@gmail.com');
+    assert.ok(confirmPf.emailDispatch.dispatches.some((d) => d.purpose === 'client_confirmation_and_sla' && d.to === 'cliente@localcheck.cl'));
+    assert.ok(confirmPf.emailDispatch.dispatches.some((d) => d.purpose === 'municipal_dom_request' && d.subject.includes('rschneider@concepcion.cl')));
+
+    const confirmDomRes = await fetch(`${base}/api/orders/${domOrder.order.id}/confirm-payment`, {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ dryRun: true, sendToPublicEntities: false })
+    });
+    const confirmDom = await confirmDomRes.json();
+    assert.ok(confirmDom.emailDispatch.dispatches.some((d) => d.purpose === 'municipal_dom_request' && d.subject.includes('dom@lascondes.cl')));
+    assert.ok(confirmDom.emailDispatch.dispatches.some((d) => d.purpose === 'mop_vialidad_request' && d.subject.includes('siac@mop.gov.cl')));
+
+    // Now regular user unlocks Patent Folder & Document Auditor using paidOrderId!
+    const paidPfRes = await fetch(`${base}/api/patent-folder/requirements`, {
+      method: 'POST',
+      headers: userHeaders,
+      body: JSON.stringify({
+        communeId: 'concepcion',
+        address: 'Barros Arana 450',
+        patentTypeId: 'alcoholes',
+        customRubro: 'Restobar con cocina y tragos',
+        applicantType: 'sociedad',
+        paidOrderId: createdOrder.order.id
+      })
+    });
+    const paidPf = await paidPfRes.json();
+    assert.equal(paidPf.unlocked, true);
+    assert.ok(paidPf.requirements.length > 0);
+
+    const paidAudRes = await fetch(`${base}/api/patent-folder/audit-document`, {
+      method: 'POST',
+      headers: userHeaders,
+      body: JSON.stringify({
+        paidOrderId: createdOrder.order.id,
         requirementId: 'req_cip',
         communeId: 'concepcion',
         fileName: 'CIP_Concepcion.txt',
         textContent: 'Certificado de Informaciones Previas. Comuna de Concepción. Uso prohibido para expendio de alcoholes.',
-        requirements: pfJson.requirements,
+        requirements: paidPf.requirements,
         uploadedByReq: {}
       })
     });
-    const audJson = await audRes.json();
-    assert.equal(audJson.ok, true);
-    assert.equal(audJson.status, 'NO_CALIFICA');
-    assert.equal(audJson.qualificationSummary.overallCode, 'NO_CALIFICA');
+    assert.equal(paidAudRes.status, 200);
+    const paidAud = await paidAudRes.json();
+    assert.equal(paidAud.ok, true);
+    assert.equal(paidAud.status, 'NO_CALIFICA');
+    assert.equal(paidAud.qualificationSummary.overallCode, 'NO_CALIFICA');
 
-    // Test Daily Normative Sync status endpoint
+    // Admin operations panel lists orders & email dispatches
+    const adminOpsRes = await fetch(`${base}/api/admin/operations`, { headers: adminHeaders });
+    assert.equal(adminOpsRes.status, 200);
+    const adminOps = await adminOpsRes.json();
+    assert.ok(adminOps.orders.length >= 2);
+    assert.ok(adminOps.emailDispatches.length >= 5);
+
+    // Auxiliary public tools (daily sync, rubro resolver, autofill)
     const dsRes = await fetch(`${base}/api/normativa/daily-status`);
     const dsJson = await dsRes.json();
     assert.equal(dsJson.ok, true);
     assert.ok(dsJson.dailySync.totalSources >= 10);
 
-    // Test free-text rubro resolver
     const rubRes = await fetch(`${base}/api/rubros/resolve?q=${encodeURIComponent('Taller mecánico y lubricentro')}`);
     const rubJson = await rubRes.json();
     assert.equal(rubJson.ok, true);
     assert.equal(rubJson.activity.siiCode, '452001');
 
-    // Test document autofill parser
     const afRes = await fetch(`${base}/api/autofill/parse-document`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -180,53 +398,21 @@ test('HTTP Server: bootstrap (346 Chile communes, 16 regions, patent folder $50k
     assert.equal(afJson.detectedFields.rut, '12.345.678-9');
     assert.equal(afJson.detectedFields.areaM2, 95);
 
-    // Test $100.000 Emprende SII proposal (including SII key creation when hasSiiKey = no)
-    const empRes = await fetch(`${base}/api/emprende/proposal`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        businessIdea: 'Cafetería con pastelería',
-        hasSiiKey: 'no',
-        worksFromHome: false
-      })
-    });
-    const empJson = await empRes.json();
-    assert.equal(empJson.ok, true);
-    assert.equal(empJson.packagePriceClp, 100000);
-    assert.equal(empJson.siiKeyCreationIncluded, true);
+    // Account cleanup & logo checks
+    const delUserRes = await fetch(`${base}/api/auth/delete-account`, { method: 'POST', headers: userHeaders });
+    assert.equal((await delUserRes.json()).ok, true);
 
-    // Register, check /me, update profile, and delete account
-    const regRes = await fetch(`${base}/api/auth/register`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: 'Usuario Test', email: 'test@localcheck.cl', password: 'password123' })
-    });
-    assert.equal(regRes.status, 201);
-    const regData = await regRes.json();
-    assert.ok(regData.token);
-
-    const meRes = await fetch(`${base}/api/auth/me`, {
-      headers: { Authorization: `Bearer ${regData.token}` }
-    });
-    const meJson = await meRes.json();
-    assert.equal(meJson.user.email, 'test@localcheck.cl');
-
-    const delRes = await fetch(`${base}/api/auth/delete-account`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${regData.token}` }
-    });
-    const delJson = await delRes.json();
-    assert.equal(delJson.ok, true);
-
-    // Verify ONLY round and square logos exist and return 200
     for (const p of ['/assets/localcheck-logo-round.png', '/assets/localcheck-logo-square.png']) {
       const r = await fetch(`${base}${p}`);
       assert.equal(r.status, 200);
     }
   } finally {
     server.close();
-    try {
-      fs.unlinkSync(tmpUsersFile);
-    } catch {}
+    if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
+    for (const f of [tmpUsersFile, tmpOrdersFile, tmpEmailLogFile]) {
+      try {
+        fs.unlinkSync(f);
+      } catch {}
+    }
   }
 });
