@@ -1,5 +1,6 @@
 node_modules/
 data/*.runtime.json
+data/patent-uploads/
 .env
 mobile_flutter/android/local.properties
 mobile_flutter/android/key.properties

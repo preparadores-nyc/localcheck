@@ -1,4 +1,4 @@
-name: Build LOCALCHECK Native Flutter Apps (Play Store & App Store)
+name: Build LOCALCHECK Native Flutter Apps (Android & iOS)
 
 on:
   push:
@@ -8,9 +8,12 @@ on:
       - '.github/workflows/build-mobile.yml'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-android-playstore:
-    name: Build Android Play Store (.aab & .apk)
+    name: Build LocalCheck Android App (.apk & .aab)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -28,17 +31,36 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Install dependencies & test
+      - name: Install dependencies, generate launcher icon & test
         working-directory: mobile_flutter
         run: |
           flutter pub get
+          dart run flutter_launcher_icons
           flutter test
 
-      - name: Build Android App Bundle (.aab for Play Store) & Release APK
+      - name: Configure Android Release Keystore (if configured)
+        working-directory: mobile_flutter/android
+        env:
+          LOCALCHECK_KEYSTORE_BASE64: ${{ secrets.LOCALCHECK_KEYSTORE_BASE64 }}
+          LOCALCHECK_KEYSTORE_PASSWORD: ${{ secrets.LOCALCHECK_KEYSTORE_PASSWORD }}
+          LOCALCHECK_KEY_ALIAS: ${{ secrets.LOCALCHECK_KEY_ALIAS }}
+          LOCALCHECK_KEY_PASSWORD: ${{ secrets.LOCALCHECK_KEY_PASSWORD }}
+        run: |
+          if [ -n "$LOCALCHECK_KEYSTORE_BASE64" ] && [ -n "$LOCALCHECK_KEYSTORE_PASSWORD" ]; then
+            printf '%s' "$LOCALCHECK_KEYSTORE_BASE64" | tr -d '\r\n' | base64 -d > upload-keystore.jks
+            printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=upload-keystore.jks\n' \
+              "$LOCALCHECK_KEYSTORE_PASSWORD" "$LOCALCHECK_KEY_PASSWORD" "${LOCALCHECK_KEY_ALIAS:-upload}" > key.properties
+            echo "Release keystore configured cleanly."
+          else
+            echo "::warning::LOCALCHECK_KEYSTORE_BASE64 secret not set; falling back to debug signing."
+          fi
+
+      - name: Build Android App Bundle (.aab) & Release APK
         working-directory: mobile_flutter
         run: |
           flutter build appbundle --release
           flutter build apk --release
+          cp build/app/outputs/flutter-apk/app-release.apk LocalCheck-Android.apk
 
       - name: Upload Play Store AAB
         uses: actions/upload-artifact@v4
@@ -50,10 +72,23 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: LocalCheck-Android-Release-APK
-          path: mobile_flutter/build/app/outputs/flutter-apk/app-release.apk
+          path: mobile_flutter/LocalCheck-Android.apk
+
+      - name: Publish Public Latest APK Release for Web Download (/descargar-android)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: LOCALCHECK Android App (Latest)
+          body: "Última versión nativa de LOCALCHECK para Android generada automáticamente desde main (${{ github.sha }})."
+          draft: false
+          prerelease: false
+          make_latest: true
+          files: mobile_flutter/LocalCheck-Android.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   build-ios-appstore:
-    name: Build iPhone / iOS App Store (.ipa)
+    name: Build LocalCheck iOS App (.ipa unsigned)
     runs-on: macos-latest
     steps:
       - name: Checkout repository
@@ -65,17 +100,25 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Install dependencies & build iOS archive (.app / unsigned .ipa)
+      - name: Install dependencies, generate iOS icons & test
         working-directory: mobile_flutter
         run: |
           flutter pub get
+          dart run flutter_launcher_icons
+          flutter test
+
+      - name: Build iOS Release (no codesign) & Package .ipa for Sideloadly
+        working-directory: mobile_flutter
+        run: |
           flutter build ios --release --no-codesign
+          rm -rf build/ios/ipa
           mkdir -p build/ios/ipa/Payload
-          cp -R build/ios/iphoneos/Runner.app build/ios/ipa/Payload/LocalCheck.app
-          cd build/ios/ipa && zip -qry LocalCheck-iOS-AppStore-Unsigned.ipa Payload
+          cp -R build/ios/iphoneos/Runner.app build/ios/ipa/Payload/Runner.app
+          cd build/ios/ipa && zip -qry LocalCheck-iOS-Unsigned.ipa Payload
+          ls -lh LocalCheck-iOS-Unsigned.ipa
 
       - name: Upload iPhone iOS IPA
         uses: actions/upload-artifact@v4
         with:
-          name: LocalCheck-iOS-AppStore-IPA
-          path: mobile_flutter/build/ios/ipa/LocalCheck-iOS-AppStore-Unsigned.ipa
+          name: LocalCheck-iOS-Unsigned-IPA
+          path: mobile_flutter/build/ios/ipa/LocalCheck-iOS-Unsigned.ipa

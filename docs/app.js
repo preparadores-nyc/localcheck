@@ -114,6 +114,19 @@ let carpetaState = {
   customRubro: '',
   applicantType: 'persona_natural',
   occupancyType: 'arriendo',
+  questionnaire: {
+    hasLocal: 'si_arrendado',
+    propertyType: 'local_comercial',
+    applicantType: 'persona_natural',
+    hasSii: 'no',
+    hasRecepcion: 'no_se',
+    hasCip: 'no_tengo',
+    handlesFoodOrHealth: false,
+    nearSchoolOrHospital: 'no_se',
+    isInofensiva: 'si',
+    livesAtProperty: 'si',
+    hasProfessionalDegree: 'si'
+  },
   loading: false,
   folderData: null,
   uploadedByReq: {}, // reqId -> audit result
@@ -121,7 +134,16 @@ let carpetaState = {
   lastOrder: null,
   applicantName: '',
   applicantEmail: '',
+  applicantPhone: '',
   submitting: false
+};
+
+let myReportsState = {
+  loaded: false,
+  loading: false,
+  lookupEmail: '',
+  lookupCode: '',
+  reports: []
 };
 
 let glossaryState = {
@@ -620,319 +642,251 @@ function renderCurrentPanelPage() {
   }
 }
 
-/* B1: /panel — RESUMEN */
+/* B1: /panel — INICIO (PORTAL DIRECTO DE 2 OPCIONES + ESTILO EDITORIAL LIMPIO) */
 function renderResumenPage() {
-  const firstName = currentUser ? currentUser.name.split(' ')[0] : 'Visitante';
+  const firstName = currentUser ? currentUser.name.split(' ')[0] : 'Emprendedor';
   const totalEvaluations = userProperties.reduce((acc, p) => acc + (p.activityResults?.length || 1), 0);
   const totalProps = userProperties.length;
-  const pendingCount = userProperties.filter((p) => p.overallStatus === 'INSUFICIENTE' || p.overallStatus === 'CONDICIONADO').length;
-
-  const statusCounts = { FAVORABLE: 0, CONDICIONADO: 0, INCOMPATIBLE: 0, INSUFICIENTE: 0 };
-  userProperties.forEach((p) => {
-    statusCounts[p.overallStatus] = (statusCounts[p.overallStatus] || 0) + 1;
-  });
-
-  const months = ['jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
-  const currentMonthCount = totalEvaluations;
-  const barsSvg = months
-    .map((m, idx) => {
-      const val = idx === 5 ? currentMonthCount : 0;
-      const h = val > 0 ? Math.min(110, 28 + val * 18) : 6;
-      const x = 38 + idx * 82;
-      const y = 140 - h;
-      const fillTop = val > 0 ? 'url(#barGradActive)' : '#E4E4E7';
-      const fillSide = val > 0 ? '#1E3A8A' : '#D4D4D8';
-      const fillCap = val > 0 ? '#60A5FA' : '#F4F4F5';
-      return `
-        <g>
-          <polygon points="${x + 32},${y} ${x + 40},${y - 6} ${x + 40},${140 - 6} ${x + 32},140" fill="${fillSide}"></polygon>
-          <polygon points="${x},${y} ${x + 8},${y - 6} ${x + 40},${y - 6} ${x + 32},${y}" fill="${fillCap}"></polygon>
-          <rect x="${x}" y="${y}" width="32" height="${h}" rx="3" fill="${fillTop}"></rect>
-          <text x="${x + 18}" y="164" text-anchor="middle" fill="#71717A" font-size="10.5" font-family="JetBrains Mono, monospace">${m}</text>
-        </g>
-      `;
-    })
-    .join('');
-
-  const ringCircumference = 2 * Math.PI * 38;
-  const favPct = totalProps ? Math.round((statusCounts.FAVORABLE / totalProps) * 100) : 0;
-  const ringOffset = ringCircumference * (1 - favPct / 100);
-  const distHtml =
-    totalProps === 0
-      ? `
-        <div style="display:flex;align-items:center;gap:18px;padding:18px 4px">
-          <svg width="92" height="92" viewBox="0 0 92 92" style="flex-shrink:0">
-            <circle cx="46" cy="46" r="38" fill="none" stroke="#F4F4F5" stroke-width="8"/>
-            <circle cx="46" cy="46" r="38" fill="none" stroke="#2563EB" stroke-opacity="0.28" stroke-width="8" stroke-dasharray="14 8"/>
-            <text x="46" y="49" text-anchor="middle" fill="#18181B" font-family="JetBrains Mono, monospace" font-size="13" font-weight="600">0</text>
-          </svg>
-          <div style="font-size:12.5px;color:var(--graphite-500);line-height:1.5">
-            <strong style="display:block;color:var(--graphite-900);margin-bottom:3px">Listo para diagnosticar</strong>
-            Tus evaluaciones se clasificarán automáticamente en Favorable, Condicionado, Incompatible o Insuficiente.
-          </div>
-        </div>`
-      : `
-        <div style="display:flex;align-items:center;gap:16px;margin-bottom:14px">
-          <svg width="86" height="86" viewBox="0 0 92 92" style="flex-shrink:0;transform:rotate(-90deg)">
-            <circle cx="46" cy="46" r="38" fill="none" stroke="#F4F4F5" stroke-width="8"/>
-            <circle cx="46" cy="46" r="38" fill="none" stroke="#10B981" stroke-width="8" stroke-linecap="round" stroke-dasharray="${ringCircumference.toFixed(1)}" stroke-dashoffset="${ringOffset.toFixed(1)}"/>
-          </svg>
-          <div>
-            <div style="font-family:var(--font-heading);font-size:22px;font-weight:400;line-height:1">${favPct}%</div>
-            <div style="font-size:11.5px;color:var(--graphite-500);margin-top:3px">Favorables sobre ${totalProps} inmuebles</div>
-          </div>
-        </div>` +
-        [
-          ['Favorable', statusCounts.FAVORABLE, '#10B981'],
-          ['Condicionado', statusCounts.CONDICIONADO, '#F59E0B'],
-          ['Información insuficiente', statusCounts.INSUFICIENTE, '#2563EB'],
-          ['Incompatibilidad', statusCounts.INCOMPATIBLE, '#E11D48']
-        ]
-          .map(([lbl, cnt, col]) => {
-            const pct = Math.round((cnt / Math.max(1, totalProps)) * 100);
-            return `
-              <div style="margin-bottom:10px">
-                <div style="display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:4px">
-                  <span>${lbl}</span><span style="color:var(--graphite-500)">${cnt} (${pct}%)</span>
-                </div>
-                <div style="height:6px;background:var(--secondary);border-radius:999px;overflow:hidden">
-                  <div style="height:100%;width:${pct}%;background:${col};border-radius:999px;transition:width 0.5s ease"></div>
-                </div>
-              </div>`;
-          })
-          .join('');
-
-  const recentListHtml =
-    totalProps === 0
-      ? `
-      <div style="padding:44px 20px;text-align:center">
-        <div style="font-size:18px;color:var(--graphite-400)">✦</div>
-        <div style="font-family:var(--font-heading);font-size:14.5px;font-weight:500;margin:8px 0 4px">Aún no has realizado evaluaciones.</div>
-        <div style="font-size:12px;color:var(--graphite-500);margin-bottom:16px">Inicia el asistente de 6 etapas para crear tu primer expediente.</div>
-        <button type="button" class="btn btn-primary" onclick="startFreshWizard()">Crear la primera →</button>
-      </div>`
-      : userProperties
-          .slice(0, 4)
-          .map(
-            (p) => `
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 20px;border-bottom:1px solid var(--border);cursor:pointer" onclick="openEvaluationDetail('${escapeHtml(p.id)}')">
-            <div>
-              <div style="font-weight:500;font-size:13px">${escapeHtml(p.activityResults?.[0]?.activityName || 'Evaluación')}</div>
-              <div style="font-size:11.5px;color:var(--graphite-500)">${escapeHtml(p.property.address)}, ${escapeHtml(p.property.communeName)}</div>
-            </div>
-            ${statusPillHtml(p.overallStatus, p.overallStatusShort)}
-          </div>`
-          )
-          .join('');
-
-  const recentPropsHtml =
-    totalProps === 0
-      ? `<div style="padding:26px 20px;text-align:center;font-size:12.5px;color:var(--graphite-500)">Sin propiedades registradas.</div>`
-      : userProperties
-          .slice(0, 3)
-          .map(
-            (p) => `
-          <div style="display:flex;justify-content:space-between;align-items:center;padding:11px 20px;border-bottom:1px solid var(--border);cursor:pointer" onclick="openPropertyDetail('${escapeHtml(p.id)}')">
-            <div style="font-size:12.5px"><strong>${escapeHtml(p.property.address)}</strong><span style="color:var(--graphite-500)"> · ${escapeHtml(p.property.communeName)}</span></div>
-            <span style="font-family:var(--font-mono);font-size:10px;color:var(--graphite-500)">${escapeHtml(p.brokerCode)}</span>
-          </div>`
-          )
-          .join('');
+  const readyReports = (myReportsState.reports || []).filter((r) => r.finalReport?.status === 'LISTO').length;
+  if (!myReportsState.loaded && currentUser && authToken) {
+    setTimeout(() => loadMyInAppReports(), 60);
+  }
 
   return `
     <div class="page-header">
       <div>
-        <div class="eyebrow">INICIO · TU VIAJE EN PIRÁMIDE</div>
-        <h1 class="h-panel">Hola, ${escapeHtml(firstName)}.</h1>
-        <p class="page-header-desc">Avanza escalón por escalón desde evaluar tu local hasta armar tu carpeta de patente, iniciar actividades en el SII y abrir legalmente en cualquiera de las 346 comunas de Chile.</p>
+        <div class="eyebrow" style="color:var(--cobalt)">INICIO · 346 COMUNAS DE CHILE</div>
+        <h1 class="h-panel">Hola, ${escapeHtml(firstName)}. ¿Qué necesitas resolver hoy?</h1>
+        <p class="page-header-desc">Elige tu camino principal y te llevamos de inmediato. Todo lo demás (Inicio SII, Comparador, Planes y Glosario) está ordenado en su sección del menú lateral.</p>
       </div>
-      <button type="button" class="btn btn-primary" onclick="startFreshWizard()">+ Evaluar un local</button>
     </div>
 
-    <!-- PIRÁMIDE INTERACTIVA DE 4 ESCALONES (DE MENOR A MAYOR) -->
-    <div class="card-lg" style="margin-bottom:20px;background:var(--muted)">
-      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:6px">
+    <!-- 2 OPCIONES PRINCIPALES DIRECTAS CON EFECTO 3D SUAVE -->
+    <div class="portal-choice-grid" style="margin-top:0;margin-bottom:28px">
+      <button type="button" class="portal-choice-3d tilt-3d" onclick="startFreshWizard()">
         <div>
-          <div class="eyebrow" style="color:var(--cobalt)">RUTA GUIADA EN PIRÁMIDE</div>
-          <strong style="font-family:var(--font-heading);font-size:16.5px">Elige tu escalón actual y sube paso a paso</strong>
+          <div class="portal-3d-badge">
+            <span class="portal-3d-cube">📍</span>
+            <span class="eyebrow" style="color:var(--cobalt)">OPCIÓN 1 · FACTIBILIDAD DE DIRECCIÓN</span>
+          </div>
+          <h2 style="font-family:var(--font-heading);font-size:21px;font-weight:600;margin:14px 0 6px;color:var(--graphite-900)">Revisar una dirección</h2>
+          <p style="font-size:13.5px;color:var(--graphite-600);margin:0">
+            Ingresa de inmediato la dirección y comuna de tu local. Revisamos factibilidad, plazo estimado de respuesta y cuando tengamos el informe verificado lo verás aquí en la app.
+          </p>
         </div>
-        <span class="status-pill st-FAVORABLE">346 comunas · Fuentes verificadas a diario</span>
+        <div style="display:flex;align-items:center;justify-content:space-between;padding-top:12px;border-top:1px solid #e2e8f0">
+          <span style="font-size:12px;color:var(--graphite-500)">Evaluación verificada · $50.000</span>
+          <span class="btn btn-primary" style="height:34px;padding:0 14px">Ingresar dirección →</span>
+        </div>
+      </button>
+
+      <button type="button" class="portal-choice-3d accent-emerald tilt-3d" onclick="openWorkspace('carpeta')">
+        <div>
+          <div class="portal-3d-badge">
+            <span class="portal-3d-cube">📋</span>
+            <span class="eyebrow" style="color:#047857">OPCIÓN 2 · ASESORÍA DE PATENTE</span>
+          </div>
+          <h2 style="font-family:var(--font-heading);font-size:21px;font-weight:600;margin:14px 0 6px;color:var(--graphite-900)">Asesoría para una patente</h2>
+          <p style="font-size:13.5px;color:var(--graphite-600);margin:0">
+            Elige la patente que necesitas y tu comuna, responde un cuestionario simple para saber si es factible y activa el checklist IA que revisa tus PDFs y fotos en vivo.
+          </p>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;padding-top:12px;border-top:1px solid #d1fae5">
+          <span style="font-size:12px;color:var(--graphite-500)">Cuestionario + Checklist IA · $50.000</span>
+          <span class="btn btn-primary" style="height:34px;padding:0 14px">Elegir patente →</span>
+        </div>
+      </button>
+    </div>
+
+    <!-- RESUMEN EDITORIAL LIMPIO (SIN EXCESO DE CUADROS FLOTANTES) -->
+    <div class="lc-section-flat">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:14px">
+        <div>
+          <div class="eyebrow">TU ACTIVIDAD RECIENTE</div>
+          <strong style="font-family:var(--font-heading);font-size:17px">Estado de tus informes y solicitudes</strong>
+        </div>
+        <button type="button" class="btn btn-outline" onclick="openWorkspace('informes')">Ver todos mis informes →</button>
       </div>
-      <div class="pyramid-stack">
-        <button type="button" class="pyramid-tier tier-top" style="--tier-w:72%;--tier-c:var(--emerald-bright)" onclick="openWorkspace('permisos')">
-          <div>
-            <span class="pyramid-step-badge">ESCALÓN 4 · CIMA</span>
-            <strong style="display:block;font-size:15px;margin-top:4px;color:#fff">Patentes, SEREMI, SEC y Apertura</strong>
-            <span style="font-size:12px;color:rgba(255,255,255,0.72)">Tramitación final de patente municipal, permisos sanitarios, boleta electrónica y marca INAPI.</span>
-          </div>
-          <span class="btn btn-white" style="height:32px;padding:0 12px;font-size:12px">Entrar →</span>
-        </button>
 
-        <button type="button" class="pyramid-tier" style="--tier-w:82%;--tier-c:var(--indigo)" onclick="openWorkspace('emprende')">
-          <div>
-            <span class="pyramid-step-badge" style="background:var(--indigo-soft);color:var(--indigo)">ESCALÓN 3</span>
-            <strong style="display:block;font-size:14.5px;margin-top:4px">Inicio de Actividades SII y Clave Tributaria</strong>
-            <span style="font-size:12px;color:var(--graphite-500)">Autollenado desde tus archivos, recomendación de categoría SII y trámite guiado.</span>
-          </div>
-          <span class="btn btn-outline" style="height:32px;padding:0 12px;font-size:12px">Entrar →</span>
-        </button>
-
-        <button type="button" class="pyramid-tier" style="--tier-w:91%;--tier-c:var(--emerald)" onclick="openWorkspace('carpeta')">
-          <div>
-            <span class="pyramid-step-badge" style="background:var(--emerald-soft);color:#065f46">ESCALÓN 2</span>
-            <strong style="display:block;font-size:14.5px;margin-top:4px">Carpeta de Requisitos para Patente (1 a 1)</strong>
-            <span style="font-size:12px;color:var(--graphite-500)">Ingresa tu comuna o dirección + patente: revisa los requisitos exactos, sube lo que tienes y verifica si calificas.</span>
-          </div>
-          <span class="btn btn-outline" style="height:32px;padding:0 12px;font-size:12px">Armar carpeta →</span>
-        </button>
-
-        <button type="button" class="pyramid-tier" style="--tier-w:100%;--tier-c:var(--cobalt)" onclick="startFreshWizard()">
-          <div>
-            <span class="pyramid-step-badge" style="background:var(--cobalt-soft);color:var(--cobalt)">ESCALÓN 1 · BASE</span>
-            <strong style="display:block;font-size:14.5px;margin-top:4px">Evaluar Factibilidad del Local + Pasaporte Comercial</strong>
-            <span style="font-size:12px;color:var(--graphite-500)">Revisa si tu negocio se puede instalar en una dirección antes de firmar arriendo.</span>
-          </div>
-          <span class="btn btn-primary" style="height:32px;padding:0 12px;font-size:12px">Empezar →</span>
-        </button>
+      <div class="grid-3" style="gap:14px">
+        <div style="padding:14px 16px;border-left:3px solid var(--cobalt);background:#f8fafc;border-radius:8px">
+          <div class="eyebrow">DIRECCIONES REVISADAS</div>
+          <div style="font-family:var(--font-heading);font-size:26px;font-weight:400;margin-top:4px">${totalProps}</div>
+          <div style="font-size:12px;color:var(--graphite-500)">${totalEvaluations} análisis registrados</div>
+        </div>
+        <div style="padding:14px 16px;border-left:3px solid var(--emerald);background:#f8fafc;border-radius:8px">
+          <div class="eyebrow">INFORMES VERIFICADOS EN APP</div>
+          <div style="font-family:var(--font-heading);font-size:26px;font-weight:400;margin-top:4px">${readyReports}</div>
+          <div style="font-size:12px;color:var(--graphite-500)">Listos para revisar en Mis Informes</div>
+        </div>
+        <div style="padding:14px 16px;border-left:3px solid var(--indigo);background:#f8fafc;border-radius:8px">
+          <div class="eyebrow">PLAN ACTUAL</div>
+          <div style="font-family:var(--font-heading);font-size:17px;font-weight:500;margin-top:8px">${escapeHtml(currentUser?.planName || 'Pago por servicio')}</div>
+          <button type="button" class="btn btn-ghost" style="padding:0;height:26px;font-size:12px;color:var(--cobalt)" onclick="openWorkspace('suscripcion')">Ver planes disponibles →</button>
+        </div>
       </div>
     </div>
 
-    <div class="grid-4" style="margin-bottom:18px">
-      <div class="kpi-card" style="--kpi-accent:var(--cobalt)">
-        <div class="kpi-top"><span class="eyebrow">EVALUACIONES</span><span class="kpi-icon" style="background:var(--cobalt-soft);color:var(--cobalt)">▤</span></div>
-        <div class="kpi-number">${totalEvaluations}</div>
-        <div class="kpi-sub">Total registradas</div>
+    <div class="lc-section-flat" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:14px">
+      <div>
+        <strong style="font-size:14.5px;display:block">¿Dudas con tu caso? Habla directo con nosotros</strong>
+        <span style="font-size:12.5px;color:var(--graphite-500)">Atención directa por WhatsApp o por correo a ${escapeHtml(BOOT?.adminEmail || 'msepulvedavargass@gmail.com')}.</span>
       </div>
-      <div class="kpi-card" style="--kpi-accent:var(--indigo)">
-        <div class="kpi-top"><span class="eyebrow">PROPIEDADES</span><span class="kpi-icon" style="background:var(--indigo-soft);color:var(--indigo)">⌂</span></div>
-        <div class="kpi-number">${totalProps}</div>
-        <div class="kpi-sub">Inmuebles analizados</div>
-      </div>
-      <div class="kpi-card" style="--kpi-accent:var(--emerald)">
-        <div class="kpi-top"><span class="eyebrow">PASAPORTES</span><span class="kpi-icon" style="background:var(--emerald-soft);color:var(--emerald)">❐</span></div>
-        <div class="kpi-number">${totalProps}</div>
-        <div class="kpi-sub">Expedientes creados</div>
-      </div>
-      <div class="kpi-card" style="--kpi-accent:var(--amber)">
-        <div class="kpi-top"><span class="eyebrow">PENDIENTES</span><span class="kpi-icon" style="background:rgba(217,119,6,0.12);color:var(--amber)">◷</span></div>
-        <div class="kpi-number">${pendingCount}</div>
-        <div class="kpi-sub">Con documentos por confirmar</div>
-      </div>
-    </div>
-
-    <div style="display:grid;grid-template-columns:1.5fr 1fr;gap:16px;margin-bottom:18px" class="resp-split">
-      <div class="card">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
-          <div>
-            <div class="eyebrow" style="color:var(--cobalt)">ACTIVIDAD 3D</div>
-            <div style="font-family:var(--font-heading);font-size:15px;font-weight:500;margin-top:2px">Evaluaciones por mes</div>
-          </div>
-          <span style="background:var(--cobalt-soft);padding:4px 10px;border-radius:999px;font-family:var(--font-mono);font-size:9.5px;color:var(--cobalt)">6 MESES</span>
-        </div>
-        <svg viewBox="0 0 530 175" style="width:100%;height:175px;display:block">
-          <defs>
-            <linearGradient id="barGradActive" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stop-color="#2563EB"/>
-              <stop offset="100%" stop-color="#18181B"/>
-            </linearGradient>
-          </defs>
-          <line x1="20" y1="35" x2="510" y2="35" stroke="#E4E4E7" stroke-dasharray="3 3"/>
-          <line x1="20" y1="88" x2="510" y2="88" stroke="#E4E4E7" stroke-dasharray="3 3"/>
-          <line x1="20" y1="140" x2="510" y2="140" stroke="#E4E4E7"/>
-          ${barsSvg}
-        </svg>
-      </div>
-
-      <div class="card">
-        <div class="eyebrow">DISTRIBUCIÓN</div>
-        <div style="font-family:var(--font-heading);font-size:15px;font-weight:500;margin:2px 0 16px">Estado de las evaluaciones</div>
-        ${distHtml}
-      </div>
-    </div>
-
-    <div style="display:grid;grid-template-columns:1.5fr 1fr;gap:16px" class="resp-split">
-      <div class="table-card">
-        <div style="padding:14px 20px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center">
-          <strong style="font-family:var(--font-heading);font-weight:500;font-size:14.5px">Últimas actividades</strong>
-          <button type="button" class="btn btn-ghost" style="height:28px;padding:0 8px;font-size:12px" onclick="openWorkspace('informes')">Ver informes →</button>
-        </div>
-        ${recentListHtml}
-      </div>
-
-      <div style="display:flex;flex-direction:column;gap:16px">
-        <div class="table-card">
-          <div style="padding:14px 20px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center">
-            <strong style="font-family:var(--font-heading);font-weight:500;font-size:14.5px">Propiedades recientes</strong>
-            <button type="button" class="btn btn-ghost" style="height:28px;padding:0 8px;font-size:12px" onclick="openWorkspace('propiedades')">Ver todas</button>
-          </div>
-          ${recentPropsHtml}
-        </div>
-
-        <div class="card" style="background:var(--graphite-900);border-color:var(--graphite-900);color:#fff">
-          <div class="eyebrow" style="color:rgba(255,255,255,0.45)">MI PLAN</div>
-          <div style="font-family:var(--font-heading);font-size:17px;font-weight:500;margin:6px 0 4px">${escapeHtml(currentUser?.planName || 'Sin plan activo')}</div>
-          <p style="font-size:12.5px;color:rgba(255,255,255,0.65);margin:0 0 14px">Solicita un plan para ampliar la capacidad operativa de tu cartera.</p>
-          <button type="button" class="btn btn-white" onclick="openWorkspace('suscripcion')">Gestionar suscripción →</button>
-        </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <a class="btn btn-primary" href="${escapeHtml(BOOT?.whatsappUrl || 'https://wa.me/56944532346')}" target="_blank" rel="noopener">💬 Escribir por WhatsApp</a>
+        <a class="btn btn-outline" href="mailto:${escapeHtml(BOOT?.adminEmail || 'msepulvedavargass@gmail.com')}?subject=Consulta%20LOCALCHECK">✉ Enviar correo</a>
       </div>
     </div>
   `;
 }
 
-/* B2: /panel/evaluaciones/nueva — 6-STEP HORIZONTAL WIZARD */
+/* B2: /panel/evaluaciones/nueva — FLUJO DIRECTO E INMEDIATO DE REVISIÓN DE DIRECCIÓN */
 function startFreshWizard() {
   wizard = createInitialWizardState();
   openWorkspace('nueva');
 }
 
 function renderNuevaEvaluacionWizard() {
-  const steps = ['Dirección', 'Actividad', 'Inmueble', 'Documentos', 'Evaluación', 'Resultado'];
-  const stepperHtml = steps
-    .map((label, idx) => {
-      const num = idx + 1;
-      const cls = num === wizard.step ? 'current' : num < wizard.step ? 'done' : '';
-      const line = num < 6 ? '<span class="step-line"></span>' : '';
-      return `
-        <div class="step-node ${cls}">
-          <span class="step-circle">${num < wizard.step ? '✓' : num}</span>
-          <span>${label}</span>
-        </div>
-        ${line}
-      `;
-    })
-    .join('');
-
-  let stepBody = '';
-  if (wizard.step === 1) stepBody = renderWizardStep1();
-  else if (wizard.step === 2) stepBody = renderWizardStep2();
-  else if (wizard.step === 3) stepBody = renderWizardStep3();
-  else if (wizard.step === 4) stepBody = renderWizardStep4();
-  else if (wizard.step === 5) stepBody = renderWizardStep5();
-
-  const footerNav =
-    wizard.step < 5
-      ? `
-      <div style="margin-top:24px;padding-top:16px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center">
-        <button type="button" class="btn btn-ghost" ${wizard.step === 1 ? 'disabled' : ''} onclick="wizardPrevStep()">← Atrás</button>
-        <button type="button" class="btn btn-primary" onclick="wizardNextStep()">Continuar →</button>
-      </div>`
-      : '';
+  if (currentUser) {
+    if (!wizard.applicantName) wizard.applicantName = currentUser.name || '';
+    if (!wizard.applicantEmail) wizard.applicantEmail = currentUser.email || '';
+    if (!wizard.applicantPhone) wizard.applicantPhone = currentUser.phone || '';
+  }
+  const allActs = BOOT.categories.flatMap((c) => c.activities.map((a) => ({ ...a, catName: c.name })));
+  const comm = BOOT.communes.find((c) => c.id === wizard.communeId) || BOOT.communes[0];
 
   return `
     <div class="page-header">
       <div>
-        <div class="eyebrow">NUEVA EVALUACIÓN</div>
-        <h1 class="h-panel">Evalúa la factibilidad comercial de un inmueble.</h1>
-        <p class="page-header-desc">Seis etapas: dirección, actividad, características del inmueble, documentación, evaluación y resultado. Puedes continuar sin documentos y la evaluación declarará lo que falta.</p>
+        <div class="eyebrow" style="color:var(--cobalt)">OPCIÓN 1 · REVISAR UNA DIRECCIÓN</div>
+        <h1 class="h-panel">Ingresa tu dirección para evaluar factibilidad comercial.</h1>
+        <p class="page-header-desc">Solo completa los campos esenciales. Cuando envíes tu solicitud, enviamos tus datos directo a nuestro equipo, te mostramos el plazo estimado de entrega y al confirmar el pago verás el informe verificado aquí mismo en la app.</p>
+      </div>
+      <button type="button" class="btn btn-outline" onclick="openWorkspace('carpeta')">¿Buscas asesoría de patente? →</button>
+    </div>
+
+    <!-- CAMPOS PRINCIPALES VISIBLES DE INMEDIATO (ESTILO LIMPIO SIN CUADROS EXCESIVOS) -->
+    <div class="lc-section-flat">
+      <div class="grid-2" style="gap:16px">
+        <label class="field">
+          <span class="field-label">Comuna (346 comunas de Chile) ${qTip('Selecciona la comuna exacta donde está ubicado el local o propiedad.')}</span>
+          <select class="select" onchange="wizard.communeId=this.value">
+            ${renderGroupedCommuneOptions(wizard.communeId)}
+          </select>
+        </label>
+
+        <div style="display:grid;grid-template-columns:1fr 120px;gap:10px">
+          <label class="field">
+            <span class="field-label">Calle o avenida * ${qTip('Escribe el nombre de la calle principal de la propiedad.')}</span>
+            <input class="input" type="text" placeholder="Ej: Av. Providencia" value="${escapeHtml(wizard.street)}" oninput="wizard.street=this.value" />
+          </label>
+          <label class="field">
+            <span class="field-label">Número</span>
+            <input class="input" type="text" placeholder="Ej: 1234" value="${escapeHtml(wizard.streetNumber)}" oninput="wizard.streetNumber=this.value" />
+          </label>
+        </div>
+
+        <label class="field">
+          <span class="field-label">¿Qué negocio quieres instalar ahí? ${qTip('Elige un rubro de la lista o escríbelo con tus palabras en el campo de al lado.')}</span>
+          <select class="select" onchange="wizard.activityId=this.value;wizard.customRubro='';">
+            ${allActs.map((a) => `<option value="${escapeHtml(a.id)}" ${a.id === wizard.activityId ? 'selected' : ''}>${escapeHtml(a.name)} (${escapeHtml(a.catName)})</option>`).join('')}
+          </select>
+        </label>
+
+        <label class="field">
+          <span class="field-label">O escríbelo con tus palabras (opcional)</span>
+          <input class="input" type="text" placeholder="Ej: Cafetería con pastelería, taller, consulta dental..." value="${escapeHtml(wizard.customRubro)}" oninput="wizard.customRubro=this.value" />
+        </label>
+
+        <label class="field">
+          <span class="field-label">Correo de contacto para recibir tu informe * ${qTip('Te avisaremos a este correo y además verás el informe final directamente dentro de Mis Informes en la app.')}</span>
+          <input class="input" type="email" placeholder="tu@correo.cl" value="${escapeHtml(wizard.applicantEmail)}" oninput="wizard.applicantEmail=this.value" />
+        </label>
+
+        <label class="field">
+          <span class="field-label">Tu nombre (para personalizar el informe)</span>
+          <input class="input" type="text" placeholder="Ej: Marcelo Sepúlveda" value="${escapeHtml(wizard.applicantName)}" oninput="wizard.applicantName=this.value" />
+        </label>
+      </div>
+
+      <!-- COLAPSO DE CAMPOS OPCIONALES / AVANZADOS -->
+      <details class="lc-collapse">
+        <summary>Detalles opcionales del inmueble, contacto y carga de documentos (CIP, arriendo, fotos)</summary>
+        <div class="lc-collapse-body">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding-bottom:14px;margin-bottom:14px;border-bottom:1px solid var(--border)">
+            <div>
+              <strong style="font-size:13px;display:block">Autollenar subiendo un PDF o foto (CIP, contrato o escritura)</strong>
+              <span style="font-size:12px;color:var(--graphite-500)">Si tienes archivos del local, súbelos aquí y completamos los datos automáticamente.</span>
+            </div>
+            <label class="btn btn-outline" style="cursor:pointer">
+              <span>↑ Subir PDF o foto</span>
+              <input type="file" accept=".pdf,image/*,.txt,.doc,.docx" style="display:none" onchange="handleSmartAutofillForWizard(event)" />
+            </label>
+          </div>
+          ${wizard.autofillStatus ? `<div style="margin-bottom:12px;padding:8px 12px;border-radius:8px;background:#ecfdf5;color:#065f46;font-size:12px">✓ ${escapeHtml(wizard.autofillStatus)}</div>` : ''}
+
+          <div class="grid-3" style="gap:12px">
+            <label class="field">
+              <span class="field-label">Teléfono / WhatsApp</span>
+              <input class="input" type="text" placeholder="+56 9 ..." value="${escapeHtml(wizard.applicantPhone)}" oninput="wizard.applicantPhone=this.value" />
+            </label>
+            <label class="field">
+              <span class="field-label">RUT del solicitante</span>
+              <input class="input" type="text" placeholder="12.345.678-9" value="${escapeHtml(wizard.applicantRut)}" oninput="wizard.applicantRut=this.value" />
+            </label>
+            <label class="field">
+              <span class="field-label">Rol de Avalúo SII (si lo sabes)</span>
+              <input class="input" type="text" placeholder="Ej: 1245-12" value="${escapeHtml(wizard.rolSii)}" oninput="wizard.rolSii=this.value" />
+            </label>
+            <label class="field">
+              <span class="field-label">Tipo de inmueble</span>
+              <select class="select" onchange="wizard.propertyType=this.value">
+                ${['Local comercial', 'Casa', 'Oficina', 'Galpón / Bodega', 'Edificio / Condominio']
+                  .map((t) => `<option value="${t}" ${wizard.propertyType === t ? 'selected' : ''}>${t}</option>`)
+                  .join('')}
+              </select>
+            </label>
+            <label class="field">
+              <span class="field-label">Superficie aproximada (m²)</span>
+              <input class="input" type="number" min="5" max="10000" value="${escapeHtml(wizard.areaM2)}" oninput="wizard.areaM2=Number(this.value||0)" />
+            </label>
+            <label class="field">
+              <span class="field-label">¿Ya tienes el CIP del local?</span>
+              <select class="select" onchange="wizard.cipStatus=this.value">
+                <option value="no_aportado" ${wizard.cipStatus === 'no_aportado' ? 'selected' : ''}>No lo tengo (pedirlo a la DOM)</option>
+                <option value="permitido_cip" ${wizard.cipStatus === 'permitido_cip' ? 'selected' : ''}>Sí, dice permitido</option>
+                <option value="condicionado_cip" ${wizard.cipStatus === 'condicionado_cip' ? 'selected' : ''}>Sí, dice condicionado</option>
+                <option value="prohibido_cip" ${wizard.cipStatus === 'prohibido_cip' ? 'selected' : ''}>Sí, dice prohibido</option>
+              </select>
+            </label>
+          </div>
+        </div>
+      </details>
+
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-top:14px">
+        <span style="font-size:12.5px;color:var(--graphite-500)">
+          El informe final de tu dirección se entrega tras confirmar el pago ($50.000) con plazo exacto de respuesta.
+        </span>
+        <button type="button" class="btn btn-primary btn-lg" ${wizard.running ? 'disabled' : ''} onclick="executeWizardEvaluation()">
+          ${wizard.running ? 'Calculando plazo y analizando…' : currentUser?.unlimitedFreeAccess ? 'Generar informe inmediato (Admin Gratis) →' : 'Revisar plazo y solicitar informe ($50.000) →'}
+        </button>
       </div>
     </div>
 
-    <div class="card-lg">
-      <div class="wizard-progress-rail"><div class="wizard-progress-fill" style="width:${Math.round((wizard.step / 6) * 100)}%"></div></div>
-      <div class="stepper-bar">${stepperHtml}</div>
-      ${stepBody}
-      ${footerNav}
-    </div>
+    ${
+      wizard.paywallData
+        ? renderPaywallDeliveryBox({
+            title: `Informe de Factibilidad listo para gestionar — ${wizard.paywallData.preview?.communeName || comm.name}`,
+            priceFormatted: wizard.paywallData.priceFormatted || '$50.000',
+            serviceId: 'evaluacion_domicilio_50k',
+            message: wizard.paywallData.paywallMessage,
+            timeline: wizard.paywallData.timeline,
+            summaryLine: `Identificamos ${wizard.paywallData.preview?.findingsCount || 0} puntos normativos y ${wizard.paywallData.preview?.missingDocsCount || 0} antecedente(s) municipal(es) por verificar.`,
+            order: wizard.paywallOrder,
+            onPayClick: 'startDomicilioPaymentCheckout()'
+          })
+        : ''
+    }
   `;
 }
 
@@ -2125,52 +2079,144 @@ function saveCurrentComparison() {
   showToast('Comparación guardada.');
 }
 
-/* B7: /panel/informes */
+/* B7: /panel/informes — MIS INFORMES VERIFICADOS EN LA APP + HISTORIAL PDF */
+async function loadMyInAppReports() {
+  myReportsState.loading = true;
+  try {
+    const qs = new URLSearchParams();
+    if (myReportsState.lookupEmail.trim()) qs.set('email', myReportsState.lookupEmail.trim());
+    if (myReportsState.lookupCode.trim()) qs.set('code', myReportsState.lookupCode.trim());
+    const res = await fetch(`/api/orders/my-reports?${qs.toString()}`, { headers: apiHeaders() });
+    const out = await res.json();
+    if (out.ok) {
+      myReportsState.reports = out.reports || [];
+      myReportsState.loaded = true;
+    }
+  } catch {}
+  myReportsState.loading = false;
+  if (currentPanelPage === 'informes' || currentPanelPage === 'resumen') renderCurrentPanelPage();
+}
+
 function renderInformesPage() {
+  if (!myReportsState.loaded && !myReportsState.loading && currentUser && authToken) {
+    setTimeout(() => loadMyInAppReports(), 40);
+  }
+  const serverReports = myReportsState.reports || [];
+
+  const serverReportsHtml = serverReports.length
+    ? serverReports
+        .map((r) => {
+          const fr = r.finalReport || {};
+          const isReady = fr.status === 'LISTO';
+          const isPaid = r.paymentStatus === 'PAID' || r.paymentStatus === 'ADMIN_FREE_UNLOCKED';
+          return `
+            <div class="lc-section-flat">
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">
+                <div>
+                  <div class="eyebrow" style="color:var(--cobalt)">${escapeHtml(r.code)} · ${escapeHtml(r.communeName || 'Chile')}</div>
+                  <strong style="font-family:var(--font-heading);font-size:17px;display:block;margin:4px 0">${escapeHtml(r.serviceName)}</strong>
+                  <div style="font-size:12.5px;color:var(--graphite-600)">
+                    ${r.address ? `Dirección: <strong>${escapeHtml(r.address)}</strong> · ` : ''}
+                    ${r.businessIdea ? `Rubro: ${escapeHtml(r.businessIdea)}` : ''}
+                  </div>
+                </div>
+                <span class="status-pill ${isReady ? 'st-FAVORABLE' : isPaid ? 'st-CONDICIONADO' : 'st-INSUFICIENTE'}">
+                  ${isReady ? 'Informe listo en la app' : isPaid ? `En gestión · ${escapeHtml(r.timeline?.daysLabel || 'pronto')}` : 'Pendiente de pago'}
+                </span>
+              </div>
+
+              ${
+                isReady
+                  ? `
+                <div style="margin-top:12px;padding:16px 18px;border-radius:12px;background:#f0fdf4;border:1px solid #a7f3d0">
+                  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px">
+                    <strong style="color:#065f46;font-size:14.5px">Veredicto verificado: ${escapeHtml(fr.verdict || 'FAVORABLE')}</strong>
+                    <span style="font-size:11.5px;color:#047857">Publicado el ${escapeHtml((fr.publishedAt || '').slice(0, 10))}</span>
+                  </div>
+                  ${fr.summary ? `<p style="font-size:13.5px;color:#064e3b;margin:0 0 10px">${escapeHtml(fr.summary)}</p>` : ''}
+                  ${
+                    Array.isArray(fr.findings) && fr.findings.length
+                      ? `<div style="margin-bottom:8px"><strong style="font-size:12px;color:#065f46">Hallazgos verificados:</strong><ul style="margin:4px 0 0;padding-left:18px;font-size:12.5px;color:#064e3b">${fr.findings.map((f) => `<li>${escapeHtml(f)}</li>`).join('')}</ul></div>`
+                      : ''
+                  }
+                  ${
+                    Array.isArray(fr.recommendations) && fr.recommendations.length
+                      ? `<div><strong style="font-size:12px;color:#065f46">Próximos pasos recomendados:</strong><ul style="margin:4px 0 0;padding-left:18px;font-size:12.5px;color:#064e3b">${fr.recommendations.map((rec) => `<li>${escapeHtml(rec)}</li>`).join('')}</ul></div>`
+                      : ''
+                  }
+                </div>`
+                  : r.timeline
+                  ? `<div style="margin-top:10px;font-size:12.5px;color:var(--graphite-600)">
+                      ⏱ <strong>Tiempo estimado de entrega:</strong> ${escapeHtml(r.timeline.daysLabel)} (${escapeHtml(r.timeline.estimatedDateFrom)} al ${escapeHtml(r.timeline.estimatedDateTo)}). Apenas tengamos la respuesta verificada aparecerá automáticamente aquí.
+                    </div>`
+                  : ''
+              }
+            </div>`;
+        })
+        .join('')
+    : `
+      <div class="empty-dashed">
+        <div style="font-size:22px;color:var(--cobalt)">▤</div>
+        <h3>Aún no hay informes verificados asociados</h3>
+        <p>Si solicitaste una evaluación sin iniciar sesión, ingresa abajo tu correo y código de orden (ej. LC-SRV-1234) para consultar tu informe en la app.</p>
+      </div>`;
+
   const body =
     emittedReports.length === 0
-      ? `
-      <div class="empty-dashed">
-        <div style="font-size:22px;color:var(--graphite-400)">▤</div>
-        <h3>Aún no has generado informes</h3>
-        <p>Los informes se generan automáticamente al completar una evaluación y aplican tu configuración de marca blanca.</p>
-      </div>`
+      ? ''
       : `
-      <div class="table-card">
-        <div class="table-scroll">
-          <table class="data-table">
-            <thead>
-              <tr><th>INFORME</th><th>TIPO</th><th>CÓDIGO</th><th>EMISIÓN</th><th style="text-align:right">ACCIONES</th></tr>
-            </thead>
-            <tbody>
-              ${emittedReports
-                .map(
-                  (r, i) => `
-                <tr>
-                  <td><strong>${escapeHtml(r.title)}</strong><div style="font-size:11px;color:var(--graphite-500)">${escapeHtml(r.brand)}</div></td>
-                  <td><span style="font-size:11px;padding:2px 9px;border-radius:999px;background:var(--secondary)">${escapeHtml(r.type)}</span></td>
-                  <td style="font-family:var(--font-mono);font-size:11px">${escapeHtml(r.code)}</td>
-                  <td>${escapeHtml(r.date)}</td>
-                  <td style="text-align:right">
-                    <button type="button" class="btn btn-outline" style="height:28px;padding:0 10px;font-size:11.5px" onclick="downloadPassportPdf('${escapeHtml(r.passportId)}')">PDF</button>
-                    <button type="button" class="btn btn-ghost" style="height:28px;padding:0 8px" onclick="deleteReportItem(${i})">×</button>
-                  </td>
-                </tr>`
-                )
-                .join('')}
-            </tbody>
-          </table>
+      <div class="lc-section-flat">
+        <strong style="font-family:var(--font-heading);font-size:16px;display:block;margin-bottom:12px">Informes PDF generados en tu dispositivo (${emittedReports.length})</strong>
+        <div class="table-card">
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr><th>INFORME</th><th>TIPO</th><th>CÓDIGO</th><th>EMISIÓN</th><th style="text-align:right">ACCIONES</th></tr>
+              </thead>
+              <tbody>
+                ${emittedReports
+                  .map(
+                    (r, i) => `
+                  <tr>
+                    <td><strong>${escapeHtml(r.title)}</strong><div style="font-size:11px;color:var(--graphite-500)">${escapeHtml(r.brand)}</div></td>
+                    <td><span style="font-size:11px;padding:2px 9px;border-radius:999px;background:var(--secondary)">${escapeHtml(r.type)}</span></td>
+                    <td style="font-family:var(--font-mono);font-size:11px">${escapeHtml(r.code)}</td>
+                    <td>${escapeHtml(r.date)}</td>
+                    <td style="text-align:right">
+                      <button type="button" class="btn btn-outline" style="height:28px;padding:0 10px;font-size:11.5px" onclick="downloadPassportPdf('${escapeHtml(r.passportId)}')">PDF</button>
+                      <button type="button" class="btn btn-ghost" style="height:28px;padding:0 8px" onclick="deleteReportItem(${i})">×</button>
+                    </td>
+                  </tr>`
+                  )
+                  .join('')}
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>`;
 
   return `
     <div class="page-header">
       <div>
-        <div class="eyebrow">INFORMES</div>
-        <h1 class="h-panel">Informes emitidos.</h1>
-        <p class="page-header-desc">Todos los informes generados desde tu cuenta. Puedes descargarlos nuevamente en PDF o eliminarlos del historial.</p>
+        <div class="eyebrow" style="color:var(--cobalt)">MIS INFORMES EN LA APP</div>
+        <h1 class="h-panel">Tus informes verificados y seguimiento.</h1>
+        <p class="page-header-desc">Cuando nuestro equipo reciba la respuesta oficial de la dirección o complete tu trámite, el informe final aparecerá aquí mismo listo para leer y descargar.</p>
       </div>
+      <button type="button" class="btn btn-outline" onclick="loadMyInAppReports()">↻ Actualizar estado</button>
     </div>
+
+    <details class="lc-collapse" ${!currentUser ? 'open' : ''}>
+      <summary>Buscar mi informe por correo y código de solicitud</summary>
+      <div class="lc-collapse-body">
+        <div class="grid-3" style="gap:10px;align-items:end">
+          <label class="field" style="margin:0"><span class="field-label">Correo usado en la solicitud</span><input class="input" type="email" placeholder="tu@correo.cl" value="${escapeHtml(myReportsState.lookupEmail)}" oninput="myReportsState.lookupEmail=this.value" /></label>
+          <label class="field" style="margin:0"><span class="field-label">Código de orden (opcional)</span><input class="input" type="text" placeholder="Ej: LC-SRV-4521" value="${escapeHtml(myReportsState.lookupCode)}" oninput="myReportsState.lookupCode=this.value" /></label>
+          <button type="button" class="btn btn-primary" onclick="loadMyInAppReports()">Consultar informe →</button>
+        </div>
+      </div>
+    </details>
+
+    ${serverReportsHtml}
     ${body}
   `;
 }
@@ -2457,26 +2503,26 @@ function renderPaywallDeliveryBox({
 }) {
   const entities = timeline?.institutionalRouting?.entities || [];
   return `
-    <div class="card-lg" style="margin:18px 0;background:linear-gradient(145deg,#111318 0%,#1e293b 100%);color:#fff;border-color:#334155">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px;margin-bottom:12px">
+    <div class="soft-paywall-box">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px;margin-bottom:10px">
         <div>
-          <span style="font-family:var(--font-mono);font-size:9.5px;letter-spacing:0.15em;padding:4px 10px;border-radius:999px;background:rgba(37,99,235,0.28);color:#bfdbfe">RESPUESTA VERIFICADA TRAS EL PAGO</span>
-          <h3 style="font-family:var(--font-heading);font-size:20px;font-weight:500;margin:8px 0 4px;color:#fff">${escapeHtml(title)}</h3>
-          <p style="font-size:13px;color:rgba(255,255,255,0.8);margin:0;max-width:650px">${escapeHtml(message || summaryLine)}</p>
+          <span class="status-pill st-CONDICIONADO" style="margin-bottom:8px">SE ACTIVA DESPUÉS DEL PAGO</span>
+          <h3 style="font-family:var(--font-heading);font-size:20px;font-weight:600;margin:6px 0 4px;color:var(--graphite-900)">${escapeHtml(title)}</h3>
+          <p style="font-size:13.5px;color:var(--graphite-600);margin:0;max-width:680px">${escapeHtml(message || summaryLine)}</p>
         </div>
         <div style="text-align:right">
-          <div style="font-family:var(--font-mono);font-size:10px;color:#93c5fd">VALOR ÚNICO</div>
-          <div style="font-family:var(--font-heading);font-size:32px;font-weight:500;color:#fff;line-height:1.1">${escapeHtml(priceFormatted)}</div>
+          <div class="eyebrow" style="color:var(--cobalt)">VALOR ÚNICO</div>
+          <div style="font-family:var(--font-heading);font-size:32px;font-weight:600;color:var(--graphite-900);line-height:1.1">${escapeHtml(priceFormatted)}</div>
         </div>
       </div>
 
       ${
         timeline
           ? `
-        <div style="padding:12px 14px;border-radius:11px;background:rgba(16,185,129,0.16);border:1px solid rgba(52,211,153,0.45);margin-bottom:12px">
-          <div style="font-family:var(--font-mono);font-size:10px;letter-spacing:0.14em;color:#6ee7b7">PLAZO ESTIMADO DE ENTREGA · ${escapeHtml(timeline.daysLabel.toUpperCase())}</div>
-          <div style="font-size:13px;color:#ffffff;margin-top:4px">${escapeHtml(timeline.clientPromise)}</div>
-          <div style="font-size:11.5px;color:rgba(255,255,255,0.72);margin-top:4px">${escapeHtml(timeline.reason)} ${extraTimeline ? ' · ' + escapeHtml(extraTimeline) : ''}</div>
+        <div class="soft-sla-strip">
+          <div style="font-family:var(--font-mono);font-size:10px;letter-spacing:0.14em;color:#047857">TIEMPO ESTIMADO DE RESPUESTA · ${escapeHtml(timeline.daysLabel.toUpperCase())}</div>
+          <div style="font-size:13.5px;color:#064e3b;font-weight:500;margin-top:4px">${escapeHtml(timeline.clientPromise)}</div>
+          <div style="font-size:12px;color:#065f46;margin-top:4px">${escapeHtml(timeline.reason)} ${extraTimeline ? ' · ' + escapeHtml(extraTimeline) : ''}</div>
         </div>`
           : ''
       }
@@ -2484,15 +2530,17 @@ function renderPaywallDeliveryBox({
       ${
         entities.length
           ? `
-        <div style="padding:10px 13px;border-radius:10px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.12);margin-bottom:12px;font-size:12px;color:rgba(255,255,255,0.82)">
-          <strong style="display:block;margin-bottom:5px;color:#93c5fd">Entidades oficiales consultadas para tu informe:</strong>
-          ${entities
-            .map(
-              (e) =>
-                `<div style="margin-bottom:3px">• <strong>${escapeHtml(e.entityName)}</strong>${e.email ? ` (${escapeHtml(e.email)})` : ''} — ${escapeHtml(e.channel)}</div>`
-            )
-            .join('')}
-        </div>`
+        <details class="lc-collapse" style="margin:10px 0">
+          <summary>Ver entidades oficiales consultadas (${entities.length})</summary>
+          <div class="lc-collapse-body" style="font-size:12.5px;color:var(--graphite-700)">
+            ${entities
+              .map(
+                (e) =>
+                  `<div style="margin-bottom:5px">• <strong>${escapeHtml(e.entityName)}</strong>${e.email ? ` (${escapeHtml(e.email)})` : ''} — ${escapeHtml(e.channel)}</div>`
+              )
+              .join('')}
+          </div>
+        </details>`
           : ''
       }
 
@@ -2501,18 +2549,26 @@ function renderPaywallDeliveryBox({
       ${
         order
           ? `
-        <div style="padding:11px 14px;border-radius:10px;background:rgba(59,130,246,0.2);border:1px solid rgba(147,197,253,0.5);margin-bottom:12px;font-size:12.5px">
-          <strong>Orden registrada: ${escapeHtml(order.code)}</strong> · Estado: <strong>${escapeHtml(order.status)}</strong>.
-          ${order.mpCheckoutUrl ? `<div style="margin-top:8px"><a class="btn btn-white" href="${escapeHtml(order.mpCheckoutUrl)}" target="_blank" rel="noopener">Ir a pagar seguro con MercadoPago (${escapeHtml(priceFormatted)}) →</a></div>` : `<div style="margin-top:4px;color:rgba(255,255,255,0.8)">Completa el pago por transferencia o WhatsApp (+56 9 4453 2346) indicando el código <strong>${escapeHtml(order.code)}</strong> para desbloquear tu informe y despachar los correos oficiales.</div>`}
+        <div style="padding:12px 15px;border-radius:11px;background:#eff6ff;border:1px solid #bfdbfe;margin:12px 0;font-size:13px;color:#1e3a8a">
+          <strong>Solicitud enviada al administrador · Código: ${escapeHtml(order.code)}</strong> · Estado: <strong>${escapeHtml(order.status)}</strong>.
+          ${
+            order.mpCheckoutUrl
+              ? `<div style="margin-top:8px"><a class="btn btn-primary" href="${escapeHtml(order.mpCheckoutUrl)}" target="_blank" rel="noopener">Ir a pagar seguro con MercadoPago (${escapeHtml(priceFormatted)}) →</a></div>`
+              : `<div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+                  <span>Confirma tu pago por WhatsApp indicando el código <strong>${escapeHtml(order.code)}</strong> para desbloquear al instante.</span>
+                  <a class="btn btn-outline" style="height:32px;font-size:12px" href="https://wa.me/56944532346?text=${encodeURIComponent(`Hola LOCALCHECK, quiero confirmar el pago de mi orden ${order.code} (${priceFormatted}).`)}" target="_blank" rel="noopener">💬 Confirmar por WhatsApp</a>
+                  <button type="button" class="btn btn-ghost" style="height:32px;font-size:12px" onclick="openWorkspace('informes')">Ver estado en Mis Informes →</button>
+                </div>`
+          }
         </div>`
           : ''
       }
 
-      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
-        <button type="button" class="btn btn-white btn-lg" onclick="${onPayClick}">
-          ${order ? `Generar nuevo enlace de pago (${escapeHtml(priceFormatted)})` : `Pagar ${escapeHtml(priceFormatted)} y activar gestión →`}
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:12px">
+        <button type="button" class="btn btn-primary btn-lg" onclick="${onPayClick}">
+          ${order ? `Reenviar solicitud / pago (${escapeHtml(priceFormatted)})` : `Pagar ${escapeHtml(priceFormatted)} y activar ahora →`}
         </button>
-        <span style="font-size:11.5px;color:rgba(255,255,255,0.65)">Cuenta administradora (${escapeHtml(BOOT?.adminEmail || 'msepulvedavargass@gmail.com')}) tiene acceso gratis e ilimitado.</span>
+        <span style="font-size:12px;color:var(--graphite-500)">Tus datos llegan directo al equipo (${escapeHtml(BOOT?.adminEmail || 'msepulvedavargass@gmail.com')}).</span>
       </div>
     </div>
   `;
@@ -2592,6 +2648,34 @@ async function startEmprende100kCheckout() {
   }
 }
 
+async function adminPublishOrderReport(orderId) {
+  const verdict = window.prompt('Veredicto final del informe (ej: FAVORABLE, CONDICIONADO o INCOMPATIBLE):', 'FAVORABLE');
+  if (!verdict) return;
+  const summary = window.prompt('Resumen claro en palabras simples para mostrarle al cliente en la app:');
+  if (!summary) return;
+  const findingsText = window.prompt('Hallazgos clave (opcional, separados por punto y coma ";"):', '') || '';
+  try {
+    const res = await fetch(`/api/admin/orders/${encodeURIComponent(orderId)}/publish-report`, {
+      method: 'POST',
+      headers: apiHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({
+        verdict,
+        summary,
+        findings: findingsText
+          .split(';')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      })
+    });
+    const out = await res.json();
+    if (!out.ok) throw new Error(out.error || 'No se pudo publicar el informe.');
+    showToast('✓ Informe publicado en la app del cliente y aviso enviado.');
+    await loadAdminOperations();
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
 function renderAdminPage() {
   const allActs = [];
   BOOT.categories.forEach((c) => c.activities.forEach((a) => allActs.push({ ...a, catName: c.name })));
@@ -2639,7 +2723,10 @@ function renderAdminPage() {
                       ${
                         o.paymentStatus === 'PENDING_PAYMENT'
                           ? `<button type="button" class="btn btn-primary" style="height:30px;padding:0 10px;font-size:11.5px" onclick="adminApproveOrderAndDispatch('${escapeHtml(o.id)}', false)">Aprobar pago + correo</button>`
-                          : `<span style="font-size:11.5px;color:var(--emerald)">✓ Desbloqueada</span>`
+                          : `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+                              <span style="font-size:11.5px;color:var(--emerald)">✓ Pagada</span>
+                              <button type="button" class="btn btn-outline" style="height:28px;padding:0 9px;font-size:11px" onclick="adminPublishOrderReport('${escapeHtml(o.id)}')">${o.finalReport?.status === 'LISTO' ? 'Actualizar informe' : 'Publicar informe en app'}</button>
+                            </div>`
                       }
                     </td>
                   </tr>`
@@ -3098,14 +3185,19 @@ function renderEmprendePage() {
 }
 
 /* =========================================================
-   ESCALÓN 2: CONSTRUCCIÓN Y REVISIÓN DE CARPETA DE PATENTE ($50.000)
-   (346 comunas de Chile · 1 a 1 con fuentes oficiales actualizadas a diario)
+   OPCIÓN 2: ASESORÍA DE PATENTE -> CUESTIONARIO -> FACTIBILIDAD -> CHECKLIST IA ($50.000)
    ========================================================= */
+function setPatentQ(key, val) {
+  carpetaState.questionnaire[key] = val;
+  if (key === 'applicantType') carpetaState.applicantType = val;
+  renderCurrentPanelPage();
+}
+
 async function loadPatentFolderRequirements() {
   carpetaState.loading = true;
   renderCurrentPanelPage();
   try {
-    const res = await fetch('/api/patent-folder/requirements', {
+    const res = await fetch('/api/patent-advisor/evaluate', {
       method: 'POST',
       headers: apiHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
@@ -3114,21 +3206,22 @@ async function loadPatentFolderRequirements() {
         patentTypeId: carpetaState.patentTypeId,
         activityId: carpetaState.customRubro.trim().length >= 3 ? 'rubro_personalizado' : carpetaState.activityId,
         customRubro: carpetaState.customRubro,
-        applicantType: carpetaState.applicantType,
-        occupancyType: carpetaState.address.trim().length >= 3 ? carpetaState.occupancyType : 'sin_local_aun',
+        questionnaire: carpetaState.questionnaire,
         paidOrderId: carpetaState.lastOrder?.id || null
       })
     });
     const out = await res.json();
-    if (!out.ok) throw new Error(out.error || 'No se pudo generar la lista.');
+    if (!out.ok) throw new Error(out.error || 'No se pudo evaluar la factibilidad.');
     carpetaState.folderData = out;
     carpetaState.uploadedByReq = {};
     carpetaState.qualificationSummary = null;
-    showToast(
-      out.unlocked
-        ? `Lista 1 a 1 desbloqueada: ${out.totalRequirements} requisitos oficiales para ${out.commune.name}.`
-        : `${out.totalRequirements} requisitos identificados para ${out.commune.name}. Paga $50.000 para desbloquear y auditar tu carpeta.`
-    );
+    if (!out.feasible) {
+      showToast('Evaluación lista: revisa los motivos por los que hoy no es factible y la alternativa recomendada.');
+    } else if (out.unlocked) {
+      showToast(`¡Factible! Checklist IA activo con ${out.totalRequirements} documentos para ${out.commune.name}.`);
+    } else {
+      showToast(`¡Tu patente es factible en ${out.commune.name}! Desbloquea el revisor IA por $50.000.`);
+    }
   } catch (err) {
     showToast(err.message);
   } finally {
@@ -3140,11 +3233,12 @@ async function loadPatentFolderRequirements() {
 async function handleCarpetaDocUpload(reqId, ev) {
   const file = ev.target.files?.[0];
   if (!file || !carpetaState.folderData) return;
-  showToast(`Auditando "${file.name}" contra los requisitos oficiales…`);
+  const reqObj = (carpetaState.folderData.requirements || []).find((r) => r.id === reqId);
+  showToast(`Revisando con IA "${file.name}" (${file.type.includes('image') ? 'foto' : 'PDF'})…`);
   try {
     const contentBase64 = await new Promise((resolve) => {
       const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result || '').slice(0, 2600000));
+      reader.onload = () => resolve(String(reader.result || '').slice(0, 8000000));
       reader.onerror = () => resolve('');
       reader.readAsDataURL(file);
     });
@@ -3153,6 +3247,8 @@ async function handleCarpetaDocUpload(reqId, ev) {
       headers: apiHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
         requirementId: reqId,
+        requirementTitle: reqObj?.title || '',
+        patentTypeName: carpetaState.folderData.patentType?.name || 'Patente Municipal',
         communeId: carpetaState.communeId,
         fileName: file.name,
         mimeType: file.type,
@@ -3200,13 +3296,13 @@ async function triggerDailySourcesRefresh() {
 async function contractCarpeta50kService() {
   const fd = carpetaState.folderData;
   if (!fd) {
-    showToast('Primero genera tu lista 1 a 1 de requisitos arriba.');
+    showToast('Primero completa el cuestionario y verifica si tu patente es factible.');
     return;
   }
   const name = carpetaState.applicantName.trim() || currentUser?.name || '';
   const email = carpetaState.applicantEmail.trim() || currentUser?.email || '';
   if (!name || !email) {
-    showToast('Ingresa tu nombre y correo para enviarte el enlace de pago ($50.000) y seguimiento.');
+    showToast('Ingresa tu nombre y correo de contacto para registrar tu solicitud y enviarte el enlace de pago.');
     return;
   }
   carpetaState.submitting = true;
@@ -3220,10 +3316,7 @@ async function contractCarpeta50kService() {
     }));
     const res = await fetch('/api/services/orders', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(authToken ? { Authorization: `Bearer ${authToken}` } : {})
-      },
+      headers: apiHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
         serviceId: 'carpeta_patente_50k',
         priceClp: 50000,
@@ -3231,16 +3324,21 @@ async function contractCarpeta50kService() {
         acceptedProposal: true,
         applicantName: name,
         applicantEmail: email,
+        applicantPhone: carpetaState.applicantPhone || currentUser?.phone || '',
+        patentTypeId: carpetaState.patentTypeId,
+        communeId: carpetaState.communeId,
         businessIdea: `${fd.patentType.name} — ${fd.activity.name}`,
         communeName: `${fd.commune.name} (${fd.commune.region})`,
-        address: fd.address || 'Aún sin local arrendado',
+        address: carpetaState.address || 'Aún sin local arrendado',
+        questionnaire: carpetaState.questionnaire,
         uploadedDocs
       })
     });
     const out = await res.json();
     if (!out.ok) throw new Error(out.error || 'No se pudo registrar el servicio.');
     carpetaState.lastOrder = out.order;
-    showToast(`¡Evaluación de Carpeta registrada (${out.order.code}) por $50.000!`);
+    if (out.checkoutUrl) window.open(out.checkoutUrl, '_blank', 'noopener');
+    showToast(`¡Solicitud enviada al equipo (${out.order.code})! Al confirmarse el pago se activa tu herramienta IA.`);
   } catch (err) {
     showToast(err.message);
   } finally {
@@ -3253,6 +3351,7 @@ function renderCarpetaPatentePage() {
   if (currentUser) {
     if (!carpetaState.applicantName) carpetaState.applicantName = currentUser.name || '';
     if (!carpetaState.applicantEmail) carpetaState.applicantEmail = currentUser.email || '';
+    if (!carpetaState.applicantPhone) carpetaState.applicantPhone = currentUser.phone || '';
   }
   const regionCommunes = BOOT.communes.filter((c) => c.region === carpetaState.region);
   if (!regionCommunes.some((c) => c.id === carpetaState.communeId) && regionCommunes[0]) {
@@ -3262,242 +3361,322 @@ function renderCarpetaPatentePage() {
   const patentTypes = BOOT.patentTypes || [];
   const allActs = BOOT.categories.flatMap((c) => c.activities.map((a) => ({ ...a, catName: c.name })));
   const fd = carpetaState.folderData;
-  const sync = BOOT.dailySync || {};
+  const q = carpetaState.questionnaire;
   const qual = carpetaState.qualificationSummary;
+  const lastCheckedStr = (fd?.dailyVerification?.lastVerifiedAt || BOOT.dailySync?.lastRunAt || new Date().toISOString()).slice(0, 10);
 
-  const lastCheckedStr = (fd?.dailyVerification?.lastVerifiedAt || sync.lastRunAt || new Date().toISOString()).slice(0, 10);
+  const pillBtn = (key, val, lbl) =>
+    `<button type="button" class="q-pill ${q[key] === val ? 'active' : ''}" onclick="setPatentQ('${key}','${val}')">${lbl}</button>`;
 
   return `
     <div class="page-header">
       <div>
-        <div class="eyebrow" style="color:var(--emerald)">ESCALÓN 2 · PRECISIÓN 1 A 1 EN LAS 346 COMUNAS DE CHILE</div>
-        <h1 class="h-panel">Construcción y Revisión de Carpeta de Patente Municipal.</h1>
-        <p class="page-header-desc">Ingresa tu comuna (aunque aún no arriendes local) y la patente que buscas. Te entregamos la lista exacta 1 a 1 con fuentes oficiales verificadas todos los días, puedes subir lo que ya tienes y te decimos al instante si calificas y qué te falta.</p>
+        <div class="eyebrow" style="color:#047857">OPCIÓN 2 · ASESORÍA DE PATENTE + CHECKLIST IA</div>
+        <h1 class="h-panel">Elige tu patente, tu comuna y te decimos si es factible.</h1>
+        <p class="page-header-desc">Responde unas preguntas rápidas en palabras simples. Si tu patente es factible, puedes activar la herramienta IA que crea tu lista exacta de documentos y revisa cada PDF o foto que subas con visto bueno.</p>
       </div>
-      <button type="button" class="btn btn-outline" onclick="triggerDailySourcesRefresh()">↻ Verificar fuentes hoy (${escapeHtml(lastCheckedStr)})</button>
+      <button type="button" class="btn btn-outline" onclick="triggerDailySourcesRefresh()">↻ Fuentes hoy (${escapeHtml(lastCheckedStr)})</button>
     </div>
 
-    ${
-      carpetaState.lastOrder
-        ? `
-      <div class="card" style="margin-bottom:18px;border-color:rgba(16,185,129,0.5);background:var(--emerald-soft)">
-        <div class="eyebrow" style="color:#065f46">SERVICIO SOLICITADO · ${escapeHtml(carpetaState.lastOrder.code)}</div>
-        <strong style="font-size:15px;display:block;margin:4px 0;color:#064e3b">Evaluación de Carpeta de Patente (${escapeHtml(carpetaState.lastOrder.priceFormatted)})</strong>
-        <p style="font-size:12.5px;color:#065f46;margin:0 0 10px">Recibimos tus antecedentes y archivos cargados para la evaluación 1 a 1 de tu carpeta. Te enviaremos el enlace de pago ($50.000). Si además necesitas evaluar el domicilio donde instalarás el negocio, corresponde a un servicio aparte de $50.000.</p>
-        <button type="button" class="btn btn-primary" onclick="openWorkspace('emprende')">Subir al Escalón 3: Inicio de Actividades →</button>
-      </div>`
-        : ''
-    }
+    <!-- PASO 1: SELECCIONAR PATENTE Y COMUNA -->
+    <div class="lc-section-flat">
+      <div class="eyebrow" style="margin-bottom:10px;color:var(--cobalt)">1 · ¿QUÉ PATENTE NECESITAS?</div>
+      <div class="patent-tile-grid">
+        ${patentTypes
+          .map(
+            (pt) => `
+          <button type="button" class="patent-tile ${pt.id === carpetaState.patentTypeId ? 'selected' : ''}" onclick="carpetaState.patentTypeId='${escapeHtml(pt.id)}';carpetaState.folderData=null;renderCurrentPanelPage();">
+            <strong style="font-size:13.5px;display:block;color:var(--graphite-900)">${escapeHtml(pt.shortName || pt.name)}</strong>
+            <span style="font-size:11.5px;color:var(--graphite-500);display:block;margin-top:3px;line-height:1.4">${escapeHtml(pt.plainSummary.slice(0, 88))}…</span>
+          </button>`
+          )
+          .join('')}
+      </div>
 
-    <!-- CONFIGURADOR DE COMUNA + PATENTE + RUBRO -->
-    <div class="card-lg" style="margin-bottom:20px">
       <div class="grid-2" style="gap:14px">
         <label class="field">
-          <span class="field-label">Región (16 regiones de Chile) ${qTip('Cobertura nacional completa en las 16 regiones y 346 comunas de Chile.')}</span>
+          <span class="field-label">Región (16 regiones de Chile)</span>
           <select class="select" onchange="carpetaState.region=this.value;const first=BOOT.communes.find(c=>c.region===this.value);if(first)carpetaState.communeId=first.id;renderCurrentPanelPage();">
             ${BOOT.regions.map((r) => `<option value="${escapeHtml(r)}" ${r === carpetaState.region ? 'selected' : ''}>${escapeHtml(r)}</option>`).join('')}
           </select>
         </label>
-
         <label class="field">
-          <span class="field-label">Comuna ${qTip('Selecciona cualquiera de las 346 comunas de Chile donde pedirás la patente.')}</span>
+          <span class="field-label">Comuna donde pedirás la patente</span>
           <select class="select" onchange="carpetaState.communeId=this.value">
             ${regionCommunes.map((c) => `<option value="${escapeHtml(c.id)}" ${c.id === carpetaState.communeId ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}
           </select>
         </label>
-
-        <label class="field">
-          <span class="field-label">Dirección del local (opcional si aún no arriendas) ${qTip('Si todavía no tienes un local arrendado, déjalo vacío: igual te entregamos la lista exacta 1 a 1 para tu comuna.')}</span>
-          <input class="input" type="text" placeholder="Ej: Av. Providencia 1234 (o déjalo vacío)" value="${escapeHtml(carpetaState.address)}" oninput="carpetaState.address=this.value" />
-        </label>
-
-        <label class="field">
-          <span class="field-label">Patente municipal que necesitas ${qTip('Elige el tipo exacto de patente según la Ley de Rentas Municipales (D.L. 3.063), Alcoholes (19.925) o MEF (19.749).')}</span>
-          <select class="select" onchange="carpetaState.patentTypeId=this.value">
-            ${patentTypes.map((pt) => `<option value="${escapeHtml(pt.id)}" ${pt.id === carpetaState.patentTypeId ? 'selected' : ''}>${escapeHtml(pt.name)}</option>`).join('')}
-          </select>
-        </label>
-
-        <label class="field">
-          <span class="field-label">Rubro o actividad comercial ${qTip('Selecciona el rubro principal o escríbelo con tus palabras en el campo de al lado.')}</span>
-          <select class="select" onchange="carpetaState.activityId=this.value;carpetaState.customRubro='';">
-            ${allActs.map((a) => `<option value="${escapeHtml(a.id)}" ${a.id === carpetaState.activityId ? 'selected' : ''}>${escapeHtml(a.name)} (${escapeHtml(a.catName)})</option>`).join('')}
-          </select>
-        </label>
-
-        <label class="field">
-          <span class="field-label">O escribe cualquier rubro específico (opcional)</span>
-          <input class="input" type="text" placeholder="Ej: Pizzería, clínica dental, taller mecánico, botillería..." value="${escapeHtml(carpetaState.customRubro)}" oninput="carpetaState.customRubro=this.value" />
-        </label>
-
-        <label class="field">
-          <span class="field-label">¿Quién solicita la patente?</span>
-          <select class="select" onchange="carpetaState.applicantType=this.value">
-            <option value="persona_natural" ${carpetaState.applicantType === 'persona_natural' ? 'selected' : ''}>Persona Natural (mi RUT personal)</option>
-            <option value="sociedad" ${carpetaState.applicantType === 'sociedad' ? 'selected' : ''}>Empresa / Sociedad (SpA, EIRL, Ltda.)</option>
-          </select>
-        </label>
-
-        <label class="field">
-          <span class="field-label">Situación del inmueble</span>
-          <select class="select" onchange="carpetaState.occupancyType=this.value">
-            <option value="arriendo" ${carpetaState.occupancyType === 'arriendo' ? 'selected' : ''}>Local arrendado</option>
-            <option value="sin_local_aun" ${carpetaState.occupancyType === 'sin_local_aun' ? 'selected' : ''}>Aún no arriendo local</option>
-            <option value="propio" ${carpetaState.occupancyType === 'propio' ? 'selected' : ''}>Inmueble propio</option>
-            <option value="comodato" ${carpetaState.occupancyType === 'comodato' ? 'selected' : ''}>Prestado / Comodato / Autorización familiar</option>
-          </select>
-        </label>
       </div>
 
-      <button type="button" class="btn btn-primary btn-lg" ${carpetaState.loading ? 'disabled' : ''} onclick="loadPatentFolderRequirements()">
-        ${carpetaState.loading ? 'Consultando requisitos oficiales…' : 'Generar lista exacta 1 a 1 de requisitos →'}
-      </button>
+      <!-- PASO 2: CUESTIONARIO SIMPLE PARA AFINAR FACTIBILIDAD -->
+      <div style="margin-top:14px">
+        <div class="eyebrow" style="margin-bottom:6px;color:var(--cobalt)">2 · CUESTIONARIO RÁPIDO SOBRE TU SITUACIÓN ACTUAL</div>
+
+        <div class="q-question-row">
+          <span style="font-size:13.5px;font-weight:500">¿Ya tienes local o lugar para operar?</span>
+          <div class="q-pill-group">
+            ${pillBtn('hasLocal', 'si_arrendado', 'Sí, arrendado')}
+            ${pillBtn('hasLocal', 'si_propio', 'Sí, propio')}
+            ${pillBtn('hasLocal', 'si_comodato', 'Prestado / familiar')}
+            ${pillBtn('hasLocal', 'aun_no', 'Aún no tengo')}
+          </div>
+        </div>
+
+        <div class="q-question-row">
+          <span style="font-size:13.5px;font-weight:500">¿Tienes Inicio de Actividades en el SII?</span>
+          <div class="q-pill-group">
+            ${pillBtn('hasSii', 'si', 'Sí, ya tengo')}
+            ${pillBtn('hasSii', 'no', 'No todavía')}
+            ${pillBtn('hasSii', 'en_tramite', 'En trámite')}
+          </div>
+        </div>
+
+        <div class="q-question-row">
+          <span style="font-size:13.5px;font-weight:500">¿Tu negocio vende/prepara alimentos o atiende salud?</span>
+          <div class="q-pill-group">
+            <button type="button" class="q-pill ${q.handlesFoodOrHealth ? 'active' : ''}" onclick="carpetaState.questionnaire.handlesFoodOrHealth=true;renderCurrentPanelPage();">Sí (alimentos / salud)</button>
+            <button type="button" class="q-pill ${!q.handlesFoodOrHealth ? 'active' : ''}" onclick="carpetaState.questionnaire.handlesFoodOrHealth=false;renderCurrentPanelPage();">No</button>
+          </div>
+        </div>
+
+        <div class="q-question-row">
+          <span style="font-size:13.5px;font-weight:500">¿El lugar tiene Recepción Definitiva municipal? ${qTip('Es el papel que confirma que la construcción del local está aprobada por la municipalidad.')}</span>
+          <div class="q-pill-group">
+            ${pillBtn('hasRecepcion', 'si', 'Sí tiene')}
+            ${pillBtn('hasRecepcion', 'no', 'No tiene')}
+            ${pillBtn('hasRecepcion', 'no_se', 'No lo sé')}
+          </div>
+        </div>
+
+        ${
+          carpetaState.patentTypeId === 'alcoholes'
+            ? `
+          <div class="q-question-row">
+            <span style="font-size:13.5px;font-weight:500">¿Está a menos de 100 m de un colegio, hospital o cuartel?</span>
+            <div class="q-pill-group">
+              ${pillBtn('nearSchoolOrHospital', 'no', 'No (más de 100 m)')}
+              ${pillBtn('nearSchoolOrHospital', 'si', 'Sí, está cerca')}
+              ${pillBtn('nearSchoolOrHospital', 'no_se', 'No lo sé')}
+            </div>
+          </div>`
+            : ''
+        }
+
+        ${
+          carpetaState.patentTypeId === 'mef'
+            ? `
+          <div class="q-question-row">
+            <span style="font-size:13.5px;font-weight:500">¿Vives en esa casa o departamento y la actividad es inofensiva (sin ruidos/olores)?</span>
+            <div class="q-pill-group">
+              ${pillBtn('livesAtProperty', 'si', 'Sí, vivo ahí')}
+              ${pillBtn('livesAtProperty', 'no', 'No vivo ahí')}
+            </div>
+          </div>`
+            : ''
+        }
+
+        ${
+          carpetaState.patentTypeId === 'profesional'
+            ? `
+          <div class="q-question-row">
+            <span style="font-size:13.5px;font-weight:500">¿Cuentas con título universitario o técnico superior legalizado?</span>
+            <div class="q-pill-group">
+              ${pillBtn('hasProfessionalDegree', 'si', 'Sí tengo título')}
+              ${pillBtn('hasProfessionalDegree', 'no', 'No tengo título')}
+            </div>
+          </div>`
+            : ''
+        }
+      </div>
+
+      <!-- OPCIONALES COLAPSADOS PARA MANTENER LA PANTALLA ULTRA LIMPIA -->
+      <details class="lc-collapse">
+        <summary>Detalles opcionales (rubro específico, tipo de sociedad, dirección, estado de CIP)</summary>
+        <div class="lc-collapse-body">
+          <div class="grid-2" style="gap:12px">
+            <label class="field">
+              <span class="field-label">Rubro o actividad</span>
+              <select class="select" onchange="carpetaState.activityId=this.value;carpetaState.customRubro='';">
+                ${allActs.map((a) => `<option value="${escapeHtml(a.id)}" ${a.id === carpetaState.activityId ? 'selected' : ''}>${escapeHtml(a.name)}</option>`).join('')}
+              </select>
+            </label>
+            <label class="field">
+              <span class="field-label">O escribe tu negocio libremente</span>
+              <input class="input" type="text" placeholder="Ej: Minimarket, barbería, botillería..." value="${escapeHtml(carpetaState.customRubro)}" oninput="carpetaState.customRubro=this.value" />
+            </label>
+            <label class="field">
+              <span class="field-label">¿Solicitas como Persona o Sociedad?</span>
+              <select class="select" onchange="setPatentQ('applicantType', this.value)">
+                <option value="persona_natural" ${q.applicantType === 'persona_natural' ? 'selected' : ''}>Persona Natural (mi RUT)</option>
+                <option value="sociedad" ${q.applicantType === 'sociedad' ? 'selected' : ''}>Empresa / Sociedad (SpA, EIRL, Ltda.)</option>
+              </select>
+            </label>
+            <label class="field">
+              <span class="field-label">¿Ya sabes qué dice el CIP del local?</span>
+              <select class="select" onchange="setPatentQ('hasCip', this.value)">
+                <option value="no_tengo" ${q.hasCip === 'no_tengo' ? 'selected' : ''}>Aún no tengo CIP</option>
+                <option value="si_permitido" ${q.hasCip === 'si_permitido' ? 'selected' : ''}>Sí, permite mi rubro</option>
+                <option value="si_prohibido" ${q.hasCip === 'si_prohibido' ? 'selected' : ''}>Sí, dice uso prohibido</option>
+              </select>
+            </label>
+            <label class="field">
+              <span class="field-label">Tipo de inmueble</span>
+              <select class="select" onchange="setPatentQ('propertyType', this.value)">
+                <option value="local_comercial" ${q.propertyType === 'local_comercial' ? 'selected' : ''}>Local comercial a la calle</option>
+                <option value="casa_vivienda" ${q.propertyType === 'casa_vivienda' ? 'selected' : ''}>Casa o vivienda</option>
+                <option value="edificio_condominio" ${q.propertyType === 'edificio_condominio' ? 'selected' : ''}>Edificio o condominio</option>
+                <option value="galpon_taller" ${q.propertyType === 'galpon_taller' ? 'selected' : ''}>Galpón o taller</option>
+              </select>
+            </label>
+            <label class="field">
+              <span class="field-label">Dirección del local (opcional)</span>
+              <input class="input" type="text" placeholder="Solo si ya tienes dirección" value="${escapeHtml(carpetaState.address)}" oninput="carpetaState.address=this.value" />
+            </label>
+          </div>
+        </div>
+      </details>
+
+      <div style="margin-top:14px">
+        <button type="button" class="btn btn-primary btn-lg" ${carpetaState.loading ? 'disabled' : ''} onclick="loadPatentFolderRequirements()">
+          ${carpetaState.loading ? 'Analizando tu factibilidad…' : 'Evaluar si mi patente es factible →'}
+        </button>
+      </div>
     </div>
 
     ${
       fd
-        ? fd.unlocked === false
+        ? `
+      <!-- VEREDICTO DE FACTIBILIDAD DE LA PATENTE -->
+      <div class="lc-section-flat">
+        <div style="padding:20px 22px;border-radius:14px;border:1px solid ${fd.feasible ? '#a7f3d0' : '#fecdd3'};background:${fd.feasible ? '#f0fdf4' : '#fff1f2'}">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:8px">
+            <span class="status-pill ${fd.statusCode === 'FACTIBLE' ? 'st-FAVORABLE' : fd.statusCode === 'NO_FACTIBLE' ? 'st-INCOMPATIBLE' : 'st-CONDICIONADO'}">
+              ${fd.feasible ? '✓ SÍ ES FACTIBLE' : '✕ NO ES FACTIBLE EN ESTA MODALIDAD'}
+            </span>
+            <span style="font-size:12px;color:var(--graphite-600)">${escapeHtml(fd.commune.name)} · ${escapeHtml(fd.patentType.name)}</span>
+          </div>
+          <h2 style="font-family:var(--font-heading);font-size:20px;font-weight:600;margin:4px 0 6px;color:var(--graphite-900)">${escapeHtml(fd.headline)}</h2>
+          <p style="font-size:13.5px;color:var(--graphite-700);margin:0 0 12px">${escapeHtml(fd.plainExplanation)}</p>
+          <ul style="margin:0;padding-left:18px;font-size:13px;color:var(--graphite-700);line-height:1.6">
+            ${(fd.keyFindings || []).map((k) => `<li>${escapeHtml(k)}</li>`).join('')}
+          </ul>
+          ${
+            !fd.feasible && fd.recommendedAlternative
+              ? `<div style="margin-top:14px;padding:12px 14px;border-radius:10px;background:#ffffff;border:1px solid #fecdd3">
+                  <strong style="font-size:13px;display:block">Alternativa recomendada: ${escapeHtml(fd.recommendedAlternative.title)}</strong>
+                  <span style="font-size:12.5px;color:var(--graphite-600);display:block;margin:3px 0 10px">${escapeHtml(fd.recommendedAlternative.reason)}</span>
+                  <button type="button" class="btn btn-primary" onclick="${fd.recommendedAlternative.action === 'nueva' ? "openWorkspace('nueva')" : `carpetaState.patentTypeId='${escapeHtml(fd.recommendedAlternative.patentTypeId || 'comercial')}';carpetaState.folderData=null;renderCurrentPanelPage();`}">Probar esta alternativa →</button>
+                </div>`
+              : ''
+          }
+        </div>
+      </div>
+
+      ${
+        !fd.feasible
+          ? ''
+          : fd.unlocked === false
           ? renderPaywallDeliveryBox({
-              title: `Carpeta de ${fd.patentType.name} — ${fd.commune.name} (${fd.totalRequirements} requisitos detectados)`,
+              title: `Desbloquea la Herramienta IA de Revisión Documental — ${fd.commune.name} (${fd.totalRequirements} documentos)`,
               priceFormatted: '$50.000',
               serviceId: 'carpeta_patente_50k',
               message: fd.paywallMessage,
               timeline: fd.timeline,
               extraTimeline: fd.municipalPatentTimeline
-                ? `Plazo municipal estimado de la patente una vez completa tu carpeta: ${fd.municipalPatentTimeline.daysLabel} (${fd.municipalPatentTimeline.legalRef}).`
+                ? `Tiempo estimado municipal de la patente: ${fd.municipalPatentTimeline.daysLabel}.`
                 : '',
-              summaryLine: `Incluye la lista 1 a 1 verificada con fuentes oficiales, auditoría de los archivos que subas y dictamen de calificación. (La evaluación del domicilio son $50.000 aparte).`,
               order: carpetaState.lastOrder,
               onPayClick: 'contractCarpeta50kService()',
               intakeFieldsHtml: `
                 <div class="grid-2" style="gap:10px;margin:12px 0">
-                  <label class="field" style="margin:0"><span class="field-label" style="color:rgba(255,255,255,0.75)">Tu nombre completo</span><input class="input" type="text" placeholder="Ej: Marcelo Sepúlveda" value="${escapeHtml(carpetaState.applicantName)}" oninput="carpetaState.applicantName=this.value" /></label>
-                  <label class="field" style="margin:0"><span class="field-label" style="color:rgba(255,255,255,0.75)">Correo para recibir tu informe</span><input class="input" type="email" placeholder="tu@correo.cl" value="${escapeHtml(carpetaState.applicantEmail)}" oninput="carpetaState.applicantEmail=this.value" /></label>
+                  <label class="field" style="margin:0"><span class="field-label">Tu nombre completo *</span><input class="input" type="text" placeholder="Ej: Marcelo Sepúlveda" value="${escapeHtml(carpetaState.applicantName)}" oninput="carpetaState.applicantName=this.value" /></label>
+                  <label class="field" style="margin:0"><span class="field-label">Correo de contacto *</span><input class="input" type="email" placeholder="tu@correo.cl" value="${escapeHtml(carpetaState.applicantEmail)}" oninput="carpetaState.applicantEmail=this.value" /></label>
                 </div>`
             })
           : `
-      <!-- PANEL EN VIVO DE CALIFICACIÓN Y AVANCE DE LA CARPETA -->
-      <div class="card-lg" style="margin-bottom:20px;border-color:${qual?.overallCode === 'NO_CALIFICA' ? '#fda4af' : qual?.overallCode === 'CALIFICA_LISTA' ? '#6ee7b7' : 'rgba(37,99,235,0.32)'}">
-        <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:14px;margin-bottom:14px">
+      <!-- HERRAMIENTA IA ACTIVA: CHECKLIST EN VIVO + SUBIDA PDF / FOTO -->
+      <div class="lc-section-flat">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:12px">
           <div>
-            <div class="eyebrow" style="color:var(--cobalt)">CARPETA 1 A 1 · ${escapeHtml(fd.commune.name.toUpperCase())} (${escapeHtml(fd.commune.region.toUpperCase())})</div>
-            <h2 style="font-family:var(--font-heading);font-size:20px;font-weight:500;margin:4px 0">${escapeHtml(fd.patentType.name)} — ${escapeHtml(fd.activity.name)}</h2>
-            <div style="font-size:12.5px;color:var(--graphite-500)">
-              ${fd.address ? `Dirección: <strong>${escapeHtml(fd.address)}</strong> · ` : '<em>Sin dirección arrendada aún — guía preventiva exacta</em> · '}
-              Código SII: <strong>${escapeHtml(fd.activity.siiCode)}</strong> · Normativa verificada: <strong>${escapeHtml(lastCheckedStr)}</strong>
-            </div>
+            <div class="eyebrow" style="color:var(--cobalt)">CHECKLIST IA ACTIVO · SUBE PDF O FOTO EN CADA PUNTO</div>
+            <h2 style="font-family:var(--font-heading);font-size:19px;font-weight:600;margin:4px 0 0">${escapeHtml(fd.patentType.name)} en ${escapeHtml(fd.commune.name)} (${fd.totalRequirements} documentos)</h2>
           </div>
           <span class="status-pill ${qual?.overallCode === 'NO_CALIFICA' ? 'st-INCOMPATIBLE' : qual?.overallCode === 'CALIFICA_LISTA' ? 'st-FAVORABLE' : 'st-CONDICIONADO'}">
-            ${escapeHtml(qual ? qual.overallLabel : `0/${fd.totalRequirements} documentos cargados`)}
+            ${escapeHtml(qual ? qual.overallLabel : `0/${fd.totalRequirements} revisados`)}
           </span>
         </div>
 
-        <div class="wizard-progress-rail" style="height:6px;margin-bottom:10px">
+        <div class="wizard-progress-rail" style="height:7px;margin-bottom:12px">
           <div class="wizard-progress-fill" style="width:${qual ? qual.completionPct : 0}%"></div>
         </div>
-        <p style="font-size:12.5px;color:var(--graphite-600);margin:0 0 12px">
-          ${escapeHtml(qual ? qual.plainExplanation : `Sube los archivos que ya tengas en cada fila de abajo: el sistema auditará automáticamente si cumplen, si calificas o qué te falta para tramitar sin rechazos en ${fd.commune.name}.`)}
+        <p style="font-size:13px;color:var(--graphite-600);margin:0 0 18px">
+          ${escapeHtml(qual ? qual.plainExplanation : 'A medida que subas cada documento (PDF o foto), nuestra IA lo revisará al instante y marcará ✅ si tiene visto bueno o ⚠️/❌ explicándote exactamente por qué no está bien y cómo solucionarlo.')}
         </p>
 
-        <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:11.5px">
-          <a href="${escapeHtml(fd.commune.rentasPortal)}" target="_blank" rel="noopener" style="color:var(--cobalt);text-decoration:underline">Portal Rentas / Patentes ${escapeHtml(fd.commune.name)} ↗</a>
-          <a href="${escapeHtml(fd.commune.domPortal)}" target="_blank" rel="noopener" style="color:var(--cobalt);text-decoration:underline">Dirección de Obras (DOM) ↗</a>
-          <a href="${escapeHtml(fd.commune.seremiPortal)}" target="_blank" rel="noopener" style="color:var(--emerald);text-decoration:underline">SEREMI de Salud ${escapeHtml(fd.commune.region)} ↗</a>
-        </div>
-      </div>
-
-      <!-- LISTA 1 A 1 CON SUBIDA Y AUDITORÍA POR DOCUMENTO -->
-      <div style="margin-bottom:22px">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-          <strong style="font-family:var(--font-heading);font-size:16px">Requisitos obligatorios 1 a 1 (${fd.totalRequirements})</strong>
-          <span class="eyebrow">SUBE LO QUE YA TENGAS PARA REVISIÓN</span>
-        </div>
-
-        ${fd.requirements
+        ${(fd.requirements || [])
           .map((r, idx) => {
             const up = carpetaState.uploadedByReq[r.id];
             const cardCls = up ? `st-${up.status}` : '';
+            const tick = !up ? '☐' : up.status === 'APROBADO' ? '✅' : up.status === 'NO_CALIFICA' ? '❌' : '⚠️';
             return `
             <div class="req-audit-card ${cardCls}">
               <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap">
-                <div style="flex:1;min-width:240px">
-                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:5px">
+                <div style="flex:1;min-width:250px">
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px">
+                    <span style="font-size:17px">${tick}</span>
                     <span class="eyebrow" style="color:var(--cobalt)">#${String(idx + 1).padStart(2, '0')} · ${escapeHtml(r.category)}</span>
                     ${
                       up
                         ? `<span class="status-pill ${up.status === 'APROBADO' ? 'st-FAVORABLE' : up.status === 'NO_CALIFICA' ? 'st-INCOMPATIBLE' : 'st-CONDICIONADO'}">${escapeHtml(up.verdictLabel)}</span>`
-                        : `<span class="status-pill st-INSUFICIENTE">Pendiente</span>`
+                        : `<span class="status-pill st-INSUFICIENTE">Falta subir</span>`
                     }
                   </div>
-                  <strong style="font-size:14px;display:block;margin-bottom:4px">${escapeHtml(r.title)}</strong>
-                  <p style="font-size:12.5px;color:var(--graphite-600);margin:0 0 6px">${escapeHtml(r.plainWhatIsIt)}</p>
-                  <div style="font-size:11.5px;color:var(--graphite-500);line-height:1.6">
-                    <div><strong>Dónde se obtiene:</strong> ${escapeHtml(r.whereToGet)} · <strong>Vigencia:</strong> ${escapeHtml(r.validity)}</div>
-                    <div><strong>Fuente legal confirmada:</strong> <a href="${escapeHtml(r.sourceUrl)}" target="_blank" rel="noopener" style="color:var(--cobalt);text-decoration:underline">${escapeHtml(r.legalSource)} ↗</a></div>
-                    <div style="color:#92400e"><strong>⚠ Ojo para evitar rechazo:</strong> ${escapeHtml(r.rejectionTrap)}</div>
-                  </div>
+                  <strong style="font-size:14.5px;display:block;margin-bottom:4px">${escapeHtml(r.title)}</strong>
+                  <p style="font-size:13px;color:var(--graphite-600);margin:0 0 6px">${escapeHtml(r.plainWhatIsIt)}</p>
+                  ${r.priorityNote ? `<div style="font-size:12px;color:#1d4ed8;margin-bottom:6px">💡 ${escapeHtml(r.priorityNote)}</div>` : ''}
+
+                  <details class="lc-collapse" style="margin:8px 0">
+                    <summary>Dónde obtenerlo y consejos para evitar rechazo</summary>
+                    <div class="lc-collapse-body" style="font-size:12px;color:var(--graphite-600);line-height:1.6">
+                      <div><strong>Dónde se obtiene:</strong> ${escapeHtml(r.whereToGet)}</div>
+                      <div><strong>Vigencia:</strong> ${escapeHtml(r.validity)} · <a href="${escapeHtml(r.sourceUrl)}" target="_blank" rel="noopener" style="color:var(--cobalt)">${escapeHtml(r.legalSource)} ↗</a></div>
+                      <div style="color:#92400e;margin-top:4px"><strong>⚠ Evita este error:</strong> ${escapeHtml(r.rejectionTrap)}</div>
+                    </div>
+                  </details>
+
                   ${
                     up
-                      ? `<div style="margin-top:8px;padding:8px 11px;border-radius:8px;background:#fff;border:1px solid var(--border);font-size:12px">
-                          <strong>Archivo revisado (${escapeHtml(up.fileName)}):</strong> ${escapeHtml(up.plainVerdict)}
+                      ? `<div style="margin-top:8px;padding:10px 13px;border-radius:10px;background:#ffffff;border:1px solid var(--border);font-size:12.5px">
+                          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:4px">
+                            <strong>${escapeHtml(up.fileFormat || 'Archivo')}: ${escapeHtml(up.fileName)}</strong>
+                            ${
+                              up.fileUrl
+                                ? `<div style="display:flex;gap:8px">
+                                    <a href="${escapeHtml(up.fileUrl)}" target="_blank" rel="noopener" style="color:var(--cobalt);font-weight:500">Ver archivo ↗</a>
+                                    <a href="${escapeHtml(up.fileUrl)}?download=1" style="color:var(--graphite-600)">Descargar</a>
+                                  </div>`
+                                : ''
+                            }
+                          </div>
+                          <div>${escapeHtml(up.plainVerdict)}</div>
+                          ${up.whyNotOk ? `<div style="color:#9f1239;margin-top:4px"><strong>Por qué no está bien:</strong> ${escapeHtml(up.whyNotOk)}</div>` : ''}
+                          ${up.howToFix ? `<div style="color:#065f46;margin-top:4px"><strong>Cómo corregirlo:</strong> ${escapeHtml(up.howToFix)}</div>` : ''}
                         </div>`
                       : ''
                   }
                 </div>
 
                 <label class="btn ${up ? 'btn-outline' : 'btn-primary'}" style="cursor:pointer;flex-shrink:0">
-                  <span>${up ? '↻ Reemplazar archivo' : '↑ Subir y revisar'}</span>
-                  <input type="file" accept=".pdf,.png,.jpg,.jpeg,.txt,.doc,.docx" style="display:none" onchange="handleCarpetaDocUpload('${escapeHtml(r.id)}', event)" />
+                  <span>${up ? '↻ Subir corregido' : '↑ Subir PDF o foto'}</span>
+                  <input type="file" accept=".pdf,image/*,.txt" style="display:none" onchange="handleCarpetaDocUpload('${escapeHtml(r.id)}', event)" />
                 </label>
               </div>
             </div>`;
           })
           .join('')}
-      </div>
-
-      <!-- SERVICIO DE EVALUACIÓN DE CARPETA ($50.000 — SOLO EVALUACIÓN DE CARPETA; DOMICILIO $50.000 APARTE) -->
-      <div class="card-lg" style="background:linear-gradient(145deg,#111318 0%,#1e293b 100%);color:#fff;border-color:#334155">
-        <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:14px;margin-bottom:14px">
-          <div>
-            <span style="font-family:var(--font-mono);font-size:9.5px;letter-spacing:0.16em;padding:4px 10px;border-radius:999px;background:rgba(16,185,129,0.2);color:#6ee7b7">ESCALÓN 2 · SOLO EVALUACIÓN DE CARPETA</span>
-            <h2 style="font-family:var(--font-heading);font-size:22px;font-weight:400;margin:8px 0 4px;color:#fff">Evaluación Profesional de tu Carpeta de Patente</h2>
-            <p style="font-size:13px;color:rgba(255,255,255,0.75);margin:0;max-width:660px">
-              Este valor de <strong>$50.000 corresponde exclusivamente a la evaluación 1 a 1 de tu carpeta</strong> en ${escapeHtml(fd.commune.name)}: auditamos los documentos que subiste, te confirmamos si calificas o no y te entregamos el detalle exacto de qué corregir o completar. <em>La evaluación del domicilio donde pondrás el negocio es un servicio aparte de $50.000.</em>
-            </p>
-          </div>
-          <div style="text-align:right">
-            <div style="font-family:var(--font-mono);font-size:10px;color:#93c5fd">SOLO EVALUACIÓN CARPETA</div>
-            <div style="font-family:var(--font-heading);font-size:34px;font-weight:500;color:#fff;line-height:1.1">$50.000</div>
-            <div style="font-size:11px;color:rgba(255,255,255,0.6)">Evaluación domicilio: $50.000 aparte</div>
-          </div>
-        </div>
-
-        <div class="grid-2" style="gap:12px;margin-bottom:14px">
-          <label class="field" style="margin:0">
-            <span class="field-label" style="color:rgba(255,255,255,0.75)">Tu nombre completo</span>
-            <input class="input" type="text" placeholder="Ej: Marcelo Sepúlveda" value="${escapeHtml(carpetaState.applicantName)}" oninput="carpetaState.applicantName=this.value" />
-          </label>
-          <label class="field" style="margin:0">
-            <span class="field-label" style="color:rgba(255,255,255,0.75)">Correo para seguimiento y dictamen</span>
-            <input class="input" type="email" placeholder="tu@correo.cl" value="${escapeHtml(carpetaState.applicantEmail)}" oninput="carpetaState.applicantEmail=this.value" />
-          </label>
-        </div>
-
-        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
-          <button type="button" class="btn btn-white btn-lg" ${carpetaState.submitting ? 'disabled' : ''} onclick="contractCarpeta50kService()">
-            ${carpetaState.submitting ? 'Registrando solicitud…' : 'Contratar Evaluación de Carpeta ($50.000) →'}
-          </button>
-          <button type="button" class="btn btn-dark-ghost btn-lg" onclick="requestQuickComplementService('evaluacion_domicilio_50k', '${escapeHtml(fd.activity.name)}', '${escapeHtml(fd.address || '')}', '${escapeHtml(fd.commune.id)}')">
-            + Evaluar también el domicilio ($50.000 aparte)
-          </button>
-        </div>
       </div>`
-        : `
-      <div class="empty-dashed">
-        <div style="font-size:22px;color:var(--emerald)">📋</div>
-        <h3>Selecciona tu comuna y tipo de patente arriba</h3>
-        <p>En segundos te mostraremos la lista 1 a 1 exacta con fuentes oficiales verificadas hoy para cualquiera de las 346 comunas de Chile.</p>
-      </div>`
+      }`
+        : ''
     }
   `;
 }

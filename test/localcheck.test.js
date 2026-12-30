@@ -366,12 +366,69 @@ test('HTTP Server: Paywall, Admin Free Unlimited Access, Institutional Routing (
     assert.equal(paidAud.status, 'NO_CALIFICA');
     assert.equal(paidAud.qualificationSummary.overallCode, 'NO_CALIFICA');
 
-    // Admin operations panel lists orders & email dispatches
+    // Admin operations panel lists orders & email dispatches (including instant admin lead notice!)
     const adminOpsRes = await fetch(`${base}/api/admin/operations`, { headers: adminHeaders });
     assert.equal(adminOpsRes.status, 200);
     const adminOps = await adminOpsRes.json();
     assert.ok(adminOps.orders.length >= 2);
-    assert.ok(adminOps.emailDispatches.length >= 5);
+    assert.ok(adminOps.emailDispatches.some((d) => d.purpose === 'admin_new_client_lead' && d.to === 'msepulvedavargass@gmail.com'));
+
+    // Test v2.0.0 Patent Advisor Questionnaire -> Feasibility Verdict -> In-App Report Publishing
+    const nonFeasibleRes = await fetch(`${base}/api/patent-advisor/evaluate`, {
+      method: 'POST',
+      headers: userHeaders,
+      body: JSON.stringify({
+        communeId: 'providencia',
+        patentTypeId: 'alcoholes',
+        questionnaire: { nearSchoolOrHospital: 'si', hasLocal: 'si_arrendado' }
+      })
+    });
+    const nonFeasible = await nonFeasibleRes.json();
+    assert.equal(nonFeasible.ok, true);
+    assert.equal(nonFeasible.feasible, false);
+    assert.equal(nonFeasible.canUnlockAiTool, false);
+    assert.ok(nonFeasible.recommendedAlternative);
+
+    const feasibleUnpaidRes = await fetch(`${base}/api/patent-advisor/evaluate`, {
+      method: 'POST',
+      headers: userHeaders,
+      body: JSON.stringify({
+        communeId: 'providencia',
+        patentTypeId: 'comercial',
+        questionnaire: { hasLocal: 'si_arrendado', hasSii: 'no', hasRecepcion: 'si', hasCip: 'no_tengo' }
+      })
+    });
+    const feasibleUnpaid = await feasibleUnpaidRes.json();
+    assert.equal(feasibleUnpaid.ok, true);
+    assert.equal(feasibleUnpaid.feasible, true);
+    assert.equal(feasibleUnpaid.canUnlockAiTool, true);
+    assert.equal(feasibleUnpaid.unlocked, true, 'User already has a paid carpeta_patente_50k order from step 6');
+
+    // Admin publishes final verified report directly into the client's app
+    const pubRepRes = await fetch(`${base}/api/admin/orders/${domOrder.order.id}/publish-report`, {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({
+        verdict: 'FAVORABLE',
+        summary: 'CIP confirmado en Las Condes. Compatible con cafetería al paso.',
+        findings: ['Zona comercial mixta aprobada', 'Recepción Definitiva vigente'],
+        dryRun: true
+      })
+    });
+    assert.equal(pubRepRes.status, 200);
+    const pubRep = await pubRepRes.json();
+    assert.equal(pubRep.order.finalReport.status, 'LISTO');
+
+    // Client sees published report directly inside the app via /api/orders/my-reports
+    const myRepRes = await fetch(`${base}/api/orders/my-reports`, { headers: userHeaders });
+    const myRep = await myRepRes.json();
+    assert.equal(myRep.ok, true);
+    assert.ok(myRep.reports.some((r) => r.id === domOrder.order.id && r.finalReport?.status === 'LISTO' && r.finalReport?.verdict === 'FAVORABLE'));
+
+    // Verify /descargar-android redirects to latest APK release
+    const apkRedir = await fetch(`${base}/descargar-android`, { redirect: 'manual' });
+    assert.equal(apkRedir.status, 302);
+    assert.ok((apkRedir.headers.get('location') || '').includes('LocalCheck-Android.apk'));
 
     // Auxiliary public tools (daily sync, rubro resolver, autofill)
     const dsRes = await fetch(`${base}/api/normativa/daily-status`);

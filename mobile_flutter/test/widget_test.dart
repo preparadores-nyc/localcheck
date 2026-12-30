@@ -3,20 +3,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:localcheck_app/main.dart';
 
 void main() {
-  testWidgets('LOCALCHECK White & Graphite workspace renders cleanly with zero fake records', (WidgetTester tester) async {
+  testWidgets('LOCALCHECK 2-choice native portal renders cleanly', (WidgetTester tester) async {
     await tester.pumpWidget(const LocalCheckApp());
-    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 200));
 
-    expect(find.text('LOCAL'), findsOneWidget);
-    expect(find.text('CHECK'), findsOneWidget);
-    expect(find.text('RESUMEN'), findsOneWidget);
-    expect(find.text('Nueva evaluación'), findsOneWidget);
+    expect(find.text('LOCALCHECK'), findsOneWidget);
+    expect(find.text('Revisar una dirección'), findsOneWidget);
 
-    await tester.scrollUntilVisible(
-      find.text('Aún no has realizado evaluaciones.'),
-      200.0,
-      scrollable: find.byType(Scrollable).first,
-    );
-    expect(find.text('Aún no has realizado evaluaciones.'), findsOneWidget);
+    await tester.drag(find.byType(ListView).first, const Offset(0, -350));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('Asesoría para una patente'), findsOneWidget);
   });
 }

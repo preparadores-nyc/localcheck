@@ -236,6 +236,53 @@ async function dispatchOrderOfficialEmails({ order, timeline, dryRun = false, se
   };
 }
 
+/**
+ * Notificación interna inmediata SOLO al administrador (msepulvedavargass@gmail.com)
+ * apenas un cliente solicita un servicio o evaluación de dirección/patente.
+ * REGLA CRÍTICA: Jamás envía informes ni correos de entrega al cliente antes de confirmarse el pago.
+ */
+async function notifyAdminNewClientRequest({ order, timeline, dryRun = false }) {
+  const routing = timeline?.institutionalRouting || {};
+  const subject = `[NUEVA SOLICITUD LOCALCHECK ${order.code}] ${order.serviceName} — ${order.communeName || routing.communeName || 'Chile'}`;
+  const text = [
+    `Nueva solicitud ingresada en LOCALCHECK (${order.code})`,
+    '',
+    `ESTADO DE PAGO: ${order.paymentStatus} (${order.priceFormatted})`,
+    `SERVICIO: ${order.serviceName}`,
+    `PLAZO INFORMADO AL CLIENTE: ${timeline?.daysLabel || 'Por definir'} (${timeline?.estimatedDateFrom || '-'} al ${timeline?.estimatedDateTo || '-'})`,
+    '',
+    'DATOS DEL CLIENTE:',
+    `- Nombre: ${order.applicantName || 'No indicado'}`,
+    `- Correo contacto: ${order.applicantEmail || 'No indicado'}`,
+    `- Teléfono / WhatsApp: ${order.applicantPhone || 'No indicado'}`,
+    `- RUT: ${order.applicantRut || 'No indicado'}`,
+    '',
+    'QUÉ SOLICITA:',
+    `- Comuna: ${order.communeName || routing.communeName || 'No indicada'}`,
+    `- Dirección: ${order.address || 'Solo comuna (sin local aún)'}`,
+    `- Rol SII: ${order.rolSii || 'No indicado'}`,
+    `- Rubro / Idea: ${order.businessIdea || 'No indicado'}`,
+    `- Tipo de patente: ${order.patentTypeId || 'comercial'}`,
+    order.questionnaire ? `- Cuestionario situación: ${JSON.stringify(order.questionnaire)}` : null,
+    '',
+    'CANALES OFICIALES ASOCIADOS:',
+    ...(routing.entities || []).map((e) => `• ${e.role}: ${e.entityName}${e.email ? ` (${e.email})` : ''}`),
+    '',
+    'Recuerda: la respuesta final al cliente se habilita en la app y por correo únicamente tras confirmar el pago.'
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  return sendFromAdminEmail({
+    to: ADMIN_EMAIL,
+    subject,
+    text,
+    orderCode: order.code,
+    purpose: 'admin_new_client_lead',
+    dryRun
+  });
+}
+
 function listRecentEmailDispatches(limit = 50) {
   return readEmailLog().dispatches.slice(0, limit);
 }
@@ -243,6 +290,7 @@ function listRecentEmailDispatches(limit = 50) {
 module.exports = {
   getSmtpConfig,
   sendFromAdminEmail,
+  notifyAdminNewClientRequest,
   dispatchOrderOfficialEmails,
   listRecentEmailDispatches
 };

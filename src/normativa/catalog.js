@@ -919,84 +919,85 @@ const STRUCTURED_RULES = [
 const PRICING_PLANS = [
   {
     id: 'evaluacion_domicilio_50k',
-    name: 'Evaluación de Domicilio / Local',
-    tag: 'ESCALÓN 1 · SERVICIO APARTE',
+    name: 'Evaluación de Dirección',
+    tag: 'FACTIBILIDAD DE LOCAL',
     priceClp: 50000,
     priceFormatted: '$50.000',
-    cadence: 'por domicilio',
+    cadence: 'pago único por dirección',
     limitEvaluations: 1,
-    target: 'Emprendedores e inversionistas que quieren evaluar el domicilio donde instalarán su negocio.',
+    target: 'Emprendedores e inversionistas que quieren confirmar si un local sirve para su negocio antes de arrendar.',
     features: [
-      'Evaluación completa de factibilidad del domicilio y actividad comercial',
-      'Consulta pública real del entorno y verificación de restricciones urbanísticas',
-      'Creación de Pasaporte Comercial digital reutilizable del inmueble',
-      'Informe PDF con diagnóstico en 4 estados (no incluye evaluación de carpeta)'
+      'Evaluación completa de factibilidad en cualquiera de las 346 comunas de Chile',
+      'Consulta a fuentes y canales oficiales (DOM, MOP, SEREMI, SEC, ISP)',
+      'Plazo estimado claro de respuesta y entrega directa dentro de la app',
+      'Pasaporte Comercial reutilizable e informe PDF descargable'
     ]
   },
   {
     id: 'carpeta_patente_50k',
-    name: 'Evaluación de Carpeta de Patente',
-    tag: 'ESCALÓN 2 · SERVICIO APARTE',
-    badge: '1 A 1',
+    name: 'Asesoría y Revisión Documental IA',
+    tag: 'PATENTE MUNICIPAL',
+    badge: 'IA + CHECKLIST',
     highlighted: true,
     priceClp: 50000,
     priceFormatted: '$50.000',
-    cadence: 'por carpeta',
+    cadence: 'pago único por patente',
     limitEvaluations: 1,
-    target: 'Quienes ya tienen documentos y quieren validar 1 a 1 si su carpeta califica para pedir patente.',
+    target: 'Quienes ya confirmaron factibilidad de su patente y quieren armar y revisar toda su carpeta sin rechazos.',
     features: [
-      'Lista exacta 1 a 1 de requisitos para tu patente en cualquiera de las 346 comunas',
-      'Revisión y evaluación de los documentos que subas (si cumplen o tienen observaciones)',
-      'Dictamen claro de si calificas o no y detalle exacto de qué documentos te faltan',
-      'Servicio solo de evaluación de carpeta (evaluación de domicilio es $50.000 aparte)'
+      'Checklist personalizado 1 a 1 según tu patente, comuna y situación real',
+      'Subida de documentos en PDF o foto con revisión IA inmediata',
+      'Visto bueno automático (✅ cumple / ⚠️ por qué no cumple y cómo corregirlo)',
+      'Guía clara paso a paso de cada documento pendiente hasta quedar listo'
     ]
   },
   {
-    id: 'corredor_pro',
-    name: 'Corredor Pro',
-    tag: 'MENSUAL',
-    priceClp: 49990,
-    priceFormatted: '$49.990 mensual',
+    id: 'pack_apertura_total',
+    name: 'Pack Apertura Total',
+    tag: 'DIRECCIÓN + PATENTE IA',
+    badge: 'AHORRA $10.010',
+    priceClp: 89990,
+    priceFormatted: '$89.990',
+    cadence: 'pago único combinado',
+    limitEvaluations: 2,
+    target: 'Emprendedores que quieren evaluar su dirección y además desbloquear la herramienta IA de revisión de patente.',
+    features: [
+      'Incluye Evaluación completa de Dirección (valor normal $50.000)',
+      'Incluye Herramienta IA de Revisión Documental de Patente (valor normal $50.000)',
+      'Seguimiento unificado y entrega de resultados dentro de la app',
+      'Acompañamiento prioritario por WhatsApp o correo con nuestro equipo'
+    ]
+  },
+  {
+    id: 'inicio_actividades_100k',
+    name: 'Inicio de Actividades SII',
+    tag: 'PAQUETE EMPRENDE',
+    priceClp: 100000,
+    priceFormatted: '$100.000',
+    cadence: 'pago único completo',
+    limitEvaluations: 1,
+    target: 'Personas o sociedades que necesitan iniciar actividades en el SII sin errores de categoría o régimen.',
+    features: [
+      'Análisis inteligente de Primera vs Segunda Categoría y régimen Pro Pyme',
+      'Autollenado de formularios a partir de tus documentos subidos',
+      'Creación de Clave Tributaria SII incluida sin costo extra si no tienes',
+      'Tramitación completa de Inicio de Actividades y códigos CIIU exactos'
+    ]
+  },
+  {
+    id: 'inmobiliaria_pro',
+    name: 'Corredor e Inmobiliaria Pro',
+    tag: 'PLAN MENSUAL B2B',
+    priceClp: 119990,
+    priceFormatted: '$119.990/mes',
     cadence: 'mensual',
     limitEvaluations: 15,
-    target: 'Corredores comerciales que necesitan respaldar su cartera activa.',
+    target: 'Corredores comerciales, inmobiliarias y franquicias con múltiples locales en evaluación.',
     features: [
-      'Hasta 15 evaluaciones y pasaportes comerciales al mes',
-      'Expedientes reutilizables para múltiples interesados',
-      'Enlaces compartidos revocables por propiedad',
-      'Informes PDF con tus datos de contacto comercial'
-    ]
-  },
-  {
-    id: 'inmobiliaria',
-    name: 'Inmobiliaria',
-    tag: 'MENSUAL',
-    priceClp: 119990,
-    priceFormatted: '$119.990 mensual',
-    cadence: 'mensual',
-    limitEvaluations: 50,
-    target: 'Inmobiliarias comerciales y administradoras de activos.',
-    features: [
-      'Hasta 50 evaluaciones mensuales y gestión de cartera',
-      'Marca blanca completa (logo, colores y pie corporativo)',
-      'Comparador de hasta 10 ubicaciones incluido',
-      'Historial trazable de documentos y actualizaciones'
-    ]
-  },
-  {
-    id: 'comparacion_avanzada',
-    name: 'Comparación avanzada',
-    tag: 'POR PROYECTO',
-    priceClp: 149990,
-    priceFormatted: 'desde $149.990',
-    cadence: 'por proyecto',
-    limitEvaluations: 10,
-    target: 'Franquicias y cadenas que contrastan múltiples locales candidatos.',
-    features: [
-      'Matriz comparativa de hasta 10 ubicaciones bajo la misma actividad',
-      'Contraste verificable de restricciones y brechas documentales',
-      'Sin puntuaciones arbitrarias ni ganadores inventados',
-      'Informe comparativo exportable en PDF para comité de expansión'
+      'Hasta 15 evaluaciones de dirección y pasaportes reutilizables al mes',
+      'Comparador de hasta 10 locales bajo el mismo rubro',
+      'Informes PDF con marca blanca y enlaces privados compartibles',
+      'Soporte directo prioritario con el equipo de gestión'
     ]
   }
 ];

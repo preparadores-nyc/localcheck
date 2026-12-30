@@ -1,7 +1,14 @@
 'use strict';
 
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
 const { parseChileanDocument } = require('./autofill');
 const { readDailySyncState } = require('./dailySourceSync');
+
+const UPLOADS_DIR =
+  process.env.LOCALCHECK_UPLOADS_DIR ||
+  path.resolve(__dirname, '..', '..', 'data', 'patent-uploads');
 
 const PATENT_TYPES = [
   {
@@ -582,9 +589,379 @@ function summarizeFolderQualification(requirements = [], uploadedByReq = {}) {
   };
 }
 
+/**
+ * Evalúa la factibilidad real de obtener una patente específica en una comuna de Chile
+ * según un cuestionario simple de la situación actual del cliente.
+ * Solo cuando `feasible === true` se ofrece desbloquear la herramienta IA de revisión documental ($50.000).
+ */
+function evaluatePatentFeasibility({
+  commune,
+  patentTypeId = 'comercial',
+  activity,
+  address = '',
+  questionnaire = {}
+}) {
+  const pType = PATENT_TYPES.find((p) => p.id === patentTypeId) || PATENT_TYPES[0];
+  const q = {
+    hasLocal: String(questionnaire.hasLocal || (String(address || '').trim() ? 'si_arrendado' : 'aun_no')), // si_arrendado | si_propio | si_comodato | aun_no
+    propertyType: String(questionnaire.propertyType || 'local_comercial'), // local_comercial | casa_vivienda | edificio_condominio | galpon_taller
+    applicantType: String(questionnaire.applicantType || 'persona_natural'), // persona_natural | sociedad
+    hasSii: String(questionnaire.hasSii || 'no'), // si | no | en_tramite
+    hasRecepcion: String(questionnaire.hasRecepcion || 'no_se'), // si | no | no_se
+    hasCip: String(questionnaire.hasCip || 'no_tengo'), // si_permitido | si_prohibido | no_tengo
+    handlesFoodOrHealth: Boolean(questionnaire.handlesFoodOrHealth || activity?.requiresSeremiSalud),
+    nearSchoolOrHospital: String(questionnaire.nearSchoolOrHospital || 'no_se'), // no | si | no_se (alcoholes)
+    isInofensiva: String(questionnaire.isInofensiva || 'si'), // si | no | no_se (mef / industrial)
+    livesAtProperty: String(questionnaire.livesAtProperty || 'si'), // si | no (mef)
+    hasProfessionalDegree: String(questionnaire.hasProfessionalDegree || 'si') // si | no (profesional)
+  };
+
+  const occupancyMap = {
+    si_arrendado: 'arriendo',
+    si_propio: 'propio',
+    si_comodato: 'comodato',
+    aun_no: 'sin_local_aun'
+  };
+
+  const folder = buildPatentFolderRequirements({
+    commune,
+    patentTypeId: pType.id,
+    activity,
+    applicantType: q.applicantType,
+    occupancyType: occupancyMap[q.hasLocal] || 'arriendo',
+    address
+  });
+
+  // Filtrar o enriquecer requisitos de la lista IA según la situación real del cuestionario
+  const tailoredRequirements = folder.requirements.map((r) => {
+    const copy = { ...r, priorityNote: null, situationStatus: 'PENDIENTE' };
+    if (r.id === 'req_inicio_sii' && q.hasSii === 'no') {
+      copy.priorityNote = 'Aún no tienes Inicio de Actividades en el SII. Puedes gestionarlo antes o contratar nuestro Paquete Inicio SII.';
+    }
+    if (r.id === 'req_recepcion' && q.hasRecepcion === 'no') {
+      copy.priorityNote = 'Tu inmueble no tiene Recepción Definitiva al día: necesitarás regularización DOM o evaluar Patente Provisoria (Ley 21.755).';
+    }
+    if (r.id === 'req_cip' && q.hasCip === 'no_tengo') {
+      copy.priorityNote = `Debes solicitar el CIP en la DOM de ${commune.name} (o pedirnos la Evaluación de Dirección para tramitarlo por ti).`;
+    }
+    return copy;
+  });
+
+  // Reglas de factibilidad reales en lenguaje simple
+  let feasible = true;
+  let statusCode = 'FACTIBLE'; // FACTIBLE | FACTIBLE_CON_CONDICIONES | NO_FACTIBLE
+  const keyFindings = [];
+  const nextSteps = [];
+  let recommendedAlternative = null;
+
+  if (q.hasCip === 'si_prohibido') {
+    feasible = false;
+    statusCode = 'NO_FACTIBLE';
+    keyFindings.push(
+      `El Certificado de Informaciones Previas (CIP) indica que el uso de suelo está PROHIBIDO en esa dirección de ${commune.name}. Con un CIP prohibido, la municipalidad rechazará automáticamente la patente.`
+    );
+    recommendedAlternative = {
+      title: 'Evalúa otra dirección compatible antes de pagar trámites',
+      action: 'nueva',
+      reason: 'Usa nuestra Evaluación de Dirección para verificar otro local antes de firmar arriendo.'
+    };
+  } else if (pType.id === 'alcoholes' && q.nearSchoolOrHospital === 'si') {
+    feasible = false;
+    statusCode = 'NO_FACTIBLE';
+    keyFindings.push(
+      'La Ley N° 19.925 (Art. 8°) prohíbe otorgar patentes de alcoholes a menos de 100 metros de establecimientos educacionales, de salud o cuarteles.'
+    );
+    recommendedAlternative = {
+      title: 'Cambiar de ubicación (>100 m) o tramitar Patente Comercial sin venta de alcohol',
+      action: 'carpeta',
+      patentTypeId: 'comercial',
+      reason: 'Una Patente Comercial tradicional (sin alcohol) no tiene esta restricción de distancia.'
+    };
+  } else if (pType.id === 'profesional' && q.hasProfessionalDegree === 'no') {
+    feasible = false;
+    statusCode = 'NO_FACTIBLE';
+    keyFindings.push(
+      'La Patente Profesional (D.L. 3.063 Art. 32) exige obligatoriamente título universitario o técnico de nivel superior legalizado.'
+    );
+    recommendedAlternative = {
+      title: 'Solicitar Patente Comercial o Microempresa Familiar (MEF)',
+      action: 'carpeta',
+      patentTypeId: q.propertyType === 'casa_vivienda' ? 'mef' : 'comercial',
+      reason: 'Te permite operar legalmente sin requerir título universitario.'
+    };
+  } else if (pType.id === 'mef' && (q.livesAtProperty === 'no' || q.isInofensiva === 'no')) {
+    feasible = false;
+    statusCode = 'NO_FACTIBLE';
+    keyFindings.push(
+      q.livesAtProperty === 'no'
+        ? 'Para Microempresa Familiar (Ley N° 19.749) es obligatorio que el titular resida en la misma casa o departamento.'
+        : 'La Microempresa Familiar solo permite actividades inofensivas (sin ruidos molestos, olores ni contaminación).'
+    );
+    recommendedAlternative = {
+      title: 'Solicitar Patente Comercial tradicional',
+      action: 'carpeta',
+      patentTypeId: 'comercial',
+      reason: 'Es la alternativa correcta cuando no vives en el local o la actividad requiere instalaciones comerciales.'
+    };
+  }
+
+  if (feasible) {
+    if (q.hasRecepcion === 'no' && pType.id !== 'provisoria' && pType.id !== 'mef' && pType.id !== 'profesional') {
+      statusCode = 'FACTIBLE_CON_CONDICIONES';
+      keyFindings.push(
+        `Tu caso es factible, pero al no tener Recepción Definitiva vigente te conviene partir con una Patente Provisoria (hasta 2 años según Ley 21.755) mientras regularizas en ${commune.name}.`
+      );
+    }
+    if (q.propertyType === 'edificio_condominio') {
+      statusCode = 'FACTIBLE_CON_CONDICIONES';
+      keyFindings.push(
+        'Al estar en edificio o condominio, debemos revisar el Reglamento de Copropiedad para confirmar que permite atención de público o tu rubro.'
+      );
+    }
+    if (q.handlesFoodOrHealth) {
+      statusCode = 'FACTIBLE_CON_CONDICIONES';
+      keyFindings.push(
+        `Tu rubro involucra alimentos o salud: necesitarás Resolución Sanitaria previa de SEREMI (${commune.region}) antes de recibir la patente definitiva.`
+      );
+    }
+    if (q.hasSii === 'no') {
+      statusCode = 'FACTIBLE_CON_CONDICIONES';
+      keyFindings.push(
+        'Como aún no tienes Inicio de Actividades en el SII, incluimos ese paso en tu checklist para que tu dirección tributaria calce exacto con el contrato.'
+      );
+    }
+    if (q.hasLocal === 'aun_no') {
+      statusCode = 'FACTIBLE_CON_CONDICIONES';
+      keyFindings.push(
+        `Aunque todavía no arriendas local en ${commune.name}, ya puedes adelantar tus documentos personales/SII y preparar tu carpeta antes de firmar.`
+      );
+    }
+    if (keyFindings.length === 0) {
+      keyFindings.push(
+        `Tus antecedentes iniciales son completamente favorables para tramitar ${pType.name} en ${commune.name}.`
+      );
+    }
+
+    nextSteps.push(
+      `Desbloquea la Herramienta IA de Revisión Documental ($50.000) para ver tu lista exacta de ${tailoredRequirements.length} documentos y subirlos en PDF o foto.`,
+      'A medida que subas cada archivo, nuestra IA tiquea automáticamente cuáles están aprobados (✅) y cuáles tienen observaciones (⚠️) explicándote por qué y cómo corregirlos.'
+    );
+  } else {
+    nextSteps.push(
+      'No gastes dinero en trámites ni en patentes que la municipalidad rechazará en esta condición.',
+      recommendedAlternative
+        ? `Alternativa recomendada: ${recommendedAlternative.title}.`
+        : 'Contáctanos por WhatsApp o evalúa otra dirección antes de avanzar.'
+    );
+  }
+
+  const headline =
+    statusCode === 'FACTIBLE'
+      ? `¡Sí es factible! Puedes tramitar ${pType.name} en ${commune.name}`
+      : statusCode === 'FACTIBLE_CON_CONDICIONES'
+      ? `Factible con pasos previos para ${pType.name} en ${commune.name}`
+      : `Hoy NO es factible solicitar ${pType.name} en estas condiciones`;
+
+  const plainExplanation = feasible
+    ? `Analizamos tu situación en ${commune.name} (${commune.region}) y determinamos que SÍ puedes obtener esta patente siguiendo una carpeta de ${tailoredRequirements.length} documentos adaptada a tu caso. Puedes activar ahora nuestra herramienta IA para subir tus documentos en PDF o foto y recibir el visto bueno paso a paso.`
+    : `Con las respuestas que entregaste, la Municipalidad de ${commune.name} rechazaría esta solicitud en su modalidad actual. Revisa abajo el motivo exacto y la alternativa recomendada para no perder tiempo ni dinero.`;
+
+  return {
+    ok: true,
+    feasible,
+    canUnlockAiTool: feasible,
+    statusCode,
+    headline,
+    plainExplanation,
+    keyFindings,
+    nextSteps,
+    recommendedAlternative,
+    questionnaire: q,
+    commune: folder.commune,
+    patentType: folder.patentType,
+    activity: folder.activity,
+    totalRequirements: tailoredRequirements.length,
+    tailoredRequirements,
+    serviceOffer: folder.serviceOffer,
+    dailyVerification: folder.dailyVerification
+  };
+}
+
+function saveUploadedPatentFile({ fileName, mimeType, textContent, contentBase64 }) {
+  fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+  const extMatch = String(fileName || '').match(/\.(pdf|png|jpe?g|webp|heic|txt)$/i);
+  const ext = extMatch ? extMatch[0].toLowerCase() : mimeType?.includes('pdf') ? '.pdf' : mimeType?.includes('image') ? '.jpg' : '.txt';
+  const fileId = `doc_${Date.now()}_${crypto.randomBytes(4).toString('hex')}${ext}`;
+  const fullPath = path.join(UPLOADS_DIR, fileId);
+
+  if (contentBase64) {
+    const cleanB64 = String(contentBase64).replace(/^data:[^;]+;base64,/, '');
+    fs.writeFileSync(fullPath, Buffer.from(cleanB64, 'base64'));
+  } else if (textContent) {
+    fs.writeFileSync(fullPath, String(textContent), 'utf8');
+  } else {
+    return null;
+  }
+  return { fileId, fullPath, ext, mimeType: mimeType || (ext === '.pdf' ? 'application/pdf' : ext === '.txt' ? 'text/plain' : 'image/jpeg') };
+}
+
+function resolveUploadedPatentFile(fileId) {
+  const safeName = path.basename(String(fileId || ''));
+  if (!safeName || safeName.includes('..')) return null;
+  const fullPath = path.join(UPLOADS_DIR, safeName);
+  if (!fs.existsSync(fullPath)) return null;
+  const ext = path.extname(safeName).toLowerCase();
+  const mimeMap = {
+    '.pdf': 'application/pdf',
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.webp': 'image/webp',
+    '.heic': 'image/heic',
+    '.txt': 'text/plain; charset=utf-8'
+  };
+  return { fullPath, fileName: safeName, mimeType: mimeMap[ext] || 'application/octet-stream' };
+}
+
+async function runGeminiDocumentReviewIfConfigured({ requirementTitle, communeName, patentTypeName, fileName, mimeType, textContent, contentBase64 }) {
+  const apiKey = String(process.env.GEMINI_API_KEY || '').trim();
+  if (!apiKey || process.env.NODE_ENV === 'test') return null;
+  try {
+    const prompt = [
+      'Eres un revisor documental experto en patentes municipales de Chile (D.L. 3.063, OGUC, SII, SEREMI).',
+      `Requisito a verificar: "${requirementTitle || 'Documento para patente'}"`,
+      `Patente: "${patentTypeName || 'Patente Comercial'}" · Comuna: "${communeName || 'Chile'}" · Archivo: "${fileName}"`,
+      'Analiza el documento o foto adjunta y responde SOLO en JSON válido con esta estructura exacta:',
+      '{"status":"APROBADO|OBSERVADO|NO_CALIFICA","whyNotOk":"explicación breve y simple en español de por qué NO está bien (vacío si APROBADO)","howToFix":"qué debe corregir o conseguir el cliente en lenguaje sencillo","confirmations":["dato válido encontrado"]}'
+    ].join('\n');
+
+    const parts = [{ text: prompt }];
+    if (contentBase64 && /^(image\/(jpeg|png|webp)|application\/pdf)$/i.test(String(mimeType || ''))) {
+      const cleanB64 = String(contentBase64).replace(/^data:[^;]+;base64,/, '');
+      if (cleanB64.length < 6_000_000) {
+        parts.push({ inline_data: { mime_type: mimeType, data: cleanB64 } });
+      }
+    } else if (textContent) {
+      parts.push({ text: `Contenido extraído:\n${String(textContent).slice(0, 6000)}` });
+    } else {
+      return null;
+    }
+
+    const r = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts }],
+          generationConfig: { responseMimeType: 'application/json', temperature: 0.1 }
+        }),
+        signal: AbortSignal.timeout(15000)
+      }
+    );
+    if (!r.ok) return null;
+    const data = await r.json();
+    const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!['APROBADO', 'OBSERVADO', 'NO_CALIFICA'].includes(parsed.status)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Revisor IA completo (soporta PDF y foto, guarda archivo para vista previa/descarga
+ * y entrega veredicto de checklist claro: por qué está bien o por qué NO está bien).
+ */
+async function auditPatentFolderDocumentWithAI({
+  requirementId,
+  requirementTitle = '',
+  patentTypeName = 'Patente Municipal',
+  commune,
+  fileName,
+  mimeType = '',
+  textContent = '',
+  contentBase64 = ''
+}) {
+  const saved = saveUploadedPatentFile({ fileName, mimeType, textContent, contentBase64 });
+  const baseAudit = auditPatentFolderDocument({
+    requirementId,
+    commune,
+    fileName,
+    mimeType,
+    textContent,
+    contentBase64
+  });
+
+  const isPhoto = /^image\//i.test(String(mimeType || '')) || /\.(png|jpe?g|webp|heic)$/i.test(String(fileName || ''));
+  const isPdf = /pdf/i.test(String(mimeType || '')) || /\.pdf$/i.test(String(fileName || ''));
+
+  const aiResult = await runGeminiDocumentReviewIfConfigured({
+    requirementTitle,
+    communeName: commune?.name,
+    patentTypeName,
+    fileName,
+    mimeType,
+    textContent,
+    contentBase64
+  });
+
+  let finalStatus = baseAudit.status;
+  let issues = [...baseAudit.issues];
+  let confirmations = [...baseAudit.confirmations];
+  let howToFix = '';
+
+  if (aiResult) {
+    finalStatus = aiResult.status;
+    if (aiResult.whyNotOk) issues = [aiResult.whyNotOk, ...issues.filter((i) => i !== aiResult.whyNotOk)];
+    if (Array.isArray(aiResult.confirmations) && aiResult.confirmations.length) {
+      confirmations = [...aiResult.confirmations, ...confirmations];
+    }
+    howToFix = aiResult.howToFix || '';
+  } else {
+    if (isPhoto && finalStatus === 'OBSERVADO') {
+      howToFix = 'Asegúrate de que la foto esté nítida, completa (sin bordes cortados) y con texto legible. Si tienes el PDF original, súbelo para aprobación instantánea.';
+    } else if (finalStatus === 'NO_CALIFICA') {
+      howToFix = 'Este documento presenta una incompatibilidad que la municipalidad rechazará. Evalúa otra dirección o corrige el antecedente antes de ingresar tu carpeta.';
+    } else if (finalStatus === 'OBSERVADO') {
+      howToFix = 'Revisa que coincidan la comuna, dirección exacta, fecha vigente y firma/timbre correspondiente, y vuelve a subir el archivo corregido.';
+    }
+  }
+
+  const verdictLabel =
+    finalStatus === 'NO_CALIFICA'
+      ? 'No cumple — requiere cambio'
+      : finalStatus === 'OBSERVADO'
+      ? 'Con observaciones — revisar antes de enviar'
+      : 'Visto bueno — documento aprobado';
+
+  return {
+    ...baseAudit,
+    status: finalStatus,
+    verdictLabel,
+    fileFormat: isPdf ? 'PDF' : isPhoto ? 'Foto' : 'Documento',
+    fileId: saved?.fileId || null,
+    fileUrl: saved?.fileId ? `/api/patent-folder/uploads/${saved.fileId}` : null,
+    aiEngineUsed: aiResult ? 'Gemini Vision + Normativa Chile' : 'Motor IA Normativo Chile',
+    confirmations,
+    issues,
+    whyNotOk: finalStatus === 'APROBADO' ? '' : issues.join(' '),
+    howToFix: finalStatus === 'APROBADO' ? '' : howToFix,
+    plainVerdict:
+      finalStatus === 'APROBADO'
+        ? `${verdictLabel}. ${confirmations.join(' ') || 'Documento válido para tu carpeta.'}`
+        : `${verdictLabel}. ${issues.join(' ')}`
+  };
+}
+
 module.exports = {
   PATENT_TYPES,
   buildPatentFolderRequirements,
+  evaluatePatentFeasibility,
   auditPatentFolderDocument,
+  auditPatentFolderDocumentWithAI,
+  resolveUploadedPatentFile,
   summarizeFolderQualification
 };

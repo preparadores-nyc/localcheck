@@ -21,7 +21,9 @@ const { parseChileanDocument } = require('./normativa/autofill');
 const {
   PATENT_TYPES,
   buildPatentFolderRequirements,
-  auditPatentFolderDocument,
+  evaluatePatentFeasibility,
+  auditPatentFolderDocumentWithAI,
+  resolveUploadedPatentFile,
   summarizeFolderQualification
 } = require('./normativa/patentFolder');
 const {
@@ -50,6 +52,7 @@ const {
 const {
   getSmtpConfig,
   sendFromAdminEmail,
+  notifyAdminNewClientRequest,
   dispatchOrderOfficialEmails,
   listRecentEmailDispatches
 } = require('./normativa/emailDispatcher');
@@ -122,7 +125,7 @@ function createApp() {
   startDailyNormativeScheduler();
 
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '4mb' }));
+  app.use(express.json({ limit: '12mb' }));
 
   app.use((req, res, next) => {
     const origin = req.headers.origin || '*';
@@ -138,10 +141,18 @@ function createApp() {
   app.get('/health', (_req, res) => {
     res.json({
       ok: true,
+      version: '2.0.0',
       communesActive: COMMUNES.length,
       activitiesActive: getAllActivities().length,
       timestamp: new Date().toISOString()
     });
+  });
+
+  app.get('/descargar-android', (_req, res) => {
+    return res.redirect(
+      302,
+      'https://github.com/preparadores-nyc/localcheck/releases/latest/download/LocalCheck-Android.apk'
+    );
   });
 
   app.get('/api/auth/config', (req, res) => {
@@ -307,6 +318,11 @@ function createApp() {
       entrepreneurServices: ENTREPRENEUR_SERVICES,
       nationalEntities: NATIONAL_ENTITIES,
       adminEmail: ADMIN_EMAIL,
+      whatsappNumber: '+56 9 4453 2346',
+      whatsappUrl:
+        'https://wa.me/56944532346?text=' +
+        encodeURIComponent('Hola equipo LOCALCHECK, necesito asesoría con mi dirección o patente comercial.'),
+      androidApkUrl: '/descargar-android',
       mercadoPagoEnabled: Boolean(String(process.env.MP_ACCESS_TOKEN || '').trim()),
       emailDispatchConfigured: smtp.configured,
       currentUserUnlimitedFree: isAdmin,
@@ -418,7 +434,76 @@ function createApp() {
     }
   });
 
-  app.post('/api/patent-folder/audit-document', (req, res) => {
+  app.post('/api/patent-advisor/evaluate', (req, res) => {
+    try {
+      const user = resolveUser(req);
+      const body = req.body || {};
+      const commune = findCommune(body.communeId || body.commune || 'providencia');
+      const activity = resolveAnyActivity(body.activityId || 'cafeteria', body.customRubro || '');
+      const evaluation = evaluatePatentFeasibility({
+        commune,
+        patentTypeId: body.patentTypeId || 'comercial',
+        activity,
+        address: body.address || '',
+        questionnaire: body.questionnaire || {}
+      });
+      const timeline = calculateServiceTimeline({
+        serviceId: 'carpeta_patente_50k',
+        commune,
+        patentTypeId: body.patentTypeId || 'comercial',
+        requiresSeremi: Boolean(activity.requiresSeremiSalud),
+        requiresIsp: Boolean(activity.requiresIsp)
+      });
+      const municipalPatentTimeline = calculateServiceTimeline({
+        serviceId: 'gestion_patente_municipal',
+        commune,
+        patentTypeId: body.patentTypeId || 'comercial'
+      });
+
+      const isAdmin = hasUnlimitedFreeAccess(user);
+      const unlocked = isAdmin || hasPaidOrderFor(user, body.paidOrderId, 'carpeta_patente_50k');
+
+      // Solo exponemos el checklist IA completo cuando es factible Y está pagado (o es admin).
+      const canUseAiChecklist = evaluation.feasible && unlocked;
+
+      return res.json({
+        ok: true,
+        feasible: evaluation.feasible,
+        canUnlockAiTool: evaluation.canUnlockAiTool,
+        statusCode: evaluation.statusCode,
+        headline: evaluation.headline,
+        plainExplanation: evaluation.plainExplanation,
+        keyFindings: evaluation.keyFindings,
+        nextSteps: evaluation.nextSteps,
+        recommendedAlternative: evaluation.recommendedAlternative,
+        questionnaire: evaluation.questionnaire,
+        commune: evaluation.commune,
+        patentType: evaluation.patentType,
+        activity: evaluation.activity,
+        totalRequirements: evaluation.totalRequirements,
+        requirementTitlesPreview: evaluation.tailoredRequirements.map((r) => ({
+          id: r.id,
+          title: r.title,
+          category: r.category
+        })),
+        requirements: canUseAiChecklist ? evaluation.tailoredRequirements : undefined,
+        unlocked: canUseAiChecklist,
+        requiresPayment: evaluation.feasible && !unlocked,
+        adminFreeAccess: isAdmin,
+        serviceOffer: evaluation.serviceOffer,
+        dailyVerification: evaluation.dailyVerification,
+        timeline,
+        municipalPatentTimeline,
+        paywallMessage: evaluation.feasible
+          ? `Tu caso SÍ es factible. Desbloquea por $50.000 la herramienta IA de revisión documental y asesoría de patente: te genera el checklist exacto de ${evaluation.totalRequirements} documentos para ${commune.name}, revisa cada PDF o foto que subas y te da el visto bueno paso a paso.`
+          : evaluation.plainExplanation
+      });
+    } catch {
+      return res.status(400).json({ ok: false, error: 'No se pudo evaluar la factibilidad de tu patente.' });
+    }
+  });
+
+  app.post('/api/patent-folder/audit-document', async (req, res) => {
     try {
       const user = resolveUser(req);
       const body = req.body || {};
@@ -429,12 +514,14 @@ function createApp() {
           requiresPayment: true,
           priceClp: 50000,
           priceFormatted: '$50.000',
-          error: 'La auditoría detallada de documentos se desbloquea después de pagar la Evaluación de Carpeta ($50.000).'
+          error: 'La herramienta IA de revisión de documentos se activa únicamente después de realizar el pago ($50.000).'
         });
       }
       const commune = findCommune(body.communeId || body.commune || 'providencia');
-      const audit = auditPatentFolderDocument({
+      const audit = await auditPatentFolderDocumentWithAI({
         requirementId: body.requirementId || 'auto',
+        requirementTitle: body.requirementTitle || '',
+        patentTypeName: body.patentTypeName || 'Patente Municipal',
         commune,
         fileName: body.fileName || 'documento',
         mimeType: body.mimeType || '',
@@ -451,6 +538,18 @@ function createApp() {
     } catch {
       return res.status(400).json({ ok: false, error: 'No se pudo revisar el archivo subido.' });
     }
+  });
+
+  app.get('/api/patent-folder/uploads/:fileId', (req, res) => {
+    const resolved = resolveUploadedPatentFile(req.params.fileId);
+    if (!resolved) return res.status(404).json({ ok: false, error: 'Archivo no encontrado.' });
+    res.setHeader('Content-Type', resolved.mimeType);
+    const asDownload = String(req.query.download || '') === '1';
+    res.setHeader(
+      'Content-Disposition',
+      `${asDownload ? 'attachment' : 'inline'}; filename="${resolved.fileName}"`
+    );
+    return res.sendFile(resolved.fullPath);
   });
 
   app.get('/api/rubros/resolve', (req, res) => {
@@ -565,6 +664,17 @@ function createApp() {
       const baseUrl = `${protocol}://${host}`;
       let checkoutUrl = null;
 
+      // Notificación interna inmediata SOLO al correo del administrador con los datos del cliente y lo que solicita
+      const adminLeadNotice = await notifyAdminNewClientRequest({
+        order,
+        timeline,
+        dryRun: Boolean(body.dryRun)
+      });
+      order = updateOrderRecord(order.id, (cur) => ({
+        ...cur,
+        emailDispatches: [adminLeadNotice, ...(cur.emailDispatches || [])]
+      }));
+
       if (order.paymentStatus === 'ADMIN_FREE_UNLOCKED') {
         const dispatch = await dispatchOrderOfficialEmails({
           order,
@@ -572,7 +682,10 @@ function createApp() {
           dryRun: Boolean(body.dryRun),
           sendToPublicEntities: Boolean(body.sendToPublicEntities)
         });
-        order = updateOrderRecord(order.id, (cur) => ({ ...cur, emailDispatches: dispatch.dispatches }));
+        order = updateOrderRecord(order.id, (cur) => ({
+          ...cur,
+          emailDispatches: [...(dispatch.dispatches || []), ...(cur.emailDispatches || [])]
+        }));
       } else {
         const mp = await createMercadoPagoPreferenceIfConfigured({ order, baseUrl });
         if (mp?.checkoutUrl) {
@@ -701,7 +814,109 @@ function createApp() {
 
   app.get('/api/services/orders', (req, res) => {
     const user = resolveUser(req);
-    return res.json({ ok: true, orders: listOrdersForUser(user), adminFreeAccess: hasUnlimitedFreeAccess(user) });
+    const email = String(req.query.email || '').trim();
+    const code = String(req.query.code || '').trim();
+    return res.json({
+      ok: true,
+      orders: listOrdersForUser(user, email || null, code || null),
+      adminFreeAccess: hasUnlimitedFreeAccess(user)
+    });
+  });
+
+  app.get('/api/orders/my-reports', (req, res) => {
+    const user = resolveUser(req);
+    const email = String(req.query.email || '').trim();
+    const code = String(req.query.code || '').trim();
+    const orders = listOrdersForUser(user, email || null, code || null);
+    return res.json({
+      ok: true,
+      reports: orders.map((o) => ({
+        id: o.id,
+        code: o.code,
+        serviceId: o.serviceId,
+        serviceName: o.serviceName,
+        paymentStatus: o.paymentStatus,
+        status: o.status,
+        communeName: o.communeName,
+        address: o.address,
+        businessIdea: o.businessIdea,
+        patentTypeId: o.patentTypeId,
+        timeline: o.timeline,
+        finalReport: o.finalReport || null,
+        createdAt: o.createdAt,
+        paidAt: o.paidAt || null
+      }))
+    });
+  });
+
+  app.post('/api/admin/orders/:id/publish-report', async (req, res) => {
+    const user = resolveUser(req);
+    if (!hasUnlimitedFreeAccess(user)) {
+      return res.status(403).json({ ok: false, error: 'Acceso reservado para cuenta administradora.' });
+    }
+    const order = getOrderById(req.params.id);
+    if (!order) return res.status(404).json({ ok: false, error: 'Orden no encontrada.' });
+    if (order.paymentStatus !== 'PAID' && order.paymentStatus !== 'ADMIN_FREE_UNLOCKED') {
+      return res.status(400).json({
+        ok: false,
+        error: 'Primero debe confirmarse el pago de la orden antes de publicar el informe final al cliente.'
+      });
+    }
+    const body = req.body || {};
+    const reportPayload = {
+      status: 'LISTO',
+      verdict: String(body.verdict || 'FAVORABLE').trim(),
+      summary: String(body.summary || '').trim(),
+      findings: Array.isArray(body.findings)
+        ? body.findings.filter(Boolean)
+        : String(body.findingsText || '')
+            .split('\n')
+            .map((s) => s.trim())
+            .filter(Boolean),
+      recommendations: Array.isArray(body.recommendations)
+        ? body.recommendations.filter(Boolean)
+        : String(body.recommendationsText || '')
+            .split('\n')
+            .map((s) => s.trim())
+            .filter(Boolean),
+      officialDocs: Array.isArray(body.officialDocs) ? body.officialDocs : [],
+      publishedAt: new Date().toISOString(),
+      publishedBy: user.email
+    };
+
+    const updated = updateOrderRecord(order.id, (cur) => ({
+      ...cur,
+      status: 'INFORME_LISTO',
+      finalReport: reportPayload
+    }));
+
+    // Avisar al cliente (ya pagado) que su informe verificado ya está disponible dentro de la app
+    let notify = null;
+    if (updated.applicantEmail && updated.applicantEmail.includes('@')) {
+      notify = await sendFromAdminEmail({
+        to: updated.applicantEmail,
+        cc: ADMIN_EMAIL,
+        subject: `[LOCALCHECK ${updated.code}] Tu informe verificado ya está disponible en la app`,
+        text: [
+          `Hola ${updated.applicantName || 'Emprendedor'},`,
+          '',
+          `Tu informe verificado para "${updated.address || updated.communeName}" (${updated.code}) ya está publicado y listo para revisar dentro de la app LOCALCHECK.`,
+          '',
+          `Veredicto: ${reportPayload.verdict}`,
+          reportPayload.summary ? `Resumen: ${reportPayload.summary}` : '',
+          '',
+          'Ingresa a LOCALCHECK → Mis Informes (o busca tu código ' + updated.code + ') para verlo completo.',
+          'https://localcheck-production.up.railway.app'
+        ]
+          .filter(Boolean)
+          .join('\n'),
+        orderCode: updated.code,
+        purpose: 'client_report_ready_in_app',
+        dryRun: Boolean(body.dryRun)
+      });
+    }
+
+    return res.json({ ok: true, order: updated, emailNotice: notify });
   });
 
   app.get('/api/admin/operations', (req, res) => {

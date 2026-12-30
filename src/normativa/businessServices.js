@@ -43,6 +43,22 @@ const ENTREPRENEUR_SERVICES = [
     ]
   },
   {
+    id: 'pack_apertura_total',
+    name: 'Pack Apertura Total — Evaluación de Dirección + Revisión Documental IA de Patente',
+    shortName: 'Pack Apertura Total ($89.990)',
+    priceClp: 89990,
+    priceFormatted: '$89.990',
+    badge: 'AHORRA $10.010',
+    category: 'Pack Combinado',
+    plainSummary:
+      'Combina la Evaluación de Dirección Comercial ($50.000) y la Herramienta IA de Revisión Documental de Patente ($50.000) en un solo paquete con descuento.',
+    includes: [
+      'Evaluación completa de factibilidad de tu dirección con informe entregado en la app',
+      'Desbloqueo completo del checklist IA personalizado y revisión de PDFs/fotos para tu patente',
+      'Acompañamiento prioritario por WhatsApp o correo'
+    ]
+  },
+  {
     id: 'inicio_actividades_100k',
     name: 'Paquete Emprende Completo — Inicio de Actividades SII + Propuesta Tributaria Inteligente',
     shortName: 'Inicio de Actividades SII ($100.000)',
@@ -455,19 +471,37 @@ function getOrderById(orderId) {
   return db.orders.find((o) => o.id === orderId || o.code === orderId) || null;
 }
 
+function orderCoversService(order, serviceId) {
+  if (!order) return false;
+  if (!serviceId) return true;
+  if (order.serviceId === serviceId) return true;
+  if (
+    order.serviceId === 'pack_apertura_total' &&
+    (serviceId === 'evaluacion_domicilio_50k' || serviceId === 'carpeta_patente_50k')
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function hasPaidOrderFor(user, orderId, serviceId = null) {
   if (hasUnlimitedFreeAccess(user)) return true;
   const db = readOrdersDb();
   if (orderId) {
-    const found = db.orders.find((o) => (o.id === orderId || o.code === orderId) && (o.paymentStatus === 'PAID' || o.paymentStatus === 'ADMIN_FREE_UNLOCKED'));
-    if (found && (!serviceId || found.serviceId === serviceId)) return true;
+    const found = db.orders.find(
+      (o) =>
+        (o.id === orderId || o.code === orderId) &&
+        (o.paymentStatus === 'PAID' || o.paymentStatus === 'ADMIN_FREE_UNLOCKED')
+    );
+    if (found && orderCoversService(found, serviceId)) return true;
   }
   if (user && (user.id || user.email)) {
     return db.orders.some(
       (o) =>
         (o.paymentStatus === 'PAID' || o.paymentStatus === 'ADMIN_FREE_UNLOCKED') &&
-        (!serviceId || o.serviceId === serviceId) &&
-        ((user.id && o.userId === user.id) || (user.email && String(o.applicantEmail || '').toLowerCase() === String(user.email).toLowerCase()))
+        orderCoversService(o, serviceId) &&
+        ((user.id && o.userId === user.id) ||
+          (user.email && String(o.applicantEmail || '').toLowerCase() === String(user.email).toLowerCase()))
     );
   }
   return false;
@@ -552,8 +586,19 @@ function createServiceOrder(payload = {}, user = null, timeline = null) {
     needsSiiKeyCreation: payload.hasSiiKey === 'no',
     siiKeyConsentProvided: Boolean(payload.siiKeyConsentProvided),
     proposalSnapshot: payload.proposal || null,
+    questionnaire: payload.questionnaire || null,
     uploadedDocs: Array.isArray(payload.uploadedDocs) ? payload.uploadedDocs : [],
     timeline: timeline || null,
+    finalReport: {
+      status: isAdmin ? 'EN_GESTION' : 'PENDIENTE_PAGO',
+      verdict: null,
+      summary: null,
+      findings: [],
+      recommendations: [],
+      officialDocs: [],
+      publishedAt: null,
+      publishedBy: null
+    },
     emailDispatches: [],
     createdAt: nowIso
   };
@@ -572,11 +617,28 @@ function updateOrderRecord(orderId, mutator) {
   return updated;
 }
 
-function listOrdersForUser(user = null) {
+function listOrdersForUser(user = null, emailFallback = null, orderCode = null) {
   const db = readOrdersDb();
+  if (orderCode) {
+    const cleanCode = String(orderCode).trim().toLowerCase();
+    const cleanEmail = String(emailFallback || user?.email || '').trim().toLowerCase();
+    return db.orders.filter(
+      (o) =>
+        (String(o.code || '').toLowerCase() === cleanCode || String(o.id || '').toLowerCase() === cleanCode) &&
+        (!cleanEmail || String(o.applicantEmail || '').toLowerCase() === cleanEmail || hasUnlimitedFreeAccess(user))
+    );
+  }
+  if (!user && emailFallback) {
+    const cleanEmail = String(emailFallback).trim().toLowerCase();
+    return db.orders.filter((o) => String(o.applicantEmail || '').toLowerCase() === cleanEmail);
+  }
   if (!user) return [];
   if (hasUnlimitedFreeAccess(user)) return db.orders;
-  return db.orders.filter((o) => o.userId === user.id || (user.email && o.applicantEmail === user.email));
+  return db.orders.filter(
+    (o) =>
+      o.userId === user.id ||
+      (user.email && String(o.applicantEmail || '').toLowerCase() === String(user.email).toLowerCase())
+  );
 }
 
 function listAllOrders() {
