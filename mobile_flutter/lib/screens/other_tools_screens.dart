@@ -474,12 +474,28 @@ class AdminOpsScreen extends StatefulWidget {
 
 class _AdminOpsScreenState extends State<AdminOpsScreen> {
   bool _loading = false;
+  bool _sendingNotif = false;
   List<Map<String, dynamic>> _orders = [];
+  List<Map<String, dynamic>> _templates = [];
+  String _audience = 'all';
+  String _actionSection = 'informes';
+  bool _sendEmailCopy = false;
+  final _targetEmailCtrl = TextEditingController();
+  final _notifTitleCtrl = TextEditingController();
+  final _notifMsgCtrl = TextEditingController();
 
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _targetEmailCtrl.dispose();
+    _notifTitleCtrl.dispose();
+    _notifMsgCtrl.dispose();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -489,9 +505,55 @@ class _AdminOpsScreenState extends State<AdminOpsScreen> {
       if (out['ok'] == true && mounted) {
         setState(() => _orders = ((out['orders'] as List?) ?? []).cast<Map<String, dynamic>>());
       }
+      final nt = await widget.api.fetchAdminNotifications();
+      if (nt['ok'] == true && mounted) {
+        setState(() => _templates = ((nt['templates'] as List?) ?? []).cast<Map<String, dynamic>>());
+      }
     } catch (_) {
     } finally {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _sendCustomNotification() async {
+    if (_notifTitleCtrl.text.trim().isEmpty || _notifMsgCtrl.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Completa el título y mensaje de la notificación.')),
+      );
+      return;
+    }
+    if (_audience == 'user' && !_targetEmailCtrl.text.trim().contains('@')) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Ingresa el correo del cliente destinatario.')),
+      );
+      return;
+    }
+    setState(() => _sendingNotif = true);
+    try {
+      final out = await widget.api.sendAdminNotification({
+        'audience': _audience,
+        'targetEmail': _targetEmailCtrl.text.trim(),
+        'title': _notifTitleCtrl.text.trim(),
+        'message': _notifMsgCtrl.text.trim(),
+        'actionSection': _actionSection,
+        'sendEmailCopy': _sendEmailCopy,
+      });
+      if (out['ok'] == true && mounted) {
+        _notifTitleCtrl.clear();
+        _notifMsgCtrl.clear();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              _audience == 'all'
+                  ? '✓ Notificación enviada a TODOS los clientes.'
+                  : '✓ Notificación enviada a ${_targetEmailCtrl.text.trim()}.',
+            ),
+          ),
+        );
+      }
+    } catch (_) {
+    } finally {
+      if (mounted) setState(() => _sendingNotif = false);
     }
   }
 
@@ -534,8 +596,85 @@ class _AdminOpsScreenState extends State<AdminOpsScreen> {
         children: [
           const StatusPill(label: 'PANEL ADMINISTRADOR · ACCESO ILIMITADO', tone: 'ok'),
           const SizedBox(height: 10),
-          const Text('Órdenes y publicación de informes', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700)),
-          const SizedBox(height: 14),
+          const Text('Enviar notificación a clientes', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 8),
+
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: kCobaltSoft.withValues(alpha: 0.55),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: kCobaltBorder),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (_templates.isNotEmpty) ...[
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: _templates.map((t) {
+                      return ActionChip(
+                        label: Text((t['label'] as String?) ?? '', style: const TextStyle(fontSize: 11.5)),
+                        onPressed: () => setState(() {
+                          _notifTitleCtrl.text = (t['title'] as String?) ?? '';
+                          _notifMsgCtrl.text = (t['message'] as String?) ?? '';
+                          _actionSection = (t['actionSection'] as String?) ?? 'informes';
+                        }),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 10),
+                ],
+                DropdownButtonFormField<String>(
+                  initialValue: _audience,
+                  decoration: const InputDecoration(labelText: 'Destinatario'),
+                  items: const [
+                    DropdownMenuItem(value: 'all', child: Text('Todos los clientes (difusión general)')),
+                    DropdownMenuItem(value: 'user', child: Text('Un cliente específico')),
+                  ],
+                  onChanged: (v) => setState(() => _audience = v ?? 'all'),
+                ),
+                if (_audience == 'user') ...[
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _targetEmailCtrl,
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: const InputDecoration(labelText: 'Correo del cliente *'),
+                  ),
+                ],
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _notifTitleCtrl,
+                  decoration: const InputDecoration(labelText: 'Título de la notificación *'),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _notifMsgCtrl,
+                  maxLines: 3,
+                  decoration: const InputDecoration(labelText: 'Mensaje para el cliente *'),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('También enviar copia por correo', style: TextStyle(fontSize: 13)),
+                  value: _sendEmailCopy,
+                  onChanged: (v) => setState(() => _sendEmailCopy = v),
+                ),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    onPressed: _sendingNotif ? null : _sendCustomNotification,
+                    icon: const Icon(Icons.notifications_active_rounded, size: 18),
+                    label: Text(_sendingNotif ? 'Enviando…' : 'Enviar notificación ahora'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 22),
+
+          const Text('Órdenes y publicación de informes', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 12),
           if (_loading)
             const Center(child: CircularProgressIndicator())
           else if (_orders.isEmpty)

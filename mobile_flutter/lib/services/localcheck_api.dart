@@ -101,6 +101,24 @@ class LocalCheckApi {
   Future<Map<String, dynamic>> adminPublishReport(String orderId, Map<String, dynamic> payload) =>
       _post('/api/admin/orders/$orderId/publish-report', payload);
 
+  Future<Map<String, dynamic>> fetchNotifications({String? email}) {
+    final qs = (email != null && email.trim().isNotEmpty)
+        ? '?email=${Uri.encodeQueryComponent(email.trim())}'
+        : '';
+    return _get('/api/notifications$qs');
+  }
+
+  Future<Map<String, dynamic>> markNotificationRead(String notifId, {String? email}) =>
+      _post('/api/notifications/$notifId/read', {'email': email ?? ''});
+
+  Future<Map<String, dynamic>> markAllNotificationsRead({String? email}) =>
+      _post('/api/notifications/read-all', {'email': email ?? ''});
+
+  Future<Map<String, dynamic>> fetchAdminNotifications() => _get('/api/admin/notifications');
+
+  Future<Map<String, dynamic>> sendAdminNotification(Map<String, dynamic> payload) =>
+      _post('/api/admin/notifications/send', payload);
+
   String buildFileUrl(String relativePath, {bool download = false}) {
     final base = relativePath.startsWith('http') ? relativePath : '$kApiBase$relativePath';
     return download ? '$base?download=1' : base;

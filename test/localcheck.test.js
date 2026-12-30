@@ -10,10 +10,12 @@ const stamp = Date.now();
 const tmpUsersFile = path.join(os.tmpdir(), `localcheck-users-test-${stamp}.json`);
 const tmpOrdersFile = path.join(os.tmpdir(), `localcheck-orders-test-${stamp}.json`);
 const tmpEmailLogFile = path.join(os.tmpdir(), `localcheck-emails-test-${stamp}.json`);
+const tmpNotifFile = path.join(os.tmpdir(), `localcheck-notifs-test-${stamp}.json`);
 process.env.NODE_ENV = 'test';
 process.env.LOCALCHECK_USERS_PATH = tmpUsersFile;
 process.env.LOCALCHECK_ORDERS_PATH = tmpOrdersFile;
 process.env.LOCALCHECK_EMAIL_LOG_PATH = tmpEmailLogFile;
+process.env.LOCALCHECK_NOTIFICATIONS_PATH = tmpNotifFile;
 
 const { createApp } = require('../src/server');
 const { runFeasibilityEvaluation, compareCommercialLocations } = require('../src/normativa/engine');
@@ -430,6 +432,48 @@ test('HTTP Server: Paywall, Admin Free Unlimited Access, Institutional Routing (
     assert.equal(apkRedir.status, 302);
     assert.ok((apkRedir.headers.get('location') || '').includes('LocalCheck-Android.apk'));
 
+    // Verify automatic notifications were created (payment confirmed + report ready + AI doc audit)
+    const clientNotifsRes = await fetch(`${base}/api/notifications`, { headers: userHeaders });
+    const clientNotifs = await clientNotifsRes.json();
+    assert.equal(clientNotifs.ok, true);
+    assert.ok(clientNotifs.unreadCount >= 3, 'Should have unread notifications from payment, doc audit & published report');
+    assert.ok(clientNotifs.notifications.some((n) => n.category === 'informe_listo'));
+    assert.ok(clientNotifs.notifications.some((n) => n.category === 'pago_confirmado'));
+
+    // Admin sends a manual custom broadcast notification (+ email copy dryRun)
+    const adminSendRes = await fetch(`${base}/api/admin/notifications/send`, {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({
+        audience: 'all',
+        title: 'Actualización de plazos municipales 2027',
+        message: 'Recuerda revisar los nuevos plazos de Patente Provisoria en tu comuna.',
+        actionSection: 'carpeta',
+        sendEmailCopy: true,
+        dryRun: true
+      })
+    });
+    assert.equal(adminSendRes.status, 201);
+    const adminSend = await adminSendRes.json();
+    assert.equal(adminSend.ok, true);
+    assert.equal(adminSend.notification.audience, 'all');
+
+    // Non-admin CANNOT send notifications (403)
+    const nonAdminSend = await fetch(`${base}/api/admin/notifications/send`, {
+      method: 'POST',
+      headers: userHeaders,
+      body: JSON.stringify({ audience: 'all', title: 'Spam', message: 'No autorizado' })
+    });
+    assert.equal(nonAdminSend.status, 403);
+
+    // Client sees the broadcast notification and marks all as read
+    const afterBroadcast = await (await fetch(`${base}/api/notifications`, { headers: userHeaders })).json();
+    assert.ok(afterBroadcast.notifications.some((n) => n.title === 'Actualización de plazos municipales 2027'));
+    const readAllRes = await fetch(`${base}/api/notifications/read-all`, { method: 'POST', headers: userHeaders, body: '{}' });
+    assert.equal((await readAllRes.json()).ok, true);
+    const afterRead = await (await fetch(`${base}/api/notifications`, { headers: userHeaders })).json();
+    assert.equal(afterRead.unreadCount, 0);
+
     // Auxiliary public tools (daily sync, rubro resolver, autofill)
     const dsRes = await fetch(`${base}/api/normativa/daily-status`);
     const dsJson = await dsRes.json();
@@ -466,7 +510,7 @@ test('HTTP Server: Paywall, Admin Free Unlimited Access, Institutional Routing (
   } finally {
     server.close();
     if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
-    for (const f of [tmpUsersFile, tmpOrdersFile, tmpEmailLogFile]) {
+    for (const f of [tmpUsersFile, tmpOrdersFile, tmpEmailLogFile, tmpNotifFile]) {
       try {
         fs.unlinkSync(f);
       } catch {}

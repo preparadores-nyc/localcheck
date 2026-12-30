@@ -56,6 +56,15 @@ const {
   dispatchOrderOfficialEmails,
   listRecentEmailDispatches
 } = require('./normativa/emailDispatcher');
+const {
+  NOTIFICATION_TEMPLATES,
+  createNotification,
+  listNotificationsForClient,
+  markNotificationRead,
+  markAllNotificationsRead,
+  listAllNotificationsAdmin,
+  collectKnownClients
+} = require('./normativa/notificationStore');
 const { GLOSSARY_CATEGORIES, getAllGlossaryTermsCount } = require('./normativa/glossary');
 const { LocalCheckStore } = require('./store');
 const userStore = require('./auth/userStore');
@@ -141,7 +150,7 @@ function createApp() {
   app.get('/health', (_req, res) => {
     res.json({
       ok: true,
-      version: '2.0.0',
+      version: '2.1.0',
       communesActive: COMMUNES.length,
       activitiesActive: getAllActivities().length,
       timestamp: new Date().toISOString()
@@ -534,6 +543,24 @@ function createApp() {
             [audit.requirementId]: audit
           })
         : null;
+      if (user?.email || body.applicantEmail) {
+        try {
+          createNotification({
+            audience: 'user',
+            targetUserId: user?.id || null,
+            targetEmail: user?.email || body.applicantEmail,
+            category: 'documento_ia',
+            title:
+              audit.status === 'APROBADO'
+                ? `Documento aprobado: ${audit.fileName}`
+                : `Documento con observaciones: ${audit.fileName}`,
+            message: audit.plainVerdict,
+            actionSection: 'carpeta',
+            actionLabel: 'Revisar Checklist IA →',
+            sentBy: 'sistema'
+          });
+        } catch {}
+      }
       return res.json({ ...audit, qualificationSummary: summary });
     } catch {
       return res.status(400).json({ ok: false, error: 'No se pudo revisar el archivo subido.' });
@@ -767,6 +794,25 @@ function createApp() {
         emailDispatches: [...(dispatch.dispatches || []), ...(cur.emailDispatches || [])]
       }));
 
+      // Notificación relevante automática al cliente tras pago confirmado
+      if (updated.applicantEmail || updated.userId) {
+        try {
+          createNotification({
+            audience: 'user',
+            targetUserId: updated.userId || null,
+            targetEmail: updated.applicantEmail || null,
+            category: 'pago_confirmado',
+            title: `Pago confirmado (${updated.code}) — En gestión`,
+            message: `Activamos tu servicio "${updated.serviceName}". Plazo estimado de entrega: ${timeline.daysLabel} (${timeline.estimatedDateFrom} al ${timeline.estimatedDateTo}).`,
+            actionSection: updated.serviceId === 'carpeta_patente_50k' ? 'carpeta' : 'informes',
+            actionLabel: updated.serviceId === 'carpeta_patente_50k' ? 'Abrir Checklist IA →' : 'Ver estado en Mis Informes →',
+            orderCode: updated.code,
+            sentBy: 'sistema',
+            emailCopySent: true
+          });
+        } catch {}
+      }
+
       return res.json({
         ok: true,
         unlocked: true,
@@ -916,7 +962,135 @@ function createApp() {
       });
     }
 
+    // Notificación automática en la app avisando que su informe final ya está listo
+    if (updated.applicantEmail || updated.userId) {
+      try {
+        createNotification({
+          audience: 'user',
+          targetUserId: updated.userId || null,
+          targetEmail: updated.applicantEmail || null,
+          category: 'informe_listo',
+          title: `Informe verificado listo (${updated.code}) — ${reportPayload.verdict}`,
+          message: reportPayload.summary || `Tu informe para ${updated.address || updated.communeName} ya está publicado en la app.`,
+          actionSection: 'informes',
+          actionLabel: 'Leer mi informe ahora →',
+          orderCode: updated.code,
+          sentBy: user.email,
+          emailCopySent: Boolean(notify?.ok)
+        });
+      } catch {}
+    }
+
     return res.json({ ok: true, order: updated, emailNotice: notify });
+  });
+
+  // =========================================================
+  // CENTRO DE NOTIFICACIONES (CLIENTES + EMISOR MANUAL ADMIN)
+  // =========================================================
+  app.get('/api/notifications', (req, res) => {
+    const user = resolveUser(req);
+    const email = String(req.query.email || '').trim();
+    const out = listNotificationsForClient({ user, email: email || null });
+    return res.json({ ok: true, ...out });
+  });
+
+  app.post('/api/notifications/:id/read', (req, res) => {
+    const user = resolveUser(req);
+    const email = String(req.body?.email || '').trim();
+    const marked = markNotificationRead({ notificationId: req.params.id, user, email: email || null });
+    return res.json({ ok: true, marked });
+  });
+
+  app.post('/api/notifications/read-all', (req, res) => {
+    const user = resolveUser(req);
+    const email = String(req.body?.email || '').trim();
+    const markedCount = markAllNotificationsRead({ user, email: email || null });
+    return res.json({ ok: true, markedCount });
+  });
+
+  app.get('/api/admin/notifications', (req, res) => {
+    const user = resolveUser(req);
+    if (!hasUnlimitedFreeAccess(user)) {
+      return res.status(403).json({ ok: false, error: 'Acceso reservado para cuenta administradora.' });
+    }
+    const clients = collectKnownClients(userStore.listAllUsers(), listAllOrders());
+    return res.json({
+      ok: true,
+      notifications: listAllNotificationsAdmin(80),
+      clients,
+      templates: NOTIFICATION_TEMPLATES
+    });
+  });
+
+  app.post('/api/admin/notifications/send', async (req, res) => {
+    const user = resolveUser(req);
+    if (!hasUnlimitedFreeAccess(user)) {
+      return res.status(403).json({ ok: false, error: 'Acceso reservado para cuenta administradora.' });
+    }
+    try {
+      const body = req.body || {};
+      const audience = body.audience === 'all' ? 'all' : 'user';
+      const targetEmail = String(body.targetEmail || '').trim().toLowerCase();
+      const sendEmailCopy = Boolean(body.sendEmailCopy);
+      const dryRun = Boolean(body.dryRun);
+
+      const notif = createNotification({
+        audience,
+        targetEmail: audience === 'all' ? null : targetEmail,
+        targetUserId: body.targetUserId || null,
+        category: body.category || 'aviso_admin',
+        title: body.title,
+        message: body.message,
+        actionSection: body.actionSection || 'informes',
+        actionLabel: body.actionLabel || 'Abrir en LOCALCHECK →',
+        orderCode: body.orderCode || null,
+        sentBy: user.email,
+        emailCopySent: sendEmailCopy
+      });
+
+      const emailResults = [];
+      if (sendEmailCopy) {
+        const recipients =
+          audience === 'all'
+            ? collectKnownClients(userStore.listAllUsers(), listAllOrders())
+                .map((c) => c.email)
+                .filter((e) => e && e !== ADMIN_EMAIL)
+            : targetEmail
+            ? [targetEmail]
+            : [];
+
+        for (const to of recipients.slice(0, 50)) {
+          emailResults.push(
+            await sendFromAdminEmail({
+              to,
+              subject: `[LOCALCHECK] ${notif.title}`,
+              text: [
+                notif.title,
+                '',
+                notif.message,
+                '',
+                'Ingresa a LOCALCHECK para revisar los detalles:',
+                'https://localcheck-production.up.railway.app',
+                '',
+                `Equipo LOCALCHECK Chile (${ADMIN_EMAIL})`
+              ].join('\n'),
+              orderCode: notif.orderCode,
+              purpose: 'admin_custom_notification',
+              dryRun
+            })
+          );
+        }
+      }
+
+      return res.status(201).json({
+        ok: true,
+        notification: notif,
+        emailDispatchesCount: emailResults.length,
+        emailDispatches: emailResults
+      });
+    } catch (err) {
+      return res.status(400).json({ ok: false, error: err.message || 'No se pudo enviar la notificación.' });
+    }
   });
 
   app.get('/api/admin/operations', (req, res) => {

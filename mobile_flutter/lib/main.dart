@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'screens/address_check_screen.dart';
 import 'screens/home_portal_screen.dart';
 import 'screens/my_reports_screen.dart';
+import 'screens/notifications_screen.dart';
 import 'screens/other_tools_screens.dart';
 import 'screens/patent_advisor_screen.dart';
 import 'services/localcheck_api.dart';
@@ -64,6 +65,7 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell> {
   List<Map<String, dynamic>> _plans = [];
   List<Map<String, dynamic>> _glossary = [];
   int _readyReportsCount = 0;
+  int _unreadNotifCount = 0;
 
   GoogleSignIn? _googleSignIn;
 
@@ -107,6 +109,16 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell> {
     } catch (_) {}
 
     await _refreshReportsCount();
+    await _refreshNotifCount();
+  }
+
+  Future<void> _refreshNotifCount() async {
+    try {
+      final out = await _api.fetchNotifications();
+      if (out['ok'] == true && mounted) {
+        setState(() => _unreadNotifCount = (out['unreadCount'] as num?)?.toInt() ?? 0);
+      }
+    } catch (_) {}
   }
 
   Future<void> _refreshReportsCount() async {
@@ -281,6 +293,24 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell> {
         );
       case 8:
         return AdminOpsScreen(api: _api);
+      case 9:
+        return NotificationsScreen(
+          api: _api,
+          user: _user,
+          onCountChanged: _refreshNotifCount,
+          onNavigateSection: (sec) {
+            final map = {
+              'resumen': 0,
+              'nueva': 1,
+              'carpeta': 2,
+              'informes': 3,
+              'emprende': 4,
+              'suscripcion': 5,
+              'glosario': 6,
+            };
+            setState(() => _sectionIndex = map[sec] ?? 3);
+          },
+        );
       default:
         return HomePortalScreen(
           user: _user,
@@ -346,6 +376,28 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell> {
           ],
         ),
         actions: [
+          Stack(
+            children: [
+              IconButton(
+                tooltip: 'Notificaciones',
+                icon: const Icon(Icons.notifications_outlined, color: kGraphite700),
+                onPressed: () => setState(() => _sectionIndex = 9),
+              ),
+              if (_unreadNotifCount > 0)
+                Positioned(
+                  right: 6,
+                  top: 6,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                    decoration: BoxDecoration(color: kRose, borderRadius: BorderRadius.circular(999)),
+                    child: Text(
+                      _unreadNotifCount > 9 ? '9+' : '$_unreadNotifCount',
+                      style: const TextStyle(color: kWhite, fontSize: 10, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ),
+            ],
+          ),
           IconButton(
             tooltip: 'Mi cuenta',
             icon: Icon(
@@ -398,6 +450,7 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell> {
                     _drawerItem(1, Icons.location_on_rounded, 'Revisar Dirección'),
                     _drawerItem(2, Icons.fact_check_rounded, 'Asesoría de Patente'),
                     _drawerItem(3, Icons.description_rounded, 'Mis Informes'),
+                    _drawerItem(9, Icons.notifications_rounded, _unreadNotifCount > 0 ? 'Notificaciones ($_unreadNotifCount)' : 'Notificaciones'),
                     const Padding(
                       padding: EdgeInsets.fromLTRB(10, 14, 10, 6),
                       child: Text('OTRAS SECCIONES', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: kGraphite500, letterSpacing: 1.4)),

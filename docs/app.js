@@ -146,6 +146,31 @@ let myReportsState = {
   reports: []
 };
 
+let notifState = {
+  loaded: false,
+  loading: false,
+  items: [],
+  unreadCount: 0,
+  lastSeenIds: new Set(),
+  guestEmail: ''
+};
+
+let adminNotifState = {
+  loaded: false,
+  sending: false,
+  audience: 'all', // 'all' | 'user'
+  targetEmail: '',
+  category: 'aviso_admin',
+  title: '',
+  message: '',
+  actionSection: 'informes',
+  actionLabel: 'Abrir en LOCALCHECK →',
+  sendEmailCopy: false,
+  clients: [],
+  templates: [],
+  history: []
+};
+
 let glossaryState = {
   query: '',
   categoryId: 'todas'
@@ -276,6 +301,8 @@ async function initApp() {
   loadUserWorkspaceData();
   renderPublicShellData();
   renderAuthChrome();
+  loadClientNotifications(true);
+  setInterval(() => loadClientNotifications(true), 45000);
 }
 
 function renderAuthChrome() {
@@ -624,6 +651,9 @@ function renderCurrentPanelPage() {
       break;
     case 'informes':
       root.innerHTML = renderInformesPage();
+      break;
+    case 'notificaciones':
+      root.innerHTML = renderNotificacionesPage();
       break;
     case 'suscripcion':
       root.innerHTML = renderSuscripcionPage();
@@ -2682,6 +2712,9 @@ function renderAdminPage() {
   if (!adminOpsData && currentUser?.unlimitedFreeAccess) {
     setTimeout(() => loadAdminOperations(), 40);
   }
+  if (!adminNotifState.loaded && currentUser?.unlimitedFreeAccess) {
+    setTimeout(() => loadAdminNotificationsData(), 60);
+  }
   const orders = adminOpsData?.orders || [];
   const emails = adminOpsData?.emailDispatches || [];
 
@@ -2689,11 +2722,13 @@ function renderAdminPage() {
     <div class="page-header">
       <div>
         <div class="eyebrow" style="color:var(--emerald)">PANEL ADMINISTRATIVO · ACCESO GRATIS ILIMITADO</div>
-        <h1 class="h-panel">Órdenes, Correos Oficiales y Gobernanza.</h1>
-        <p class="page-header-desc">Control de solicitudes pagadas/pendientes, envío de correos desde ${escapeHtml(BOOT?.adminEmail || 'msepulvedavargass@gmail.com')} a clientes y municipalidades (DOM/MOP), y catálogo nacional de 346 comunas.</p>
+        <h1 class="h-panel">Órdenes, Notificaciones a Clientes y Correos Oficiales.</h1>
+        <p class="page-header-desc">Control de solicitudes pagadas/pendientes, envío instantáneo de notificaciones a tus clientes (en Web, Android e iPhone + correo opcional) y catálogo nacional de 346 comunas.</p>
       </div>
-      <button type="button" class="btn btn-outline" onclick="loadAdminOperations()">↻ Actualizar órdenes y correos</button>
+      <button type="button" class="btn btn-outline" onclick="loadAdminOperations();loadAdminNotificationsData()">↻ Actualizar todo</button>
     </div>
+
+    ${renderAdminNotificationComposerHtml()}
 
     <div class="grid-4" style="margin-bottom:20px">
       <div class="kpi-card"><div class="eyebrow">COMUNAS</div><div class="kpi-number">${BOOT.communes.length}</div><div class="kpi-sub">16 regiones de Chile</div></div>
@@ -4319,3 +4354,369 @@ window.addEventListener('DOMContentLoaded', () => {
       showToast('Error iniciando aplicación.');
     });
 });
+
+
+/* =========================================================
+   CENTRO DE NOTIFICACIONES (CLIENTES + EMISOR MANUAL ADMIN)
+   ========================================================= */
+function updateNotifBadgeDom() {
+  const badge = document.getElementById('sidebar-notif-badge');
+  if (!badge) return;
+  if (notifState.unreadCount > 0) {
+    badge.textContent = notifState.unreadCount > 99 ? '99+' : String(notifState.unreadCount);
+    badge.classList.remove('hidden');
+  } else {
+    badge.classList.add('hidden');
+  }
+}
+
+async function loadClientNotifications(silent = false) {
+  if (!silent) notifState.loading = true;
+  try {
+    const qs = new URLSearchParams();
+    const guestEmail = (notifState.guestEmail || wizard.applicantEmail || carpetaState.applicantEmail || '').trim();
+    if (!currentUser && guestEmail) qs.set('email', guestEmail);
+    const res = await fetch(`/api/notifications${qs.toString() ? `?${qs.toString()}` : ''}`, {
+      headers: apiHeaders()
+    });
+    const out = await res.json();
+    if (out.ok) {
+      const incoming = out.notifications || [];
+      // Si el cliente activó alertas del navegador/PWA y llega una nueva notificación no leída, mostrar alerta nativa
+      if (notifState.loaded && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+        for (const n of incoming) {
+          if (!n.isRead && !notifState.lastSeenIds.has(n.id)) {
+            try {
+              new Notification(`LOCALCHECK — ${n.title}`, {
+                body: n.message,
+                icon: '/assets/apple-touch-icon-180.png'
+              });
+            } catch {}
+          }
+        }
+      }
+      incoming.forEach((n) => notifState.lastSeenIds.add(n.id));
+      notifState.items = incoming;
+      notifState.unreadCount = out.unreadCount || 0;
+      notifState.loaded = true;
+      updateNotifBadgeDom();
+    }
+  } catch {}
+  notifState.loading = false;
+  if (!silent && currentPanelPage === 'notificaciones') renderCurrentPanelPage();
+}
+
+async function enableBrowserPushNotifications() {
+  if (typeof Notification === 'undefined') {
+    showToast('Tu navegador no soporta alertas de escritorio, pero verás todas tus notificaciones aquí en la app.');
+    return;
+  }
+  const perm = await Notification.requestPermission();
+  if (perm === 'granted') {
+    showToast('✓ Alertas activadas en este dispositivo.');
+    try {
+      new Notification('LOCALCHECK — Alertas activadas', {
+        body: 'Te avisaremos cuando tu informe esté listo o haya novedades sobre tu patente.',
+        icon: '/assets/apple-touch-icon-180.png'
+      });
+    } catch {}
+  } else {
+    showToast('No se otorgó permiso de alertas del navegador. Igual verás tus notificaciones dentro de la app.');
+  }
+  if (currentPanelPage === 'notificaciones') renderCurrentPanelPage();
+}
+
+async function markClientNotifRead(notifId, targetSection = null) {
+  try {
+    await fetch(`/api/notifications/${encodeURIComponent(notifId)}/read`, {
+      method: 'POST',
+      headers: apiHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ email: notifState.guestEmail || '' })
+    });
+    const found = notifState.items.find((n) => n.id === notifId);
+    if (found && !found.isRead) {
+      found.isRead = true;
+      notifState.unreadCount = Math.max(0, notifState.unreadCount - 1);
+      updateNotifBadgeDom();
+    }
+  } catch {}
+  if (targetSection) {
+    openWorkspace(targetSection);
+  } else {
+    renderCurrentPanelPage();
+  }
+}
+
+async function markAllClientNotifsRead() {
+  try {
+    await fetch('/api/notifications/read-all', {
+      method: 'POST',
+      headers: apiHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ email: notifState.guestEmail || '' })
+    });
+    notifState.items.forEach((n) => (n.isRead = true));
+    notifState.unreadCount = 0;
+    updateNotifBadgeDom();
+    showToast('Todas las notificaciones marcadas como leídas.');
+    renderCurrentPanelPage();
+  } catch {}
+}
+
+function renderNotificacionesPage() {
+  if (!notifState.loaded && !notifState.loading) {
+    setTimeout(() => loadClientNotifications(false), 30);
+  }
+  const browserPerm = typeof Notification !== 'undefined' ? Notification.permission : 'unsupported';
+  const items = notifState.items || [];
+
+  return `
+    <div class="page-header">
+      <div>
+        <div class="eyebrow" style="color:var(--cobalt)">NOTIFICACIONES EN TIEMPO REAL</div>
+        <h1 class="h-panel">Tus avisos y novedades.</h1>
+        <p class="page-header-desc">Recibe alertas cuando se confirme tu pago, cuando tu informe verificado esté listo en la app, cuando la IA revise un documento o cuando el equipo te envíe un aviso importante.</p>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        ${
+          browserPerm !== 'granted' && browserPerm !== 'unsupported'
+            ? `<button type="button" class="btn btn-primary" onclick="enableBrowserPushNotifications()">🔔 Activar alertas en este dispositivo</button>`
+            : browserPerm === 'granted'
+            ? `<span class="status-pill st-FAVORABLE">✓ Alertas del dispositivo activas</span>`
+            : ''
+        }
+        ${items.length ? `<button type="button" class="btn btn-outline" onclick="markAllClientNotifsRead()">Marcar todas leídas</button>` : ''}
+        <button type="button" class="btn btn-outline" onclick="loadClientNotifications(false)">↻ Actualizar</button>
+      </div>
+    </div>
+
+    ${
+      !currentUser
+        ? `
+      <details class="lc-collapse" open>
+        <summary>Ver notificaciones enviadas a mi correo (sin iniciar sesión)</summary>
+        <div class="lc-collapse-body">
+          <div class="grid-2" style="gap:10px;align-items:end">
+            <label class="field" style="margin:0"><span class="field-label">Tu correo de contacto</span><input class="input" type="email" placeholder="tu@correo.cl" value="${escapeHtml(notifState.guestEmail)}" oninput="notifState.guestEmail=this.value" /></label>
+            <button type="button" class="btn btn-primary" onclick="loadClientNotifications(false)">Cargar mis notificaciones →</button>
+          </div>
+        </div>
+      </details>`
+        : ''
+    }
+
+    ${
+      items.length === 0
+        ? `
+      <div class="empty-dashed">
+        <div style="font-size:24px;color:var(--cobalt)">🔔</div>
+        <h3>No tienes notificaciones todavía</h3>
+        <p>Apenas haya novedades sobre tu dirección, tu patente o avisos importantes de LOCALCHECK, aparecerán aquí.</p>
+      </div>`
+        : items
+            .map(
+              (n) => `
+          <div class="notif-row ${n.isRead ? '' : 'unread'}">
+            <div style="flex:1;min-width:240px">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px">
+                <span class="status-pill ${n.category === 'informe_listo' || n.category === 'pago_confirmado' ? 'st-FAVORABLE' : n.category === 'documento_ia' ? 'st-CONDICIONADO' : 'st-INSUFICIENTE'}">${escapeHtml(n.category.replace('_', ' '))}</span>
+                ${!n.isRead ? '<span style="font-size:11px;font-weight:700;color:var(--cobalt)">• NUEVA</span>' : ''}
+                <span style="font-size:11px;color:var(--graphite-500)">${escapeHtml((n.createdAt || '').slice(0, 16).replace('T', ' '))}</span>
+              </div>
+              <strong style="font-size:15px;display:block;margin-bottom:3px">${escapeHtml(n.title)}</strong>
+              <p style="font-size:13px;color:var(--graphite-600);margin:0">${escapeHtml(n.message)}</p>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center">
+              <button type="button" class="btn btn-primary" style="height:34px;font-size:12px" onclick="markClientNotifRead('${escapeHtml(n.id)}', '${escapeHtml(n.actionSection || 'informes')}')">${escapeHtml(n.actionLabel || 'Abrir →')}</button>
+              ${!n.isRead ? `<button type="button" class="btn btn-ghost" style="height:34px;font-size:12px" onclick="markClientNotifRead('${escapeHtml(n.id)}')">Leída</button>` : ''}
+            </div>
+          </div>`
+            )
+            .join('')
+    }
+  `;
+}
+
+async function loadAdminNotificationsData() {
+  try {
+    const res = await fetch('/api/admin/notifications', { headers: apiHeaders() });
+    const out = await res.json();
+    if (out.ok) {
+      adminNotifState.loaded = true;
+      adminNotifState.history = out.notifications || [];
+      adminNotifState.clients = out.clients || [];
+      adminNotifState.templates = out.templates || [];
+      if (currentPanelPage === 'admin') renderCurrentPanelPage();
+    }
+  } catch {}
+}
+
+function applyAdminNotifTemplate(tplId) {
+  const tpl = (adminNotifState.templates || []).find((t) => t.id === tplId);
+  if (!tpl) return;
+  adminNotifState.category = tpl.category;
+  adminNotifState.title = tpl.title;
+  adminNotifState.message = tpl.message;
+  adminNotifState.actionSection = tpl.actionSection;
+  adminNotifState.actionLabel = tpl.actionLabel;
+  renderCurrentPanelPage();
+}
+
+async function sendAdminCustomNotification() {
+  if (!adminNotifState.title.trim() || !adminNotifState.message.trim()) {
+    showToast('Completa el título y mensaje antes de enviar la notificación.');
+    return;
+  }
+  if (adminNotifState.audience === 'user' && !adminNotifState.targetEmail.trim()) {
+    showToast('Selecciona o escribe el correo del cliente destinatario.');
+    return;
+  }
+  adminNotifState.sending = true;
+  renderCurrentPanelPage();
+  try {
+    const res = await fetch('/api/admin/notifications/send', {
+      method: 'POST',
+      headers: apiHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({
+        audience: adminNotifState.audience,
+        targetEmail: adminNotifState.targetEmail,
+        category: adminNotifState.category,
+        title: adminNotifState.title,
+        message: adminNotifState.message,
+        actionSection: adminNotifState.actionSection,
+        actionLabel: adminNotifState.actionLabel,
+        sendEmailCopy: adminNotifState.sendEmailCopy
+      })
+    });
+    const out = await res.json();
+    if (!out.ok) throw new Error(out.error || 'No se pudo enviar la notificación.');
+    adminNotifState.title = '';
+    adminNotifState.message = '';
+    showToast(
+      `✓ Notificación enviada ${adminNotifState.audience === 'all' ? 'a TODOS los clientes' : `a ${adminNotifState.targetEmail}`}${
+        out.emailDispatchesCount ? ` (+ ${out.emailDispatchesCount} correo(s))` : ''
+      }.`
+    );
+    await loadAdminNotificationsData();
+    await loadClientNotifications(true);
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    adminNotifState.sending = false;
+    renderCurrentPanelPage();
+  }
+}
+
+function renderAdminNotificationComposerHtml() {
+  const templates = adminNotifState.templates || [];
+  const clients = adminNotifState.clients || [];
+  const history = adminNotifState.history || [];
+
+  return `
+    <div class="soft-paywall-box" style="margin-top:0;margin-bottom:24px">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px;margin-bottom:12px">
+        <div>
+          <span class="status-pill st-FAVORABLE">EMISOR DE NOTIFICACIONES EN VIVO</span>
+          <h2 style="font-family:var(--font-heading);font-size:20px;font-weight:600;margin:8px 0 2px">Enviar notificación a tus clientes (Web, Android e iPhone)</h2>
+          <p style="font-size:13px;color:var(--graphite-600);margin:0">Envía avisos cuando quieras a <strong>todos tus clientes</strong> o a <strong>un cliente puntual</strong>. Llega directo a la campana 🔔 en la app y opcionalmente también por correo.</p>
+        </div>
+      </div>
+
+      ${
+        templates.length
+          ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px">
+              <span style="font-size:11.5px;color:var(--graphite-500);align-self:center;margin-right:4px">Plantillas rápidas:</span>
+              ${templates
+                .map(
+                  (t) =>
+                    `<button type="button" class="q-pill" onclick="applyAdminNotifTemplate('${escapeHtml(t.id)}')">${escapeHtml(t.label)}</button>`
+                )
+                .join('')}
+            </div>`
+          : ''
+      }
+
+      <div class="grid-2" style="gap:12px">
+        <label class="field" style="margin:0">
+          <span class="field-label">¿A quién enviar?</span>
+          <select class="select" onchange="adminNotifState.audience=this.value;renderCurrentPanelPage();">
+            <option value="all" ${adminNotifState.audience === 'all' ? 'selected' : ''}>Todos los clientes (difusión general)</option>
+            <option value="user" ${adminNotifState.audience === 'user' ? 'selected' : ''}>Un cliente específico</option>
+          </select>
+        </label>
+
+        ${
+          adminNotifState.audience === 'user'
+            ? `<label class="field" style="margin:0">
+                <span class="field-label">Correo del cliente destinatario</span>
+                <input class="input" list="admin-clients-datalist" type="email" placeholder="cliente@correo.cl" value="${escapeHtml(adminNotifState.targetEmail)}" oninput="adminNotifState.targetEmail=this.value" />
+                <datalist id="admin-clients-datalist">
+                  ${clients.map((c) => `<option value="${escapeHtml(c.email)}">${escapeHtml(c.name)} (${escapeHtml(c.source)})</option>`).join('')}
+                </datalist>
+              </label>`
+            : `<label class="field" style="margin:0">
+                <span class="field-label">Sección al tocar la notificación</span>
+                <select class="select" onchange="adminNotifState.actionSection=this.value">
+                  <option value="informes" ${adminNotifState.actionSection === 'informes' ? 'selected' : ''}>Mis Informes</option>
+                  <option value="carpeta" ${adminNotifState.actionSection === 'carpeta' ? 'selected' : ''}>Asesoría de Patente / Checklist IA</option>
+                  <option value="nueva" ${adminNotifState.actionSection === 'nueva' ? 'selected' : ''}>Revisar Dirección</option>
+                  <option value="suscripcion" ${adminNotifState.actionSection === 'suscripcion' ? 'selected' : ''}>Planes y Servicios</option>
+                  <option value="resumen" ${adminNotifState.actionSection === 'resumen' ? 'selected' : ''}>Inicio</option>
+                </select>
+              </label>`
+        }
+
+        <label class="field" style="margin:0">
+          <span class="field-label">Título de la notificación *</span>
+          <input class="input" type="text" placeholder="Ej: Tu informe de Providencia ya está listo" value="${escapeHtml(adminNotifState.title)}" oninput="adminNotifState.title=this.value" />
+        </label>
+
+        <label class="field" style="margin:0">
+          <span class="field-label">Tipo de aviso</span>
+          <select class="select" onchange="adminNotifState.category=this.value">
+            <option value="aviso_admin" ${adminNotifState.category === 'aviso_admin' ? 'selected' : ''}>Aviso del equipo / Promoción</option>
+            <option value="informe_listo" ${adminNotifState.category === 'informe_listo' ? 'selected' : ''}>Informe listo</option>
+            <option value="recordatorio" ${adminNotifState.category === 'recordatorio' ? 'selected' : ''}>Recordatorio de documentos</option>
+            <option value="normativa" ${adminNotifState.category === 'normativa' ? 'selected' : ''}>Actualización normativa</option>
+          </select>
+        </label>
+      </div>
+
+      <label class="field" style="margin:12px 0">
+        <span class="field-label">Mensaje para el cliente *</span>
+        <textarea class="textarea" rows="3" placeholder="Escribe un mensaje claro y cercano para tus clientes..." oninput="adminNotifState.message=this.value">${escapeHtml(adminNotifState.message)}</textarea>
+      </label>
+
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px">
+        <label style="display:inline-flex;align-items:center;gap:8px;font-size:13px;cursor:pointer">
+          <input type="checkbox" ${adminNotifState.sendEmailCopy ? 'checked' : ''} onchange="adminNotifState.sendEmailCopy=this.checked" />
+          <span>También enviar copia por correo desde <strong>msepulvedavargass@gmail.com</strong></span>
+        </label>
+        <button type="button" class="btn btn-primary btn-lg" ${adminNotifState.sending ? 'disabled' : ''} onclick="sendAdminCustomNotification()">
+          ${adminNotifState.sending ? 'Enviando notificación…' : '🔔 Enviar notificación ahora →'}
+        </button>
+      </div>
+
+      ${
+        history.length
+          ? `
+        <details class="lc-collapse" style="margin-top:16px">
+          <summary>Historial de notificaciones enviadas (${history.length})</summary>
+          <div class="lc-collapse-body" style="padding:10px 14px">
+            ${history
+              .slice(0, 10)
+              .map(
+                (h) => `
+              <div style="padding:8px 0;border-bottom:1px solid var(--border);font-size:12.5px">
+                <strong>${escapeHtml(h.title)}</strong>
+                <span style="color:var(--graphite-500)"> · ${h.audience === 'all' ? 'Todos los clientes' : escapeHtml(h.targetEmail || 'Cliente')} · ${escapeHtml((h.createdAt || '').slice(0, 16).replace('T', ' '))}</span>
+                <div style="color:var(--graphite-600)">${escapeHtml(h.message)}</div>
+              </div>`
+              )
+              .join('')}
+          </div>
+        </details>`
+          : ''
+      }
+    </div>
+  `;
+}
