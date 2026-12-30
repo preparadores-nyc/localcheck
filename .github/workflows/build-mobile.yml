@@ -7,6 +7,24 @@ on:
       - 'mobile_flutter/**'
       - '.github/workflows/build-mobile.yml'
   workflow_dispatch:
+    inputs:
+      play_track:
+        description: 'Google Play track to auto-upload AAB (none, internal, production)'
+        required: false
+        default: 'none'
+        type: choice
+        options:
+          - none
+          - internal
+          - production
+      play_status:
+        description: 'Google Play release status (draft or completed)'
+        required: false
+        default: 'draft'
+        type: choice
+        options:
+          - draft
+          - completed
 
 permissions:
   contents: write
@@ -86,6 +104,16 @@ jobs:
           files: mobile_flutter/LocalCheck-Android.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish Signed AAB to Google Play Console (API Automation)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.play_track != 'none' && secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON != '' }}
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: cl.localcheck.localcheck_app
+          releaseFiles: mobile_flutter/build/app/outputs/bundle/release/app-release.aab
+          track: ${{ inputs.play_track }}
+          status: ${{ inputs.play_status }}
 
   build-ios-appstore:
     name: Build LocalCheck iOS App (.ipa unsigned)

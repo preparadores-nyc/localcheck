@@ -11,3 +11,7 @@ mobile_flutter/build/
 mobile_flutter/.flutter-plugins
 mobile_flutter/.flutter-plugins-dependencies
 *.log
+play_store_assets/
+social_assets/
+*service-account*.json
+*-key.json
