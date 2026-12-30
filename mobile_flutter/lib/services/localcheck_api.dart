@@ -70,6 +70,14 @@ class LocalCheckApi {
   Future<Map<String, dynamic>> evaluateAddress(Map<String, dynamic> payload) =>
       _post('/api/evaluations', payload);
 
+  Future<Map<String, dynamic>> parseDocumentAutofill(Map<String, dynamic> payload) =>
+      _post('/api/autofill/parse-document', payload);
+
+  Future<Map<String, dynamic>> fetchAccountWorkspace() => _get('/api/account/workspace');
+
+  Future<Map<String, dynamic>> saveAccountWorkspace(Map<String, dynamic> payload) =>
+      _post('/api/account/workspace/save', payload);
+
   Future<Map<String, dynamic>> evaluatePatentAdvisor(Map<String, dynamic> payload) =>
       _post('/api/patent-advisor/evaluate', payload);
 

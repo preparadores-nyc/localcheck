@@ -1,7 +1,10 @@
+import 'dart:convert';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../services/localcheck_api.dart';
 import '../theme/localcheck_theme.dart';
+import '../widgets/satellite_map_card.dart';
 
 class AddressCheckScreen extends StatefulWidget {
   final LocalCheckApi api;
@@ -10,6 +13,7 @@ class AddressCheckScreen extends StatefulWidget {
   final Map<String, dynamic>? user;
   final VoidCallback onOrderCreated;
   final VoidCallback onOpenReports;
+  final VoidCallback onRequestSignIn;
 
   const AddressCheckScreen({
     super.key,
@@ -19,6 +23,7 @@ class AddressCheckScreen extends StatefulWidget {
     required this.user,
     required this.onOrderCreated,
     required this.onOpenReports,
+    required this.onRequestSignIn,
   });
 
   @override
@@ -39,6 +44,9 @@ class _AddressCheckScreenState extends State<AddressCheckScreen> {
   String _activityId = 'cafeteria';
   String _propertyType = 'Local comercial';
   String _cipStatus = 'no_aportado';
+  bool _showAdvanced = false;
+  bool _uploadingCip = false;
+  String? _cipUploadedName;
   bool _loading = false;
   bool _ordering = false;
 
@@ -73,13 +81,68 @@ class _AddressCheckScreenState extends State<AddressCheckScreen> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
+  Future<void> _pickAndParseCip() async {
+    final picked = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['pdf', 'png', 'jpg', 'jpeg', 'webp', 'txt'],
+      withData: true,
+    );
+    if (picked == null || picked.files.isEmpty) return;
+    final file = picked.files.first;
+    final bytes = file.bytes;
+    if (bytes == null || bytes.isEmpty) {
+      _snack('No pudimos leer el archivo CIP.');
+      return;
+    }
+    setState(() => _uploadingCip = true);
+    try {
+      final ext = (file.extension ?? '').toLowerCase();
+      final isText = ext == 'txt';
+      final out = await widget.api.parseDocumentAutofill({
+        'fileName': file.name,
+        if (isText) 'textContent': utf8.decode(bytes, allowMalformed: true),
+        if (!isText) 'contentBase64': base64Encode(bytes),
+      });
+      if (out['ok'] == true) {
+        final f = (out['detectedFields'] as Map<String, dynamic>?) ?? {};
+        setState(() {
+          _cipUploadedName = file.name;
+          if ((f['communeId'] as String?)?.isNotEmpty == true) {
+            _communeId = f['communeId'] as String;
+          }
+          if ((f['street'] as String?)?.isNotEmpty == true) {
+            _streetCtrl.text = f['street'] as String;
+          }
+          if ((f['streetNumber'] as String?)?.isNotEmpty == true) {
+            _numberCtrl.text = f['streetNumber'] as String;
+          }
+          if ((f['rolSii'] as String?)?.isNotEmpty == true) {
+            _rolCtrl.text = f['rolSii'] as String;
+          }
+          if ((f['rut'] as String?)?.isNotEmpty == true) {
+            _rutCtrl.text = f['rut'] as String;
+          }
+          if ((f['cipStatus'] as String?)?.isNotEmpty == true) {
+            _cipStatus = f['cipStatus'] as String;
+          } else {
+            _cipStatus = 'permitido_cip';
+          }
+        });
+        _snack('CIP "${file.name}" leído y aplicado automáticamente.');
+      } else {
+        _snack((out['error'] as String?) ?? 'CIP adjuntado para evaluación.');
+      }
+    } catch (e) {
+      _snack('CIP adjuntado: ${file.name}');
+      setState(() => _cipUploadedName = file.name);
+    } finally {
+      if (mounted) setState(() => _uploadingCip = false);
+    }
+  }
+
   Future<void> _runEvaluation() async {
     if (_streetCtrl.text.trim().length < 3) {
       _snack('Escribe la calle o avenida para evaluar la dirección.');
-      return;
-    }
-    if (!_isAdminFree && !_emailCtrl.text.trim().contains('@')) {
-      _snack('Deja tu correo de contacto para enviarte el seguimiento y habilitar el informe.');
       return;
     }
     setState(() {
@@ -103,9 +166,9 @@ class _AddressCheckScreenState extends State<AddressCheckScreen> {
       }
       setState(() => _evalResponse = out);
       if (out['unlocked'] == true) {
-        _snack('Informe generado al instante (Acceso Admin Gratis).');
+        _snack('Mapa satelital + informe completo generado (Admin Gratis).');
       } else {
-        _snack('Plazo estimado calculado. Confirma tu pago (\$50.000) para activar la gestión.');
+        _snack('Validación satelital gratuita lista. Puedes solicitar el informe oficial (\$50.000) abajo.');
       }
     } catch (e) {
       _snack(e.toString().replaceFirst('Exception: ', ''));
@@ -274,73 +337,126 @@ class _AddressCheckScreenState extends State<AddressCheckScreen> {
         ),
         const SizedBox(height: 12),
 
-        // CAMPOS OPCIONALES COLAPSABLES
+        // SUBIR CIP DIRECTO (SI YA LO TIENE)
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: kCobaltSoft.withValues(alpha: 0.55),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: kCobaltBorder),
+          ),
+          child: Row(
+            children: [
+              const Icon(Icons.description_outlined, color: kCobalt, size: 22),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _cipUploadedName != null
+                          ? 'CIP cargado: $_cipUploadedName'
+                          : '¿Ya tienes tu CIP? Súbelo aquí',
+                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: kGraphite900),
+                    ),
+                    const Text(
+                      'PDF o foto · rellena dirección, comuna y Rol SII al instante.',
+                      style: TextStyle(fontSize: 11.5, color: kGraphite500),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton(
+                onPressed: _uploadingCip ? null : _pickAndParseCip,
+                child: Text(_uploadingCip ? 'Leyendo…' : 'Subir CIP'),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // SWITCH OPCIONES AVANZADAS (APAGADO POR DEFECTO)
         Container(
           decoration: BoxDecoration(
             color: kSurfaceSoft,
             borderRadius: BorderRadius.circular(12),
             border: Border.all(color: kBorder),
           ),
-          child: ExpansionTile(
-            shape: const Border(),
-            title: const Text(
-              'Detalles opcionales (nombre, WhatsApp, RUT, Rol SII, CIP)',
-              style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: kGraphite700),
-            ),
-            childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+          child: Column(
             children: [
-              TextField(
-                controller: _nameCtrl,
-                decoration: const InputDecoration(labelText: 'Tu nombre completo'),
+              SwitchListTile.adaptive(
+                value: _showAdvanced,
+                onChanged: (v) => setState(() => _showAdvanced = v),
+                title: const Text(
+                  'Opciones avanzadas',
+                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: kGraphite900),
+                ),
+                subtitle: const Text(
+                  'Agrega nombre, WhatsApp, RUT, Rol SII, tipo de inmueble o estado de CIP.',
+                  style: TextStyle(fontSize: 12, color: kGraphite500),
+                ),
               ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _phoneCtrl,
-                keyboardType: TextInputType.phone,
-                decoration: const InputDecoration(labelText: 'Teléfono / WhatsApp', hintText: '+56 9 ...'),
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _rutCtrl,
-                      decoration: const InputDecoration(labelText: 'RUT', hintText: '12.345.678-9'),
-                    ),
+              if (_showAdvanced)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+                  child: Column(
+                    children: [
+                      TextField(
+                        controller: _nameCtrl,
+                        decoration: const InputDecoration(labelText: 'Tu nombre completo'),
+                      ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: _phoneCtrl,
+                        keyboardType: TextInputType.phone,
+                        decoration: const InputDecoration(labelText: 'Teléfono / WhatsApp', hintText: '+56 9 ...'),
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _rutCtrl,
+                              decoration: const InputDecoration(labelText: 'RUT', hintText: '12.345.678-9'),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: TextField(
+                              controller: _rolCtrl,
+                              decoration: const InputDecoration(labelText: 'Rol SII', hintText: '1245-12'),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      DropdownButtonFormField<String>(
+                        initialValue: _propertyType,
+                        decoration: const InputDecoration(labelText: 'Tipo de inmueble'),
+                        items: const [
+                          DropdownMenuItem(value: 'Local comercial', child: Text('Local comercial')),
+                          DropdownMenuItem(value: 'Casa', child: Text('Casa')),
+                          DropdownMenuItem(value: 'Oficina', child: Text('Oficina')),
+                          DropdownMenuItem(value: 'Galpón / Bodega', child: Text('Galpón / Bodega')),
+                        ],
+                        onChanged: (v) => setState(() => _propertyType = v ?? 'Local comercial'),
+                      ),
+                      const SizedBox(height: 10),
+                      DropdownButtonFormField<String>(
+                        initialValue: _cipStatus,
+                        decoration: const InputDecoration(labelText: '¿Ya tienes el CIP?'),
+                        items: const [
+                          DropdownMenuItem(value: 'no_aportado', child: Text('No lo tengo (pedirlo a la DOM)')),
+                          DropdownMenuItem(value: 'permitido_cip', child: Text('Sí, dice permitido')),
+                          DropdownMenuItem(value: 'condicionado_cip', child: Text('Sí, dice condicionado')),
+                          DropdownMenuItem(value: 'prohibido_cip', child: Text('Sí, dice prohibido')),
+                        ],
+                        onChanged: (v) => setState(() => _cipStatus = v ?? 'no_aportado'),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: TextField(
-                      controller: _rolCtrl,
-                      decoration: const InputDecoration(labelText: 'Rol SII', hintText: '1245-12'),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              DropdownButtonFormField<String>(
-                initialValue: _propertyType,
-                decoration: const InputDecoration(labelText: 'Tipo de inmueble'),
-                items: const [
-                  DropdownMenuItem(value: 'Local comercial', child: Text('Local comercial')),
-                  DropdownMenuItem(value: 'Casa', child: Text('Casa')),
-                  DropdownMenuItem(value: 'Oficina', child: Text('Oficina')),
-                  DropdownMenuItem(value: 'Galpón / Bodega', child: Text('Galpón / Bodega')),
-                ],
-                onChanged: (v) => setState(() => _propertyType = v ?? 'Local comercial'),
-              ),
-              const SizedBox(height: 10),
-              DropdownButtonFormField<String>(
-                initialValue: _cipStatus,
-                decoration: const InputDecoration(labelText: '¿Ya tienes el CIP?'),
-                items: const [
-                  DropdownMenuItem(value: 'no_aportado', child: Text('No lo tengo (pedirlo a la DOM)')),
-                  DropdownMenuItem(value: 'permitido_cip', child: Text('Sí, dice permitido')),
-                  DropdownMenuItem(value: 'condicionado_cip', child: Text('Sí, dice condicionado')),
-                  DropdownMenuItem(value: 'prohibido_cip', child: Text('Sí, dice prohibido')),
-                ],
-                onChanged: (v) => setState(() => _cipStatus = v ?? 'no_aportado'),
-              ),
+                ),
             ],
           ),
         ),
@@ -351,12 +467,20 @@ class _AddressCheckScreenState extends State<AddressCheckScreen> {
           child: ElevatedButton(
             onPressed: _loading ? null : _runEvaluation,
             child: Text(_loading
-                ? 'Calculando plazo y normativa…'
+                ? 'Escaneando mapa satelital y normativa…'
                 : _isAdminFree
-                    ? 'Generar informe inmediato (Admin Gratis) →'
-                    : 'Ver plazo de respuesta y solicitar informe (\$50.000) →'),
+                    ? 'Validar en mapa satelital + Informe Admin Gratis →'
+                    : 'Validar GRATIS en mapa satelital ahora →'),
           ),
         ),
+
+        // VALIDACIÓN SATELITAL GRATUITA INMEDIATA (SIEMPRE VISIBLE AL INSTANTE)
+        if (_evalResponse?['geoValidation'] != null)
+          SatelliteMapValidationCard(
+            geoValidation: Map<String, dynamic>.from(_evalResponse!['geoValidation'] as Map),
+            user: widget.user,
+            onRequestSignIn: widget.onRequestSignIn,
+          ),
 
         // RESPUESTA PAYWALL SUAVE + PLAZO ESTIMADO + ENVÍO AL ADMIN
         if (_evalResponse != null && _evalResponse!['unlocked'] == false) ...[

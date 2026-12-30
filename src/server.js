@@ -66,6 +66,8 @@ const {
   collectKnownClients
 } = require('./normativa/notificationStore');
 const { GLOSSARY_CATEGORIES, getAllGlossaryTermsCount } = require('./normativa/glossary');
+const { validateAddressStandardsLive } = require('./normativa/geoValidator');
+const userDataStore = require('./auth/userDataStore');
 const { LocalCheckStore } = require('./store');
 const userStore = require('./auth/userStore');
 const { renderPassportReportHtml } = require('./reportHtml');
@@ -150,7 +152,7 @@ function createApp() {
   app.get('/health', (_req, res) => {
     res.json({
       ok: true,
-      version: '2.1.0',
+      version: '2.2.0',
       communesActive: COMMUNES.length,
       activitiesActive: getAllActivities().length,
       timestamp: new Date().toISOString()
@@ -443,7 +445,53 @@ function createApp() {
     }
   });
 
-  app.post('/api/patent-advisor/evaluate', (req, res) => {
+  app.get('/api/account/workspace', (req, res) => {
+    const user = resolveUser(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'Inicia sesión para cargar tu historial guardado.' });
+    return res.json({ ok: true, workspace: userDataStore.getWorkspaceForUser(user) });
+  });
+
+  app.post('/api/account/workspace/save', (req, res) => {
+    const user = resolveUser(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'Inicia sesión para guardar en tu cuenta.' });
+    const saved = userDataStore.saveWorkspaceForUser(user, req.body || {});
+    return res.json({ ok: true, workspace: saved });
+  });
+
+  app.post('/api/geo/validate-address', async (req, res) => {
+    try {
+      const user = resolveUser(req);
+      const body = req.body || {};
+      const commune = findCommune(body.communeId || body.commune || 'providencia');
+      const activity = resolveAnyActivity(body.activityId || 'cafeteria', body.customRubro || '');
+      const address = String(body.address || [body.street, body.streetNumber].filter(Boolean).join(' ') || '').trim();
+      const geoValidation = await validateAddressStandardsLive({
+        address,
+        commune,
+        patentTypeId: body.patentTypeId || 'comercial',
+        activity,
+        cipStatus: body.cipStatus || 'no_aportado'
+      });
+      if (user) {
+        userDataStore.appendAccountItem(user, 'savedAddresses', {
+          address: address || commune.name,
+          communeId: commune.id,
+          communeName: commune.name,
+          activityName: activity.name,
+          patentTypeId: body.patentTypeId || 'comercial',
+          standardLevel: geoValidation.standardLevel,
+          headline: geoValidation.headline,
+          lat: geoValidation.geo.lat,
+          lng: geoValidation.geo.lng
+        });
+      }
+      return res.json({ ok: true, ...geoValidation, savedToAccount: Boolean(user) });
+    } catch {
+      return res.status(400).json({ ok: false, error: 'No se pudo validar la ubicación en este momento.' });
+    }
+  });
+
+  app.post('/api/patent-advisor/evaluate', async (req, res) => {
     try {
       const user = resolveUser(req);
       const body = req.body || {};
@@ -456,6 +504,32 @@ function createApp() {
         address: body.address || '',
         questionnaire: body.questionnaire || {}
       });
+      const cipMapped =
+        evaluation.questionnaire?.hasCip === 'si_prohibido'
+          ? 'prohibido_cip'
+          : evaluation.questionnaire?.hasCip === 'si_permitido'
+          ? 'permitido_cip'
+          : 'no_aportado';
+      const geoValidation = await validateAddressStandardsLive({
+        address: body.address || '',
+        commune,
+        patentTypeId: body.patentTypeId || 'comercial',
+        activity,
+        cipStatus: cipMapped
+      });
+      // Si el escaneo satelital detectó un colegio/hospital <100m para alcoholes, reflejarlo gratis en factibilidad
+      let finalFeasible = evaluation.feasible;
+      let finalStatusCode = evaluation.statusCode;
+      const finalFindings = [...evaluation.keyFindings];
+      if (!geoValidation.meetsStandards && (body.patentTypeId === 'alcoholes' || cipMapped === 'prohibido_cip')) {
+        finalFeasible = false;
+        finalStatusCode = 'NO_FACTIBLE';
+        const alertCheck = geoValidation.checks.find((c) => c.status === 'ALERTA');
+        if (alertCheck && !finalFindings.includes(alertCheck.detail)) {
+          finalFindings.unshift(alertCheck.detail);
+        }
+      }
+
       const timeline = calculateServiceTimeline({
         serviceId: 'carpeta_patente_50k',
         commune,
@@ -473,22 +547,40 @@ function createApp() {
       const unlocked = isAdmin || hasPaidOrderFor(user, body.paidOrderId, 'carpeta_patente_50k');
 
       // Solo exponemos el checklist IA completo cuando es factible Y está pagado (o es admin).
-      const canUseAiChecklist = evaluation.feasible && unlocked;
+      const canUseAiChecklist = finalFeasible && unlocked;
+
+      if (user) {
+        userDataStore.appendAccountItem(user, 'savedPatentChecks', {
+          communeId: commune.id,
+          communeName: commune.name,
+          address: body.address || '',
+          patentTypeId: evaluation.patentType.id,
+          patentTypeName: evaluation.patentType.name,
+          activityName: evaluation.activity.name,
+          feasible: finalFeasible,
+          statusCode: finalStatusCode,
+          headline: evaluation.headline,
+          lat: geoValidation.geo.lat,
+          lng: geoValidation.geo.lng
+        });
+      }
 
       return res.json({
         ok: true,
-        feasible: evaluation.feasible,
-        canUnlockAiTool: evaluation.canUnlockAiTool,
-        statusCode: evaluation.statusCode,
+        feasible: finalFeasible,
+        canUnlockAiTool: finalFeasible,
+        statusCode: finalStatusCode,
         headline: evaluation.headline,
         plainExplanation: evaluation.plainExplanation,
-        keyFindings: evaluation.keyFindings,
+        keyFindings: finalFindings,
         nextSteps: evaluation.nextSteps,
         recommendedAlternative: evaluation.recommendedAlternative,
         questionnaire: evaluation.questionnaire,
         commune: evaluation.commune,
         patentType: evaluation.patentType,
         activity: evaluation.activity,
+        geoValidation,
+        savedToAccount: Boolean(user),
         totalRequirements: evaluation.totalRequirements,
         requirementTitlesPreview: evaluation.tailoredRequirements.map((r) => ({
           id: r.id,
@@ -497,13 +589,13 @@ function createApp() {
         })),
         requirements: canUseAiChecklist ? evaluation.tailoredRequirements : undefined,
         unlocked: canUseAiChecklist,
-        requiresPayment: evaluation.feasible && !unlocked,
+        requiresPayment: finalFeasible && !unlocked,
         adminFreeAccess: isAdmin,
         serviceOffer: evaluation.serviceOffer,
         dailyVerification: evaluation.dailyVerification,
         timeline,
         municipalPatentTimeline,
-        paywallMessage: evaluation.feasible
+        paywallMessage: finalFeasible
           ? `Tu caso SÍ es factible. Desbloquea por $50.000 la herramienta IA de revisión documental y asesoría de patente: te genera el checklist exacto de ${evaluation.totalRequirements} documentos para ${commune.name}, revisa cada PDF o foto que subas y te da el visto bueno paso a paso.`
           : evaluation.plainExplanation
       });
@@ -1153,6 +1245,25 @@ function createApp() {
         }).catch(() => null);
       }
       const out = store.evaluateProperty({ ...payload, liveWebContext });
+      const geoValidation = await validateAddressStandardsLive({
+        address: [payload.street || addr, payload.streetNumber].filter(Boolean).join(' ').trim(),
+        commune,
+        patentTypeId: payload.patentTypeId || 'comercial',
+        activity,
+        cipStatus: payload.cipStatus || 'no_aportado'
+      });
+      if (user) {
+        userDataStore.appendAccountItem(user, 'savedAddresses', {
+          address: out.passport.property.address,
+          communeId: commune.id,
+          communeName: commune.name,
+          activityName: out.passport.activityResults[0]?.activityName || activity.name,
+          standardLevel: geoValidation.standardLevel,
+          headline: geoValidation.headline,
+          lat: geoValidation.geo.lat,
+          lng: geoValidation.geo.lng
+        });
+      }
       const hasCipAlready = payload.cipStatus === 'permitido_cip' || payload.cipStatus === 'condicionado_cip' || payload.cipStatus === 'prohibido_cip';
       const timeline = calculateServiceTimeline({
         serviceId: 'evaluacion_domicilio_50k',
@@ -1160,7 +1271,7 @@ function createApp() {
         hasCipAlready,
         requiresSeremi: Boolean(activity.requiresSeremiSalud),
         requiresIsp: Boolean(activity.requiresIsp),
-        needsMopVialidad: /ruta\s+\d|camino\s+|carretera|autopista|km/i.test(addr)
+        needsMopVialidad: /ruta\s+\d|camino\s+|carretera|autopista|km/i.test(addr) || Boolean(geoValidation.surroundings?.nearHighwayMop)
       });
 
       const isAdmin = hasUnlimitedFreeAccess(user);
@@ -1176,6 +1287,8 @@ function createApp() {
           priceClp: 50000,
           priceFormatted: '$50.000',
           timeline,
+          geoValidation,
+          savedToAccount: Boolean(user),
           preview: {
             address: out.passport.property.address,
             communeId: commune.id,
@@ -1202,6 +1315,8 @@ function createApp() {
         requiresPayment: false,
         adminFreeAccess: isAdmin,
         timeline,
+        geoValidation,
+        savedToAccount: Boolean(user),
         ...out
       });
     } catch (err) {

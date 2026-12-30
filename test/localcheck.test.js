@@ -11,11 +11,13 @@ const tmpUsersFile = path.join(os.tmpdir(), `localcheck-users-test-${stamp}.json
 const tmpOrdersFile = path.join(os.tmpdir(), `localcheck-orders-test-${stamp}.json`);
 const tmpEmailLogFile = path.join(os.tmpdir(), `localcheck-emails-test-${stamp}.json`);
 const tmpNotifFile = path.join(os.tmpdir(), `localcheck-notifs-test-${stamp}.json`);
+const tmpWorkspaceFile = path.join(os.tmpdir(), `localcheck-workspaces-test-${stamp}.json`);
 process.env.NODE_ENV = 'test';
 process.env.LOCALCHECK_USERS_PATH = tmpUsersFile;
 process.env.LOCALCHECK_ORDERS_PATH = tmpOrdersFile;
 process.env.LOCALCHECK_EMAIL_LOG_PATH = tmpEmailLogFile;
 process.env.LOCALCHECK_NOTIFICATIONS_PATH = tmpNotifFile;
+process.env.LOCALCHECK_WORKSPACE_PATH = tmpWorkspaceFile;
 
 const { createApp } = require('../src/server');
 const { runFeasibilityEvaluation, compareCommercialLocations } = require('../src/normativa/engine');
@@ -168,6 +170,9 @@ test('HTTP Server: Paywall, Admin Free Unlimited Access, Institutional Routing (
     assert.equal(unpaidEval.requiresPayment, true);
     assert.equal(unpaidEval.priceClp, 50000);
     assert.equal(unpaidEval.passport, undefined);
+    assert.ok(unpaidEval.geoValidation, 'Unpaid evaluation MUST include instant free satellite geoValidation');
+    assert.equal(unpaidEval.geoValidation.satellite.grid3x3TileUrls.length, 9);
+    assert.ok(Array.isArray(unpaidEval.geoValidation.checks) && unpaidEval.geoValidation.checks.length >= 2);
     assert.ok(unpaidEval.timeline.daysLabel.includes('días hábiles'));
     assert.equal(unpaidEval.timeline.institutionalRouting.mopEmail, 'siac@mop.gov.cl');
 
@@ -396,6 +401,7 @@ test('HTTP Server: Paywall, Admin Free Unlimited Access, Institutional Routing (
       headers: userHeaders,
       body: JSON.stringify({
         communeId: 'providencia',
+        address: 'Av. Providencia 1234',
         patentTypeId: 'comercial',
         questionnaire: { hasLocal: 'si_arrendado', hasSii: 'no', hasRecepcion: 'si', hasCip: 'no_tengo' }
       })
@@ -404,7 +410,44 @@ test('HTTP Server: Paywall, Admin Free Unlimited Access, Institutional Routing (
     assert.equal(feasibleUnpaid.ok, true);
     assert.equal(feasibleUnpaid.feasible, true);
     assert.equal(feasibleUnpaid.canUnlockAiTool, true);
+    assert.ok(feasibleUnpaid.geoValidation, 'Patent advisor MUST return instant free satellite geoValidation');
+    assert.equal(feasibleUnpaid.geoValidation.satellite.grid3x3TileUrls.length, 9);
     assert.equal(feasibleUnpaid.unlocked, true, 'User already has a paid carpeta_patente_50k order from step 6');
+
+    // Test v2.2.0 dedicated FREE live satellite endpoint + cloud account persistence
+    const geoValRes = await fetch(`${base}/api/geo/validate-address`, {
+      method: 'POST',
+      headers: userHeaders,
+      body: JSON.stringify({
+        communeId: 'providencia',
+        street: 'Av. Providencia 1234',
+        patentTypeId: 'comercial',
+        activityId: 'cafeteria'
+      })
+    });
+    assert.equal(geoValRes.status, 200);
+    const geoVal = await geoValRes.json();
+    assert.equal(geoVal.ok, true);
+    assert.equal(geoVal.savedToAccount, true);
+    assert.equal(geoVal.satellite.grid3x3TileUrls.length, 9);
+    assert.ok(geoVal.freeAutoAnswers.siiCode);
+
+    const wsSaveRes = await fetch(`${base}/api/account/workspace/save`, {
+      method: 'POST',
+      headers: userHeaders,
+      body: JSON.stringify({
+        whiteLabel: { agencyName: 'Corredora Cloud Test', contactEmail: 'cliente@localcheck.cl' },
+        savedProperties: [{ id: 'prop-1', address: 'Av. Providencia 1234' }]
+      })
+    });
+    assert.equal(wsSaveRes.status, 200);
+
+    const wsGetRes = await fetch(`${base}/api/account/workspace`, { headers: userHeaders });
+    const wsGet = await wsGetRes.json();
+    assert.equal(wsGet.ok, true);
+    assert.equal(wsGet.workspace.whiteLabel.agencyName, 'Corredora Cloud Test');
+    assert.ok(wsGet.workspace.savedProperties.length >= 1, 'Cloud account should retain saved properties');
+    assert.ok(wsGet.workspace.savedAddresses.length >= 1, 'Cloud account should retain saved geo validations');
 
     // Admin publishes final verified report directly into the client's app
     const pubRepRes = await fetch(`${base}/api/admin/orders/${domOrder.order.id}/publish-report`, {
@@ -510,7 +553,7 @@ test('HTTP Server: Paywall, Admin Free Unlimited Access, Institutional Routing (
   } finally {
     server.close();
     if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
-    for (const f of [tmpUsersFile, tmpOrdersFile, tmpEmailLogFile, tmpNotifFile]) {
+    for (const f of [tmpUsersFile, tmpOrdersFile, tmpEmailLogFile, tmpNotifFile, tmpWorkspaceFile]) {
       try {
         fs.unlinkSync(f);
       } catch {}

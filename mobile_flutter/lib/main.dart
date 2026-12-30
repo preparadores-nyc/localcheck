@@ -13,6 +13,7 @@ import 'screens/other_tools_screens.dart';
 import 'screens/patent_advisor_screen.dart';
 import 'services/localcheck_api.dart';
 import 'theme/localcheck_theme.dart';
+import 'widgets/splash_3d_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -22,11 +23,13 @@ void main() {
 class LocalCheckApp extends StatelessWidget {
   final Locale? previewLocale;
   final TransitionBuilder? previewBuilder;
+  final bool showSplash;
 
   const LocalCheckApp({
     super.key,
     this.previewLocale,
     this.previewBuilder,
+    this.showSplash = true,
   });
 
   @override
@@ -37,13 +40,15 @@ class LocalCheckApp extends StatelessWidget {
       locale: previewLocale,
       builder: previewBuilder,
       theme: buildLocalCheckTheme(),
-      home: const LocalCheckWorkspaceShell(),
+      home: LocalCheckWorkspaceShell(showSplash: showSplash),
     );
   }
 }
 
 class LocalCheckWorkspaceShell extends StatefulWidget {
-  const LocalCheckWorkspaceShell({super.key});
+  final bool showSplash;
+
+  const LocalCheckWorkspaceShell({super.key, this.showSplash = true});
 
   @override
   State<LocalCheckWorkspaceShell> createState() => _LocalCheckWorkspaceShellState();
@@ -66,12 +71,14 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell> {
   List<Map<String, dynamic>> _glossary = [];
   int _readyReportsCount = 0;
   int _unreadNotifCount = 0;
+  late bool _splashDone;
 
   GoogleSignIn? _googleSignIn;
 
   @override
   void initState() {
     super.initState();
+    _splashDone = !widget.showSplash;
     _initSessionAndBootstrap();
   }
 
@@ -110,6 +117,11 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell> {
 
     await _refreshReportsCount();
     await _refreshNotifCount();
+    if (_user != null) {
+      try {
+        await _api.fetchAccountWorkspace();
+      } catch (_) {}
+    }
   }
 
   Future<void> _refreshNotifCount() async {
@@ -148,6 +160,10 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell> {
       _snack('Sesión iniciada como ${user['name'] ?? user['email']}');
     }
     await _refreshReportsCount();
+    await _refreshNotifCount();
+    try {
+      await _api.fetchAccountWorkspace();
+    } catch (_) {}
   }
 
   Future<void> _handleGoogleSignIn() async {
@@ -252,6 +268,7 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell> {
           user: _user,
           onOrderCreated: _refreshReportsCount,
           onOpenReports: () => setState(() => _sectionIndex = 3),
+          onRequestSignIn: () => setState(() => _sectionIndex = 7),
         );
       case 2:
         return PatentAdvisorScreen(
@@ -262,6 +279,7 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell> {
           user: _user,
           onOrderCreated: _refreshReportsCount,
           onGoToAddress: () => setState(() => _sectionIndex = 1),
+          onRequestSignIn: () => setState(() => _sectionIndex = 7),
         );
       case 3:
         return MyReportsScreen(api: _api, user: _user);
@@ -348,7 +366,7 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell> {
     final isAdmin = _user?['unlimitedFreeAccess'] == true;
     final bottomIdx = _sectionIndex <= 3 ? _sectionIndex : 0;
 
-    return Scaffold(
+    final scaffold = Scaffold(
       key: _scaffoldKey,
       appBar: AppBar(
         leading: IconButton(
@@ -514,6 +532,21 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell> {
           NavigationDestination(icon: Icon(Icons.description_outlined), selectedIcon: Icon(Icons.description_rounded), label: 'Informes'),
         ],
       ),
+    );
+
+    if (_splashDone) return scaffold;
+
+    return Stack(
+      children: [
+        scaffold,
+        Positioned.fill(
+          child: Splash3DOverlay(
+            onFinished: () {
+              if (mounted) setState(() => _splashDone = true);
+            },
+          ),
+        ),
+      ],
     );
   }
 }

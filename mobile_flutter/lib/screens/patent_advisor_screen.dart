@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../services/localcheck_api.dart';
 import '../theme/localcheck_theme.dart';
+import '../widgets/satellite_map_card.dart';
 
 class PatentAdvisorScreen extends StatefulWidget {
   final LocalCheckApi api;
@@ -13,6 +14,7 @@ class PatentAdvisorScreen extends StatefulWidget {
   final Map<String, dynamic>? user;
   final VoidCallback onOrderCreated;
   final VoidCallback onGoToAddress;
+  final VoidCallback onRequestSignIn;
 
   const PatentAdvisorScreen({
     super.key,
@@ -23,6 +25,7 @@ class PatentAdvisorScreen extends StatefulWidget {
     required this.user,
     required this.onOrderCreated,
     required this.onGoToAddress,
+    required this.onRequestSignIn,
   });
 
   @override
@@ -33,9 +36,14 @@ class _PatentAdvisorScreenState extends State<PatentAdvisorScreen> {
   String _patentTypeId = 'comercial';
   String _communeId = 'providencia';
   final String _activityId = 'cafeteria';
+  final _addressCtrl = TextEditingController();
   final _customRubroCtrl = TextEditingController();
   final _nameCtrl = TextEditingController();
   final _emailCtrl = TextEditingController();
+
+  bool _showAdvanced = false;
+  bool _uploadingCip = false;
+  String? _cipUploadedName;
 
   // Simple situational questionnaire
   String _hasLocal = 'si_arrendado';
@@ -67,6 +75,7 @@ class _PatentAdvisorScreenState extends State<PatentAdvisorScreen> {
 
   @override
   void dispose() {
+    _addressCtrl.dispose();
     _customRubroCtrl.dispose();
     _nameCtrl.dispose();
     _emailCtrl.dispose();
@@ -78,6 +87,56 @@ class _PatentAdvisorScreenState extends State<PatentAdvisorScreen> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
+  Future<void> _pickAndParseCip() async {
+    final picked = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['pdf', 'png', 'jpg', 'jpeg', 'webp', 'txt'],
+      withData: true,
+    );
+    if (picked == null || picked.files.isEmpty) return;
+    final file = picked.files.first;
+    final bytes = file.bytes;
+    if (bytes == null || bytes.isEmpty) {
+      _snack('No pudimos leer el archivo CIP.');
+      return;
+    }
+    setState(() => _uploadingCip = true);
+    try {
+      final ext = (file.extension ?? '').toLowerCase();
+      final isText = ext == 'txt';
+      final out = await widget.api.parseDocumentAutofill({
+        'fileName': file.name,
+        if (isText) 'textContent': utf8.decode(bytes, allowMalformed: true),
+        if (!isText) 'contentBase64': base64Encode(bytes),
+      });
+      if (out['ok'] == true) {
+        final f = (out['detectedFields'] as Map<String, dynamic>?) ?? {};
+        setState(() {
+          _cipUploadedName = file.name;
+          if ((f['communeId'] as String?)?.isNotEmpty == true) {
+            _communeId = f['communeId'] as String;
+          }
+          final street = (f['street'] as String?) ?? '';
+          final numStr = (f['streetNumber'] as String?) ?? '';
+          if (street.isNotEmpty) {
+            _addressCtrl.text = '$street $numStr'.trim();
+          }
+          final cipSt = (f['cipStatus'] as String?) ?? '';
+          _hasCip = cipSt == 'prohibido_cip' ? 'si_prohibido' : 'si_permitido';
+        });
+        _snack('CIP "${file.name}" leído y aplicado automáticamente.');
+      }
+    } catch (_) {
+      setState(() {
+        _cipUploadedName = file.name;
+        _hasCip = 'si_permitido';
+      });
+      _snack('CIP adjuntado: ${file.name}');
+    } finally {
+      if (mounted) setState(() => _uploadingCip = false);
+    }
+  }
+
   Future<void> _evaluateFeasibility() async {
     setState(() {
       _evaluating = true;
@@ -87,6 +146,7 @@ class _PatentAdvisorScreenState extends State<PatentAdvisorScreen> {
     try {
       final out = await widget.api.evaluatePatentAdvisor({
         'communeId': _communeId,
+        'address': _addressCtrl.text.trim(),
         'patentTypeId': _patentTypeId,
         'activityId': _customRubroCtrl.text.trim().length >= 3 ? 'rubro_personalizado' : _activityId,
         'customRubro': _customRubroCtrl.text.trim(),
@@ -326,6 +386,53 @@ class _PatentAdvisorScreenState extends State<PatentAdvisorScreen> {
             if (v != null) setState(() => _communeId = v);
           },
         ),
+        const SizedBox(height: 12),
+
+        // DIRECCIÓN PARA MAPA SATELITAL GRATUITO + SUBIR CIP
+        TextField(
+          controller: _addressCtrl,
+          decoration: const InputDecoration(
+            labelText: 'Dirección del local (para validación satelital gratuita)',
+            hintText: 'Ej: Av. Providencia 1234 (opcional si aún no tienes local)',
+          ),
+        ),
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: kCobaltSoft.withValues(alpha: 0.55),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: kCobaltBorder),
+          ),
+          child: Row(
+            children: [
+              const Icon(Icons.description_outlined, color: kCobalt, size: 22),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _cipUploadedName != null
+                          ? 'CIP cargado: $_cipUploadedName'
+                          : '¿Ya tienes tu CIP? Súbelo aquí',
+                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: kGraphite900),
+                    ),
+                    const Text(
+                      'PDF o foto · rellena dirección, comuna y estado CIP automáticamente.',
+                      style: TextStyle(fontSize: 11.5, color: kGraphite500),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton(
+                onPressed: _uploadingCip ? null : _pickAndParseCip,
+                child: Text(_uploadingCip ? 'Leyendo…' : 'Subir CIP'),
+              ),
+            ],
+          ),
+        ),
         const SizedBox(height: 18),
 
         // 3. CUESTIONARIO RÁPIDO
@@ -371,61 +478,75 @@ class _PatentAdvisorScreenState extends State<PatentAdvisorScreen> {
             ('no', 'No tengo título'),
           ], _hasDegree, (v) => _hasDegree = v),
 
-        // OPCIONALES COLAPSADOS
+        // SWITCH OPCIONES AVANZADAS (APAGADO POR DEFECTO)
         Container(
           decoration: BoxDecoration(
             color: kSurfaceSoft,
             borderRadius: BorderRadius.circular(12),
             border: Border.all(color: kBorder),
           ),
-          child: ExpansionTile(
-            shape: const Border(),
-            title: const Text(
-              'Opciones adicionales (rubro, sociedad, estado de CIP)',
-              style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: kGraphite700),
-            ),
-            childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+          child: Column(
             children: [
-              TextField(
-                controller: _customRubroCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Rubro específico (opcional)',
-                  hintText: 'Ej: Cafetería, botillería, barbería...',
+              SwitchListTile.adaptive(
+                value: _showAdvanced,
+                onChanged: (v) => setState(() => _showAdvanced = v),
+                title: const Text(
+                  'Opciones avanzadas',
+                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: kGraphite900),
+                ),
+                subtitle: const Text(
+                  'Rubro exacto, persona natural o sociedad, tipo de inmueble y estado de CIP.',
+                  style: TextStyle(fontSize: 12, color: kGraphite500),
                 ),
               ),
-              const SizedBox(height: 10),
-              DropdownButtonFormField<String>(
-                initialValue: _applicantType,
-                decoration: const InputDecoration(labelText: 'Solicitante'),
-                items: const [
-                  DropdownMenuItem(value: 'persona_natural', child: Text('Persona Natural')),
-                  DropdownMenuItem(value: 'sociedad', child: Text('Empresa / Sociedad (SpA, EIRL, Ltda.)')),
-                ],
-                onChanged: (v) => setState(() => _applicantType = v ?? 'persona_natural'),
-              ),
-              const SizedBox(height: 10),
-              DropdownButtonFormField<String>(
-                initialValue: _hasCip,
-                decoration: const InputDecoration(labelText: '¿Sabes qué dice el CIP?'),
-                items: const [
-                  DropdownMenuItem(value: 'no_tengo', child: Text('Aún no tengo CIP')),
-                  DropdownMenuItem(value: 'si_permitido', child: Text('Sí, permite el giro')),
-                  DropdownMenuItem(value: 'si_prohibido', child: Text('Sí, dice uso prohibido')),
-                ],
-                onChanged: (v) => setState(() => _hasCip = v ?? 'no_tengo'),
-              ),
-              const SizedBox(height: 10),
-              DropdownButtonFormField<String>(
-                initialValue: _propertyType,
-                decoration: const InputDecoration(labelText: 'Tipo de inmueble'),
-                items: const [
-                  DropdownMenuItem(value: 'local_comercial', child: Text('Local comercial')),
-                  DropdownMenuItem(value: 'casa_vivienda', child: Text('Casa / vivienda')),
-                  DropdownMenuItem(value: 'edificio_condominio', child: Text('Edificio / condominio')),
-                  DropdownMenuItem(value: 'galpon_taller', child: Text('Galpón / taller')),
-                ],
-                onChanged: (v) => setState(() => _propertyType = v ?? 'local_comercial'),
-              ),
+              if (_showAdvanced)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+                  child: Column(
+                    children: [
+                      TextField(
+                        controller: _customRubroCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Rubro específico (opcional)',
+                          hintText: 'Ej: Cafetería, botillería, barbería...',
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      DropdownButtonFormField<String>(
+                        initialValue: _applicantType,
+                        decoration: const InputDecoration(labelText: 'Solicitante'),
+                        items: const [
+                          DropdownMenuItem(value: 'persona_natural', child: Text('Persona Natural')),
+                          DropdownMenuItem(value: 'sociedad', child: Text('Empresa / Sociedad (SpA, EIRL, Ltda.)')),
+                        ],
+                        onChanged: (v) => setState(() => _applicantType = v ?? 'persona_natural'),
+                      ),
+                      const SizedBox(height: 10),
+                      DropdownButtonFormField<String>(
+                        initialValue: _hasCip,
+                        decoration: const InputDecoration(labelText: '¿Sabes qué dice el CIP?'),
+                        items: const [
+                          DropdownMenuItem(value: 'no_tengo', child: Text('Aún no tengo CIP')),
+                          DropdownMenuItem(value: 'si_permitido', child: Text('Sí, permite el giro')),
+                          DropdownMenuItem(value: 'si_prohibido', child: Text('Sí, dice uso prohibido')),
+                        ],
+                        onChanged: (v) => setState(() => _hasCip = v ?? 'no_tengo'),
+                      ),
+                      const SizedBox(height: 10),
+                      DropdownButtonFormField<String>(
+                        initialValue: _propertyType,
+                        decoration: const InputDecoration(labelText: 'Tipo de inmueble'),
+                        items: const [
+                          DropdownMenuItem(value: 'local_comercial', child: Text('Local comercial')),
+                          DropdownMenuItem(value: 'casa_vivienda', child: Text('Casa / vivienda')),
+                          DropdownMenuItem(value: 'edificio_condominio', child: Text('Edificio / condominio')),
+                          DropdownMenuItem(value: 'galpon_taller', child: Text('Galpón / taller')),
+                        ],
+                        onChanged: (v) => setState(() => _propertyType = v ?? 'local_comercial'),
+                      ),
+                    ],
+                  ),
+                ),
             ],
           ),
         ),
@@ -435,9 +556,17 @@ class _PatentAdvisorScreenState extends State<PatentAdvisorScreen> {
           width: double.infinity,
           child: ElevatedButton(
             onPressed: _evaluating ? null : _evaluateFeasibility,
-            child: Text(_evaluating ? 'Evaluando factibilidad…' : 'Ver si mi patente es factible →'),
+            child: Text(_evaluating ? 'Evaluando factibilidad y mapa satelital…' : 'Validar GRATIS mi patente y mapa satelital →'),
           ),
         ),
+
+        // MAPA SATELITAL + VALIDACIÓN GRATUITA INMEDIATA
+        if (res?['geoValidation'] != null)
+          SatelliteMapValidationCard(
+            geoValidation: Map<String, dynamic>.from(res!['geoValidation'] as Map),
+            user: widget.user,
+            onRequestSignIn: widget.onRequestSignIn,
+          ),
 
         // VEREDICTO DE FACTIBILIDAD
         if (res != null) ...[

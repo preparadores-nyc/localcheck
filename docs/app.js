@@ -58,6 +58,9 @@ function createInitialWizardState() {
     applicantRut: '',
     applicantEmail: '',
     applicantPhone: '',
+    showAdvanced: false,
+    cipUploadedName: '',
+    liveGeoValidation: null,
     paywallData: null,
     paywallOrder: null,
     areaM2: '120',
@@ -135,6 +138,8 @@ let carpetaState = {
   applicantName: '',
   applicantEmail: '',
   applicantPhone: '',
+  showAdvanced: false,
+  cipUploadedName: '',
   submitting: false
 };
 
@@ -252,6 +257,37 @@ function saveUserWorkspaceData() {
     localStorage.setItem(KEYS.COMPARISONS + scope, JSON.stringify(savedComparisons));
     localStorage.setItem(KEYS.WHITELABEL + scope, JSON.stringify(whiteLabel));
   } catch {}
+  if (currentUser && authToken) {
+    fetch('/api/account/workspace/save', {
+      method: 'POST',
+      headers: apiHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({
+        savedProperties: userProperties,
+        emittedReports,
+        whiteLabel
+      })
+    }).catch(() => {});
+  }
+}
+
+async function syncWorkspaceFromCloud() {
+  if (!currentUser || !authToken) return;
+  try {
+    const res = await fetch('/api/account/workspace', { headers: apiHeaders() });
+    const out = await res.json();
+    if (out.ok && out.workspace) {
+      const w = out.workspace;
+      if (Array.isArray(w.savedProperties) && w.savedProperties.length && userProperties.length === 0) {
+        userProperties = w.savedProperties;
+      }
+      if (Array.isArray(w.emittedReports) && w.emittedReports.length && emittedReports.length === 0) {
+        emittedReports = w.emittedReports;
+      }
+      if (w.whiteLabel && w.whiteLabel.agencyName && !whiteLabel.agencyName) {
+        whiteLabel = { ...whiteLabel, ...w.whiteLabel };
+      }
+    }
+  } catch {}
 }
 
 function apiHeaders(extra = {}) {
@@ -299,10 +335,15 @@ async function initApp() {
   }
 
   loadUserWorkspaceData();
+  await syncWorkspaceFromCloud();
   renderPublicShellData();
   renderAuthChrome();
   loadClientNotifications(true);
   setInterval(() => loadClientNotifications(true), 45000);
+  const sp = document.getElementById('lc-splash-3d');
+  if (sp) {
+    setTimeout(() => sp.classList.add('done'), 1250);
+  }
 }
 
 function renderAuthChrome() {
@@ -522,7 +563,9 @@ function completeLoginSession(user, token) {
     localStorage.setItem(KEYS.USER, JSON.stringify(user));
   } catch {}
   loadUserWorkspaceData();
-  showToast(`Sesión iniciada: ${user.name}`);
+  syncWorkspaceFromCloud().then(() => renderCurrentPanelPage());
+  loadClientNotifications(true);
+  showToast(`Sesión iniciada: ${user.name} · Historial sincronizado en tu cuenta.`);
   openWorkspace('resumen');
 }
 
@@ -839,22 +882,31 @@ function renderNuevaEvaluacionWizard() {
         </label>
       </div>
 
-      <!-- COLAPSO DE CAMPOS OPCIONALES / AVANZADOS -->
-      <details class="lc-collapse">
-        <summary>Detalles opcionales del inmueble, contacto y carga de documentos (CIP, arriendo, fotos)</summary>
-        <div class="lc-collapse-body">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding-bottom:14px;margin-bottom:14px;border-bottom:1px solid var(--border)">
-            <div>
-              <strong style="font-size:13px;display:block">Autollenar subiendo un PDF o foto (CIP, contrato o escritura)</strong>
-              <span style="font-size:12px;color:var(--graphite-500)">Si tienes archivos del local, súbelos aquí y completamos los datos automáticamente.</span>
-            </div>
-            <label class="btn btn-outline" style="cursor:pointer">
-              <span>↑ Subir PDF o foto</span>
-              <input type="file" accept=".pdf,image/*,.txt,.doc,.docx" style="display:none" onchange="handleSmartAutofillForWizard(event)" />
-            </label>
-          </div>
-          ${wizard.autofillStatus ? `<div style="margin-bottom:12px;padding:8px 12px;border-radius:8px;background:#ecfdf5;color:#065f46;font-size:12px">✓ ${escapeHtml(wizard.autofillStatus)}</div>` : ''}
+      <!-- SUBIDA DIRECTA DE CIP (SI YA LO TIENE) -->
+      <div class="cip-upload-bar">
+        <div style="flex:1;min-width:220px">
+          <strong style="font-size:13px;color:#1e3a8a;display:block">¿Ya tienes tu CIP? Súbelo aquí (PDF o foto)</strong>
+          <span style="font-size:12px;color:#1e40af">${wizard.cipUploadedName ? `✓ CIP cargado: ${escapeHtml(wizard.cipUploadedName)} (${escapeHtml(wizard.autofillStatus || 'autollenado aplicado')})` : 'Lo leemos automáticamente para afinar tu respuesta gratuita de inmediato.'}</span>
+        </div>
+        <label class="btn btn-primary" style="cursor:pointer;height:36px">
+          <span>↑ ${wizard.cipUploadedName ? 'Cambiar CIP' : 'Subir CIP (PDF/Foto)'}</span>
+          <input type="file" accept=".pdf,image/*,.txt" style="display:none" onchange="handleCipDirectUpload('address', event)" />
+        </label>
+      </div>
 
+      <!-- INTERRUPTOR OPCIONES AVANZADAS (APAGADO POR DEFECTO = VISTA SIMPLE) -->
+      <label class="adv-switch-row">
+        <div>
+          <strong style="font-size:13.5px;display:block">Opciones avanzadas</strong>
+          <span style="font-size:12px;color:var(--graphite-500)">Activa solo si quieres agregar detalles técnicos extra (superficie m², Rol SII, RUT, WhatsApp, tipo de inmueble).</span>
+        </div>
+        <input type="checkbox" style="width:20px;height:20px;accent-color:var(--cobalt)" ${wizard.showAdvanced ? 'checked' : ''} onchange="wizard.showAdvanced=this.checked;renderCurrentPanelPage();" />
+      </label>
+
+      ${
+        wizard.showAdvanced
+          ? `
+        <div style="padding:16px;border:1px solid var(--border);border-radius:12px;background:#ffffff;margin-bottom:14px">
           <div class="grid-3" style="gap:12px">
             <label class="field">
               <span class="field-label">Teléfono / WhatsApp</span>
@@ -881,7 +933,7 @@ function renderNuevaEvaluacionWizard() {
               <input class="input" type="number" min="5" max="10000" value="${escapeHtml(wizard.areaM2)}" oninput="wizard.areaM2=Number(this.value||0)" />
             </label>
             <label class="field">
-              <span class="field-label">¿Ya tienes el CIP del local?</span>
+              <span class="field-label">Estado del CIP</span>
               <select class="select" onchange="wizard.cipStatus=this.value">
                 <option value="no_aportado" ${wizard.cipStatus === 'no_aportado' ? 'selected' : ''}>No lo tengo (pedirlo a la DOM)</option>
                 <option value="permitido_cip" ${wizard.cipStatus === 'permitido_cip' ? 'selected' : ''}>Sí, dice permitido</option>
@@ -890,18 +942,21 @@ function renderNuevaEvaluacionWizard() {
               </select>
             </label>
           </div>
-        </div>
-      </details>
+        </div>`
+          : ''
+      }
 
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-top:14px">
         <span style="font-size:12.5px;color:var(--graphite-500)">
-          El informe final de tu dirección se entrega tras confirmar el pago ($50.000) con plazo exacto de respuesta.
+          Validación satelital y normativa preliminar <strong>GRATIS al instante</strong>. Informe oficial verificado DOM ($50.000).
         </span>
         <button type="button" class="btn btn-primary btn-lg" ${wizard.running ? 'disabled' : ''} onclick="executeWizardEvaluation()">
-          ${wizard.running ? 'Calculando plazo y analizando…' : currentUser?.unlimitedFreeAccess ? 'Generar informe inmediato (Admin Gratis) →' : 'Revisar plazo y solicitar informe ($50.000) →'}
+          ${wizard.running ? 'Validando en mapa satelital…' : currentUser?.unlimitedFreeAccess ? 'Validar en mapa + Informe (Admin Gratis) →' : 'Validar dirección GRATIS en mapa satelital →'}
         </button>
       </div>
     </div>
+
+    ${wizard.paywallData?.geoValidation ? renderSatelliteValidationCard(wizard.paywallData.geoValidation) : ''}
 
     ${
       wizard.paywallData
@@ -3524,10 +3579,37 @@ function renderCarpetaPatentePage() {
         }
       </div>
 
-      <!-- OPCIONALES COLAPSADOS PARA MANTENER LA PANTALLA ULTRA LIMPIA -->
-      <details class="lc-collapse">
-        <summary>Detalles opcionales (rubro específico, tipo de sociedad, dirección, estado de CIP)</summary>
-        <div class="lc-collapse-body">
+      <!-- DIRECCIÓN PARA VALIDACIÓN SATELITAL GRATUITA + SUBIDA DIRECTA DE CIP -->
+      <div class="grid-2" style="gap:14px;margin-top:12px">
+        <label class="field">
+          <span class="field-label">Dirección del local (para validar gratis en mapa satelital)</span>
+          <input class="input" type="text" placeholder="Ej: Av. Providencia 1234 (o déjalo vacío si aún no arriendas)" value="${escapeHtml(carpetaState.address)}" oninput="carpetaState.address=this.value" />
+        </label>
+        <div class="cip-upload-bar" style="margin:0;align-self:end">
+          <div style="flex:1;min-width:140px">
+            <strong style="font-size:12.5px;color:#1e3a8a;display:block">¿Tienes tu CIP? (opcional)</strong>
+            <span style="font-size:11.5px;color:#1e40af">${carpetaState.cipUploadedName ? `✓ ${escapeHtml(carpetaState.cipUploadedName)}` : 'Súbelo en PDF o foto'}</span>
+          </div>
+          <label class="btn btn-primary" style="cursor:pointer;height:34px;font-size:12px">
+            <span>↑ Subir CIP</span>
+            <input type="file" accept=".pdf,image/*,.txt" style="display:none" onchange="handleCipDirectUpload('patent', event)" />
+          </label>
+        </div>
+      </div>
+
+      <!-- INTERRUPTOR OPCIONES AVANZADAS (APAGADO POR DEFECTO) -->
+      <label class="adv-switch-row">
+        <div>
+          <strong style="font-size:13.5px;display:block">Opciones avanzadas</strong>
+          <span style="font-size:12px;color:var(--graphite-500)">Activa solo si deseas precisar rubro exacto, tipo de sociedad, inmueble o estado de CIP.</span>
+        </div>
+        <input type="checkbox" style="width:20px;height:20px;accent-color:var(--cobalt)" ${carpetaState.showAdvanced ? 'checked' : ''} onchange="carpetaState.showAdvanced=this.checked;renderCurrentPanelPage();" />
+      </label>
+
+      ${
+        carpetaState.showAdvanced
+          ? `
+        <div style="padding:16px;border:1px solid var(--border);border-radius:12px;background:#ffffff;margin-bottom:14px">
           <div class="grid-2" style="gap:12px">
             <label class="field">
               <span class="field-label">Rubro o actividad</span>
@@ -3563,17 +3645,14 @@ function renderCarpetaPatentePage() {
                 <option value="galpon_taller" ${q.propertyType === 'galpon_taller' ? 'selected' : ''}>Galpón o taller</option>
               </select>
             </label>
-            <label class="field">
-              <span class="field-label">Dirección del local (opcional)</span>
-              <input class="input" type="text" placeholder="Solo si ya tienes dirección" value="${escapeHtml(carpetaState.address)}" oninput="carpetaState.address=this.value" />
-            </label>
           </div>
-        </div>
-      </details>
+        </div>`
+          : ''
+      }
 
       <div style="margin-top:14px">
         <button type="button" class="btn btn-primary btn-lg" ${carpetaState.loading ? 'disabled' : ''} onclick="loadPatentFolderRequirements()">
-          ${carpetaState.loading ? 'Analizando tu factibilidad…' : 'Evaluar si mi patente es factible →'}
+          ${carpetaState.loading ? 'Validando dirección en mapa satelital…' : 'Ver factibilidad + Mapa satelital GRATIS ahora →'}
         </button>
       </div>
     </div>
@@ -3581,6 +3660,8 @@ function renderCarpetaPatentePage() {
     ${
       fd
         ? `
+      <!-- VALIDACIÓN SATELITAL GRATUITA INMEDIATA + VEREDICTO -->
+      ${fd.geoValidation ? renderSatelliteValidationCard(fd.geoValidation) : ''}
       <!-- VEREDICTO DE FACTIBILIDAD DE LA PATENTE -->
       <div class="lc-section-flat">
         <div style="padding:20px 22px;border-radius:14px;border:1px solid ${fd.feasible ? '#a7f3d0' : '#fecdd3'};background:${fd.feasible ? '#f0fdf4' : '#fff1f2'}">
@@ -4717,6 +4798,110 @@ function renderAdminNotificationComposerHtml() {
         </details>`
           : ''
       }
+    </div>
+  `;
+}
+
+
+/* =========================================================
+   MAPA SATELITAL + VALIDACIÓN AUTOMÁTICA GRATUITA + CARGA CIP
+   ========================================================= */
+async function handleCipDirectUpload(target, ev) {
+  const file = ev.target.files?.[0];
+  if (!file) return;
+  showToast(`Analizando tu CIP "${file.name}" automáticamente…`);
+  try {
+    const out = await parseFileViaAutofillApi(file);
+    const f = out?.detectedFields || {};
+    if (target === 'address') {
+      wizard.cipUploadedName = file.name;
+      if (f.communeId) wizard.communeId = f.communeId;
+      if (f.street) wizard.street = f.street;
+      if (f.streetNumber) wizard.streetNumber = f.streetNumber;
+      if (f.rolSii) wizard.rolSii = f.rolSii;
+      if (f.areaM2) wizard.areaM2 = f.areaM2;
+      if (f.cipStatus) wizard.cipStatus = f.cipStatus;
+      wizard.autofillStatus = (out?.highlights || []).join(' · ') || 'CIP leído correctamente';
+    } else {
+      carpetaState.cipUploadedName = file.name;
+      if (f.communeId) {
+        const cObj = BOOT?.communes?.find((c) => c.id === f.communeId);
+        if (cObj) {
+          carpetaState.region = cObj.region;
+          carpetaState.communeId = cObj.id;
+        }
+      }
+      if (f.street) carpetaState.address = [f.street, f.streetNumber].filter(Boolean).join(' ');
+      if (f.cipStatus === 'prohibido_cip') carpetaState.questionnaire.hasCip = 'si_prohibido';
+      else if (f.cipStatus === 'permitido_cip') carpetaState.questionnaire.hasCip = 'si_permitido';
+    }
+    showToast(`✓ CIP "${file.name}" analizado y aplicado.`);
+    renderCurrentPanelPage();
+  } catch {
+    showToast('No pudimos leer automáticamente el archivo, pero quedó adjunto.');
+  }
+}
+
+function renderSatelliteValidationCard(gv) {
+  if (!gv || !gv.geo) return '';
+  const sat = gv.satellite || {};
+  const ans = gv.freeAutoAnswers || {};
+  const toneCls =
+    gv.standardLevel === 'ALERTA_NORMATIVA'
+      ? 'st-INCOMPATIBLE'
+      : gv.standardLevel === 'REQUIERE_REVISION'
+      ? 'st-CONDICIONADO'
+      : 'st-FAVORABLE';
+
+  return `
+    <div class="sat-map-card tilt-3d">
+      <div class="sat-map-grid">
+        <div class="sat-map-frame-wrap">
+          <iframe
+            loading="lazy"
+            referrerpolicy="no-referrer-when-downgrade"
+            src="${escapeHtml(sat.googleMapsEmbedUrl || '')}"
+            title="Mapa satelital de la dirección evaluada"></iframe>
+          <span class="sat-map-badge">🛰 SATÉLITE EN VIVO · ${Number(gv.geo.lat).toFixed(5)}, ${Number(gv.geo.lng).toFixed(5)}</span>
+        </div>
+
+        <div class="sat-info-pane">
+          <div>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+              <span class="status-pill ${toneCls}">✓ VALIDACIÓN GRATUITA INMEDIATA</span>
+              <a href="${escapeHtml(sat.googleMapsSatelliteUrl || '#')}" target="_blank" rel="noopener" style="font-size:12px;color:var(--cobalt);font-weight:500">Abrir Google Maps Satelital ↗</a>
+            </div>
+            <h3 style="font-family:var(--font-heading);font-size:18px;font-weight:600;margin:4px 0 4px">${escapeHtml(gv.headline)}</h3>
+            <div style="font-size:12px;color:var(--graphite-500);margin-bottom:10px">${escapeHtml(gv.geo.formattedAddress || '')}</div>
+
+            ${(gv.checks || [])
+              .map(
+                (c) => `
+              <div class="sat-check-item st-${escapeHtml(c.status)}">
+                <span style="font-size:14px">${c.status === 'OK' ? '✅' : c.status === 'ALERTA' ? '❌' : c.status === 'WARN' ? '⚠️' : 'ℹ️'}</span>
+                <div>
+                  <strong style="display:block;color:var(--graphite-900)">${escapeHtml(c.title)}</strong>
+                  <span style="color:var(--graphite-600)">${escapeHtml(c.detail)}</span>
+                </div>
+              </div>`
+              )
+              .join('')}
+          </div>
+
+          <div style="padding-top:10px;border-top:1px solid var(--border);font-size:12px;color:var(--graphite-600);display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between">
+            <span><strong>Código SII sugerido:</strong> ${escapeHtml(ans.siiCode || '479909')} (${escapeHtml(ans.siiCategory || 'Primera Categoría')})</span>
+            <span>${ans.requiresSeremi ? '• Exige SEREMI Salud ' : ''}${ans.requiresSec ? '• Exige SEC TE1/TC6 ' : ''}${ans.requiresIsp ? '• Exige ISP' : ''}</span>
+          </div>
+          ${
+            !currentUser
+              ? `<div style="font-size:12px;color:var(--cobalt);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+                  <span>Inicia sesión con Google para guardar todo esto en tu cuenta.</span>
+                  <button type="button" class="btn btn-outline" style="height:30px;font-size:11.5px" onclick="openAuthShell('login')">Guardar con Google →</button>
+                </div>`
+              : `<div style="font-size:11.5px;color:#047857">✓ Guardado automáticamente en tu cuenta (${escapeHtml(currentUser.email)})</div>`
+          }
+        </div>
+      </div>
     </div>
   `;
 }
