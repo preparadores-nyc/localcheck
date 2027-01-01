@@ -77,6 +77,23 @@ const ENTREPRENEUR_SERVICES = [
     ]
   },
   {
+    id: 'inmobiliaria_pro',
+    name: 'Plan Corredor e Inmobiliaria Pro (Hasta 15 evaluaciones/mes + Marca Blanca)',
+    shortName: 'Corredor e Inmobiliaria Pro ($119.990/mes)',
+    priceClp: 119990,
+    priceFormatted: '$119.990/mes',
+    badge: 'PLAN MENSUAL B2B',
+    category: 'Plan B2B',
+    plainSummary:
+      'Para corredores comerciales, inmobiliarias y franquicias: incluye hasta 15 evaluaciones de dirección con Pasaporte Comercial reutilizable al mes, comparador de 10 locales e informes PDF en marca blanca.',
+    includes: [
+      'Hasta 15 evaluaciones de dirección y pasaportes reutilizables al mes',
+      'Comparador de hasta 10 locales bajo el mismo rubro',
+      'Informes PDF con marca blanca y enlaces privados compartibles',
+      'Soporte directo prioritario con el equipo de gestión'
+    ]
+  },
+  {
     id: 'gestion_patente_municipal',
     name: 'Asesoría y Gestión Integral de Patente Municipal',
     shortName: 'Gestión de Patente Municipal',
@@ -476,7 +493,7 @@ function orderCoversService(order, serviceId) {
   if (!serviceId) return true;
   if (order.serviceId === serviceId) return true;
   if (
-    order.serviceId === 'pack_apertura_total' &&
+    (order.serviceId === 'pack_apertura_total' || order.serviceId === 'inmobiliaria_pro') &&
     (serviceId === 'evaluacion_domicilio_50k' || serviceId === 'carpeta_patente_50k')
   ) {
     return true;

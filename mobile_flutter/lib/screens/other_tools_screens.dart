@@ -22,6 +22,15 @@ class _EmprendeSiiScreenState extends State<EmprendeSiiScreen> {
   bool _loading = false;
   Map<String, dynamic>? _proposal;
   Map<String, dynamic>? _order;
+  String? _checkoutUrl;
+
+  Future<void> _openExternalUrl(String url) async {
+    final uri = Uri.parse(url);
+    final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!opened) {
+      await launchUrl(uri, mode: LaunchMode.platformDefault);
+    }
+  }
 
   @override
   void initState() {
@@ -76,14 +85,30 @@ class _EmprendeSiiScreenState extends State<EmprendeSiiScreen> {
         'businessIdea': _ideaCtrl.text.trim(),
         'hasSiiKey': _hasSiiKey,
       });
-      if (out['ok'] == true && mounted) {
-        setState(() => _order = out['order'] as Map<String, dynamic>?);
+      if (out['ok'] != true) {
+        throw Exception(out['error'] ?? 'No se pudo generar la orden de pago.');
+      }
+      if (mounted) {
         final url = out['checkoutUrl'] as String?;
+        setState(() {
+          _order = out['order'] as Map<String, dynamic>?;
+          _checkoutUrl = url;
+        });
         if (url != null && url.isNotEmpty) {
-          await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+          await _openExternalUrl(url);
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('Redirigiendo a Mercado Pago (${_order?['code'] ?? ''}).')),
+            );
+          }
         }
       }
-    } catch (_) {
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+        );
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -163,19 +188,34 @@ class _EmprendeSiiScreenState extends State<EmprendeSiiScreen> {
                 const SizedBox(height: 8),
                 TextField(controller: _emailCtrl, decoration: const InputDecoration(labelText: 'Tu correo *')),
                 const SizedBox(height: 12),
-                if (_order != null)
+                if (_order != null) ...[
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),
                     child: Text(
-                      '✓ Orden ${_order!['code']} enviada al administrador.',
+                      '✓ Orden ${_order!['code']} generada.',
                       style: const TextStyle(fontWeight: FontWeight.w700, color: kEmerald),
                     ),
                   ),
+                  if (_checkoutUrl != null && _checkoutUrl!.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: SizedBox(
+                        width: double.infinity,
+                        child: ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(backgroundColor: kCobalt),
+                          onPressed: () => _openExternalUrl(_checkoutUrl!),
+                          icon: const Icon(Icons.payment_rounded, size: 18),
+                          label: const Text('Abrir pago en Mercado Pago (\$100.000) →'),
+                        ),
+                      ),
+                    ),
+                ],
                 SizedBox(
                   width: double.infinity,
-                  child: ElevatedButton(
+                  child: ElevatedButton.icon(
                     onPressed: _loading ? null : _order100k,
-                    child: const Text('Solicitar Paquete Inicio SII (\$100.000) →'),
+                    icon: const Icon(Icons.payment_rounded, size: 18),
+                    label: Text(_loading ? 'Abriendo Mercado Pago…' : 'Pagar Paquete Inicio SII (\$100.000) →'),
                   ),
                 ),
               ],
@@ -187,14 +227,311 @@ class _EmprendeSiiScreenState extends State<EmprendeSiiScreen> {
   }
 }
 
-class PlansServicesScreen extends StatelessWidget {
+class PlansServicesScreen extends StatefulWidget {
+  final LocalCheckApi api;
+  final Map<String, dynamic>? user;
   final List<Map<String, dynamic>> plans;
   final ValueChanged<String> onSelectPlan;
+  final VoidCallback onOrderCreated;
+  final VoidCallback onOpenReports;
 
-  const PlansServicesScreen({super.key, required this.plans, required this.onSelectPlan});
+  const PlansServicesScreen({
+    super.key,
+    required this.api,
+    required this.user,
+    required this.plans,
+    required this.onSelectPlan,
+    required this.onOrderCreated,
+    required this.onOpenReports,
+  });
+
+  @override
+  State<PlansServicesScreen> createState() => _PlansServicesScreenState();
+}
+
+class _PlansServicesScreenState extends State<PlansServicesScreen> {
+  Future<void> _openExternalUrl(String url) async {
+    final uri = Uri.parse(url);
+    final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!opened) {
+      await launchUrl(uri, mode: LaunchMode.platformDefault);
+    }
+  }
+
+  Future<void> _openCheckoutSheet(Map<String, dynamic> plan) async {
+    final nameCtrl = TextEditingController(text: (widget.user?['name'] as String?) ?? '');
+    final emailCtrl = TextEditingController(text: (widget.user?['email'] as String?) ?? '');
+    final phoneCtrl = TextEditingController(text: (widget.user?['phone'] as String?) ?? '');
+    final notesCtrl = TextEditingController();
+
+    bool busy = false;
+    Map<String, dynamic>? createdOrder;
+    String? checkoutUrl;
+    String? errorMsg;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: kWhite,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            final planName = (plan['name'] as String?) ?? 'Servicio LOCALCHECK';
+            final priceFormatted = (plan['priceFormatted'] as String?) ?? '';
+            final priceClp = (plan['priceClp'] as num?)?.toInt() ?? 50000;
+            final planId = (plan['id'] as String?) ?? 'evaluacion_domicilio_50k';
+
+            return Padding(
+              padding: EdgeInsets.fromLTRB(
+                20,
+                18,
+                20,
+                MediaQuery.of(ctx).viewInsets.bottom + 24,
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: kBorder,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    StatusPill(label: 'PAGO SEGURO · MERCADO PAGO CHILE', tone: 'info'),
+                    const SizedBox(height: 8),
+                    Text(
+                      '$planName — $priceFormatted',
+                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: kGraphite900),
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Ingresa tu correo para emitir la orden y abrir el checkout seguro de Mercado Pago.',
+                      style: TextStyle(fontSize: 12.5, color: kGraphite500),
+                    ),
+                    const SizedBox(height: 14),
+                    TextField(
+                      controller: nameCtrl,
+                      decoration: const InputDecoration(labelText: 'Tu nombre completo'),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: emailCtrl,
+                      keyboardType: TextInputType.emailAddress,
+                      decoration: const InputDecoration(
+                        labelText: 'Correo electrónico *',
+                        hintText: 'tu@correo.cl',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: phoneCtrl,
+                      keyboardType: TextInputType.phone,
+                      decoration: const InputDecoration(
+                        labelText: 'WhatsApp / Teléfono (opcional)',
+                        hintText: '+56 9 ...',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: notesCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Dirección o rubro de interés (opcional)',
+                        hintText: 'Ej: Av. Providencia 1234 · Cafetería',
+                      ),
+                    ),
+                    if (errorMsg != null) ...[
+                      const SizedBox(height: 10),
+                      Text(errorMsg!, style: const TextStyle(color: kRose, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                    ],
+                    const SizedBox(height: 16),
+                    if (createdOrder != null) ...[
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: kEmeraldSoft,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: kEmeraldBorder),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '✓ Orden ${createdOrder!['code']} generada',
+                              style: const TextStyle(fontWeight: FontWeight.w700, color: Color(0xFF047857)),
+                            ),
+                            const SizedBox(height: 6),
+                            if (checkoutUrl != null && checkoutUrl!.isNotEmpty)
+                              SizedBox(
+                                width: double.infinity,
+                                child: ElevatedButton.icon(
+                                  style: ElevatedButton.styleFrom(backgroundColor: kCobalt),
+                                  onPressed: () => _openExternalUrl(checkoutUrl!),
+                                  icon: const Icon(Icons.payment_rounded, size: 18),
+                                  label: Text('Abrir pago Mercado Pago ($priceFormatted) →'),
+                                ),
+                              ),
+                            const SizedBox(height: 6),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: OutlinedButton(
+                                    onPressed: () {
+                                      Navigator.pop(ctx);
+                                      widget.onOpenReports();
+                                    },
+                                    child: const Text('Ver Mis Informes'),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: OutlinedButton.icon(
+                                    onPressed: () => _openExternalUrl(
+                                      'https://wa.me/56944532346?text=${Uri.encodeComponent('Hola LOCALCHECK, generé la orden ${createdOrder!['code']} ($planName $priceFormatted).')}',
+                                    ),
+                                    icon: const Icon(Icons.chat_rounded, size: 16),
+                                    label: const Text('WhatsApp'),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ] else
+                      SizedBox(
+                        width: double.infinity,
+                        child: ElevatedButton.icon(
+                          onPressed: busy
+                              ? null
+                              : () async {
+                                  if (!emailCtrl.text.trim().contains('@')) {
+                                    setModalState(() => errorMsg = 'Ingresa un correo válido para continuar.');
+                                    return;
+                                  }
+                                  setModalState(() {
+                                    busy = true;
+                                    errorMsg = null;
+                                  });
+                                  try {
+                                    final out = await widget.api.createServiceOrder({
+                                      'serviceId': planId,
+                                      'priceClp': priceClp,
+                                      'priceFormatted': priceFormatted,
+                                      'applicantName': nameCtrl.text.trim().isNotEmpty ? nameCtrl.text.trim() : 'Cliente App',
+                                      'applicantEmail': emailCtrl.text.trim(),
+                                      'applicantPhone': phoneCtrl.text.trim(),
+                                      'businessIdea': notesCtrl.text.trim().isNotEmpty ? notesCtrl.text.trim() : planName,
+                                    });
+                                    if (out['ok'] != true) {
+                                      throw Exception(out['error'] ?? 'No se pudo generar la orden.');
+                                    }
+                                    final url = out['checkoutUrl'] as String?;
+                                    setModalState(() {
+                                      createdOrder = out['order'] as Map<String, dynamic>?;
+                                      checkoutUrl = url;
+                                    });
+                                    widget.onOrderCreated();
+                                    if (url != null && url.isNotEmpty) {
+                                      await _openExternalUrl(url);
+                                    }
+                                  } catch (e) {
+                                    setModalState(
+                                      () => errorMsg = e.toString().replaceFirst('Exception: ', ''),
+                                    );
+                                  } finally {
+                                    setModalState(() => busy = false);
+                                  }
+                                },
+                          icon: const Icon(Icons.payment_rounded, size: 18),
+                          label: Text(busy ? 'Conectando con Mercado Pago…' : 'Pagar $priceFormatted con Mercado Pago →'),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+
+    nameCtrl.dispose();
+    emailCtrl.dispose();
+    phoneCtrl.dispose();
+    notesCtrl.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
+    final safePlans = widget.plans.isNotEmpty
+        ? widget.plans
+        : [
+            {
+              'id': 'evaluacion_domicilio_50k',
+              'tag': 'FACTIBILIDAD DE LOCAL',
+              'name': 'Evaluación de Dirección',
+              'priceClp': 50000,
+              'priceFormatted': '\$50.000',
+              'cadence': 'pago único por dirección',
+              'target': 'Confirma si un local sirve para tu negocio antes de arrendar.',
+              'features': ['346 comunas de Chile', 'Consulta fuentes oficiales', 'Entrega en la app'],
+            },
+            {
+              'id': 'carpeta_patente_50k',
+              'tag': 'PATENTE MUNICIPAL',
+              'badge': 'IA + CHECKLIST',
+              'highlighted': true,
+              'name': 'Asesoría y Revisión Documental IA',
+              'priceClp': 50000,
+              'priceFormatted': '\$50.000',
+              'cadence': 'pago único por patente',
+              'target': 'Arma y revisa toda tu carpeta de patente con IA.',
+              'features': ['Checklist 1 a 1 por comuna', 'Subida de PDFs o fotos', 'Visto bueno inmediato'],
+            },
+            {
+              'id': 'pack_apertura_total',
+              'tag': 'DIRECCIÓN + PATENTE IA',
+              'badge': 'AHORRA \$10.010',
+              'name': 'Pack Apertura Total',
+              'priceClp': 89990,
+              'priceFormatted': '\$89.990',
+              'cadence': 'pago único combinado',
+              'target': 'Dirección + Revisión Documental IA con descuento.',
+              'features': ['Evaluación de Dirección', 'Checklist IA de Patente', 'Soporte prioritario'],
+            },
+            {
+              'id': 'inicio_actividades_100k',
+              'tag': 'PAQUETE EMPRENDE',
+              'name': 'Inicio de Actividades SII',
+              'priceClp': 100000,
+              'priceFormatted': '\$100.000',
+              'cadence': 'pago único completo',
+              'target': 'Inicio de Actividades SII + Clave Tributaria incluida.',
+              'features': ['Primera vs Segunda Categoría', 'Autollenado', 'Clave SII incluida'],
+            },
+            {
+              'id': 'inmobiliaria_pro',
+              'tag': 'PLAN MENSUAL B2B',
+              'name': 'Corredor e Inmobiliaria Pro',
+              'priceClp': 119990,
+              'priceFormatted': '\$119.990/mes',
+              'cadence': 'mensual',
+              'target': 'Hasta 15 evaluaciones mensuales + Marca Blanca.',
+              'features': ['15 evaluaciones/mes', 'Comparador de 10 locales', 'Informes PDF marca blanca'],
+            },
+          ];
+
     return ListView(
       padding: const EdgeInsets.fromLTRB(18, 12, 18, 36),
       children: [
@@ -203,13 +540,14 @@ class PlansServicesScreen extends StatelessWidget {
         const Text('Elige solo lo que necesitas', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
         const SizedBox(height: 4),
         const Text(
-          'Precios claros en pesos chilenos acorde a cada trámite o plan mensual.',
+          'Precios claros en pesos chilenos con pago directo y seguro vía Mercado Pago Chile.',
           style: TextStyle(fontSize: 13.5, color: kGraphite500),
         ),
         const SizedBox(height: 16),
-        ...plans.map((p) {
+        ...safePlans.map((p) {
           final hi = p['highlighted'] == true;
           final features = ((p['features'] as List?) ?? []).cast<String>();
+          final planId = (p['id'] as String?) ?? '';
           return Container(
             margin: const EdgeInsets.only(bottom: 14),
             padding: const EdgeInsets.all(18),
@@ -250,9 +588,18 @@ class PlansServicesScreen extends StatelessWidget {
                 const SizedBox(height: 12),
                 SizedBox(
                   width: double.infinity,
-                  child: ElevatedButton(
-                    onPressed: () => onSelectPlan((p['id'] as String?) ?? ''),
-                    child: const Text('Seleccionar →'),
+                  child: ElevatedButton.icon(
+                    onPressed: () => _openCheckoutSheet(p),
+                    icon: const Icon(Icons.payment_rounded, size: 18),
+                    label: Text('Contratar ${p['priceFormatted'] ?? ''} →'),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton(
+                    onPressed: () => widget.onSelectPlan(planId),
+                    child: const Text('Probar diagnóstico gratuito primero'),
                   ),
                 ),
               ],

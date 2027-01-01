@@ -288,6 +288,22 @@ test('HTTP Server: Paywall, Admin Free Unlimited Access, Institutional Routing (
     assert.equal(createdOrder.order.paymentStatus, 'PENDING_PAYMENT');
     assert.equal(createdOrder.unlocked, false);
 
+    // Also verify Plan Inmobiliaria Pro ($119.990) & Pack Apertura Total ($89.990) create exact orders
+    const proOrderRes = await fetch(`${base}/api/services/orders`, {
+      method: 'POST',
+      headers: userHeaders,
+      body: JSON.stringify({
+        serviceId: 'inmobiliaria_pro',
+        applicantName: 'Corredora Test',
+        applicantEmail: 'cliente@localcheck.cl',
+        dryRun: true
+      })
+    });
+    assert.equal(proOrderRes.status, 201);
+    const proOrder = await proOrderRes.json();
+    assert.equal(proOrder.order.serviceId, 'inmobiliaria_pro');
+    assert.equal(proOrder.order.priceClp, 119990);
+
     // Also create a domicilio order on Ruta 5 (Las Condes) to verify DOM + MOP email routing
     const domOrderRes = await fetch(`${base}/api/services/orders`, {
       method: 'POST',

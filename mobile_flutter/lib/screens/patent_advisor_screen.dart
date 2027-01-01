@@ -63,8 +63,17 @@ class _PatentAdvisorScreenState extends State<PatentAdvisorScreen> {
 
   Map<String, dynamic>? _advisorResult;
   Map<String, dynamic>? _lastOrder;
+  String? _checkoutUrl;
   final Map<String, Map<String, dynamic>> _uploadedByReq = {};
   Map<String, dynamic>? _qualificationSummary;
+
+  Future<void> _openExternalUrl(String url) async {
+    final uri = Uri.parse(url);
+    final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!opened) {
+      await launchUrl(uri, mode: LaunchMode.platformDefault);
+    }
+  }
 
   @override
   void initState() {
@@ -203,13 +212,17 @@ class _PatentAdvisorScreenState extends State<PatentAdvisorScreen> {
         },
       });
       if (out['ok'] != true) throw Exception(out['error'] ?? 'Error creando solicitud.');
-      setState(() => _lastOrder = out['order'] as Map<String, dynamic>?);
+      setState(() {
+        _lastOrder = out['order'] as Map<String, dynamic>?;
+        _checkoutUrl = out['checkoutUrl'] as String?;
+      });
       widget.onOrderCreated();
-      final url = out['checkoutUrl'] as String?;
-      if (url != null && url.isNotEmpty) {
-        await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+      if (_checkoutUrl != null && _checkoutUrl!.isNotEmpty) {
+        await _openExternalUrl(_checkoutUrl!);
+        _snack('Redirigiendo a Mercado Pago (Orden ${_lastOrder?['code'] ?? ''}).');
+      } else {
+        _snack('Solicitud enviada al administrador (${_lastOrder?['code'] ?? ''}).');
       }
-      _snack('Solicitud enviada al administrador (${_lastOrder?['code'] ?? ''}).');
     } catch (e) {
       _snack(e.toString().replaceFirst('Exception: ', ''));
     } finally {
@@ -667,19 +680,34 @@ class _PatentAdvisorScreenState extends State<PatentAdvisorScreen> {
                     decoration: const InputDecoration(labelText: 'Correo de contacto *'),
                   ),
                   const SizedBox(height: 14),
-                  if (_lastOrder != null)
+                  if (_lastOrder != null) ...[
                     Padding(
                       padding: const EdgeInsets.only(bottom: 10),
                       child: Text(
-                        '✓ Orden ${_lastOrder!['code']} enviada al equipo. Al aprobar el pago se desbloquea el checklist IA.',
+                        '✓ Orden ${_lastOrder!['code']} generada. Completa el pago para activar el checklist IA.',
                         style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: kCobalt),
                       ),
                     ),
+                    if (_checkoutUrl != null && _checkoutUrl!.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: SizedBox(
+                          width: double.infinity,
+                          child: ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(backgroundColor: kCobalt),
+                            onPressed: () => _openExternalUrl(_checkoutUrl!),
+                            icon: const Icon(Icons.payment_rounded, size: 18),
+                            label: const Text('Abrir pago en Mercado Pago (\$50.000) →'),
+                          ),
+                        ),
+                      ),
+                  ],
                   SizedBox(
                     width: double.infinity,
-                    child: ElevatedButton(
+                    child: ElevatedButton.icon(
                       onPressed: _ordering ? null : _unlockAiTool,
-                      child: Text(_ordering ? 'Activando solicitud…' : 'Pagar \$50.000 y activar Checklist IA →'),
+                      icon: const Icon(Icons.payment_rounded, size: 18),
+                      label: Text(_ordering ? 'Abriendo Mercado Pago…' : 'Pagar \$50.000 con Mercado Pago y activar IA →'),
                     ),
                   ),
                 ],

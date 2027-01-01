@@ -152,7 +152,7 @@ function createApp() {
   app.get('/health', (_req, res) => {
     res.json({
       ok: true,
-      version: '2.2.0',
+      version: '2.2.1',
       communesActive: COMMUNES.length,
       activitiesActive: getAllActivities().length,
       timestamp: new Date().toISOString()

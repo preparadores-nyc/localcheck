@@ -287,7 +287,11 @@ class _LocalCheckWorkspaceShellState extends State<LocalCheckWorkspaceShell> {
         return EmprendeSiiScreen(api: _api, user: _user);
       case 5:
         return PlansServicesScreen(
+          api: _api,
+          user: _user,
           plans: _plans,
+          onOrderCreated: _refreshReportsCount,
+          onOpenReports: () => setState(() => _sectionIndex = 3),
           onSelectPlan: (planId) {
             if (planId == 'carpeta_patente_50k') {
               setState(() => _sectionIndex = 2);

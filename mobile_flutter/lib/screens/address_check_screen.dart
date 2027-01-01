@@ -52,6 +52,15 @@ class _AddressCheckScreenState extends State<AddressCheckScreen> {
 
   Map<String, dynamic>? _evalResponse;
   Map<String, dynamic>? _createdOrder;
+  String? _checkoutUrl;
+
+  Future<void> _openExternalUrl(String url) async {
+    final uri = Uri.parse(url);
+    final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!opened) {
+      await launchUrl(uri, mode: LaunchMode.platformDefault);
+    }
+  }
 
   @override
   void initState() {
@@ -199,13 +208,17 @@ class _AddressCheckScreenState extends State<AddressCheckScreen> {
         'hasCipAlready': _cipStatus == 'permitido_cip' || _cipStatus == 'condicionado_cip',
       });
       if (out['ok'] != true) throw Exception(out['error'] ?? 'No se pudo registrar la solicitud.');
-      setState(() => _createdOrder = out['order'] as Map<String, dynamic>?);
+      setState(() {
+        _createdOrder = out['order'] as Map<String, dynamic>?;
+        _checkoutUrl = out['checkoutUrl'] as String?;
+      });
       widget.onOrderCreated();
-      final checkoutUrl = out['checkoutUrl'] as String?;
-      if (checkoutUrl != null && checkoutUrl.isNotEmpty) {
-        await launchUrl(Uri.parse(checkoutUrl), mode: LaunchMode.externalApplication);
+      if (_checkoutUrl != null && _checkoutUrl!.isNotEmpty) {
+        await _openExternalUrl(_checkoutUrl!);
+        _snack('Redirigiendo a Mercado Pago (Orden ${_createdOrder?['code'] ?? ''}).');
+      } else {
+        _snack('Solicitud registrada (${_createdOrder?['code'] ?? ''}).');
       }
-      _snack('Solicitud enviada al administrador (${_createdOrder?['code'] ?? ''}).');
     } catch (e) {
       _snack(e.toString().replaceFirst('Exception: ', ''));
     } finally {
@@ -559,15 +572,24 @@ class _AddressCheckScreenState extends State<AddressCheckScreen> {
                           style: TextStyle(fontSize: 12.5, color: kGraphite700),
                         ),
                         const SizedBox(height: 10),
+                        if (_checkoutUrl != null && _checkoutUrl!.isNotEmpty) ...[
+                          SizedBox(
+                            width: double.infinity,
+                            child: ElevatedButton.icon(
+                              style: ElevatedButton.styleFrom(backgroundColor: kCobalt),
+                              onPressed: () => _openExternalUrl(_checkoutUrl!),
+                              icon: const Icon(Icons.payment_rounded, size: 18),
+                              label: const Text('Abrir pago en Mercado Pago (\$50.000) →'),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                        ],
                         Row(
                           children: [
                             Expanded(
                               child: OutlinedButton.icon(
-                                onPressed: () => launchUrl(
-                                  Uri.parse(
-                                    'https://wa.me/56944532346?text=${Uri.encodeComponent('Hola LOCALCHECK, quiero confirmar mi orden ${_createdOrder!['code']} (\$50.000).')}',
-                                  ),
-                                  mode: LaunchMode.externalApplication,
+                                onPressed: () => _openExternalUrl(
+                                  'https://wa.me/56944532346?text=${Uri.encodeComponent('Hola LOCALCHECK, quiero confirmar mi orden ${_createdOrder!['code']} (\$50.000).')}',
                                 ),
                                 icon: const Icon(Icons.chat_rounded, size: 16),
                                 label: const Text('Confirmar WhatsApp'),
@@ -585,14 +607,28 @@ class _AddressCheckScreenState extends State<AddressCheckScreen> {
                       ],
                     ),
                   ),
-                ] else
+                ] else ...[
+                  if (!_emailCtrl.text.trim().contains('@')) ...[
+                    TextField(
+                      controller: _emailCtrl,
+                      keyboardType: TextInputType.emailAddress,
+                      decoration: const InputDecoration(
+                        labelText: 'Tu correo para recibir comprobante e informe *',
+                        hintText: 'tu@correo.cl',
+                        fillColor: kWhite,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
                   SizedBox(
                     width: double.infinity,
-                    child: ElevatedButton(
+                    child: ElevatedButton.icon(
                       onPressed: _ordering ? null : _createOrderAndNotifyAdmin,
-                      child: Text(_ordering ? 'Enviando solicitud…' : 'Pagar \$50.000 y enviar solicitud →'),
+                      icon: const Icon(Icons.payment_rounded, size: 18),
+                      label: Text(_ordering ? 'Abriendo Mercado Pago…' : 'Pagar \$50.000 con Mercado Pago →'),
                     ),
                   ),
+                ],
               ],
             ),
           ),
